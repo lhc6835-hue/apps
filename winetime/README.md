@@ -3,6 +3,8 @@
 하루 폰 사용 시간을 와인잔으로 보여주는 안드로이드 위젯 앱이에요.
 정해둔 시간(예: 2시간)에서 쓴 만큼 와인이 줄어들고, 잔이 다 비면 폰이 잠겨요.
 
+![위젯 미리보기](widget-preview.png)
+
 ## 받기
 [최신 APK 받기](https://github.com/lhc6835-hue/apps/releases/download/winetime-latest/WineTime.apk)
 
