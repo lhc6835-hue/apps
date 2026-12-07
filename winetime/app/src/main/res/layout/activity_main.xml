@@ -1,0 +1,289 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ScrollView
+        android:id="@+id/content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="와인타임"
+                android:textColor="@color/ink"
+                android:textSize="26sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:text="잔이 다 비면 오늘 폰 시간도 끝이에요"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
+
+            <!-- 미리보기 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/card_dark"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="16dp">
+
+                <ImageView
+                    android:id="@+id/previewGlass"
+                    android:layout_width="96dp"
+                    android:layout_height="128dp"
+                    android:contentDescription="와인잔 미리보기"
+                    android:scaleType="fitCenter" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/previewRemaining"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="#FFFFFF"
+                        android:textSize="24sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/previewSub"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="#CCFFFFFF"
+                        android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnAddWidget"
+                        style="@style/WineButton"
+                        android:layout_marginTop="8dp"
+                        android:text="배경화면에 위젯 놓기" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 하루 한도 -->
+            <TextView
+                style="@style/SectionTitle"
+                android:text="하루에 쓸 수 있는 시간" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <NumberPicker
+                    android:id="@+id/pickHours"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="6dp"
+                    android:text="시간"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp" />
+
+                <NumberPicker
+                    android:id="@+id/pickMinutes"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="6dp"
+                    android:text="분"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp" />
+
+                <Button
+                    android:id="@+id/btnSaveLimit"
+                    style="@style/WineButton"
+                    android:layout_marginStart="8dp"
+                    android:text="저장" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/SectionTitle"
+                android:text="오늘만 한 잔 더" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnBonus15"
+                    style="@style/WineButton"
+                    android:text="+15분" />
+
+                <Button
+                    android:id="@+id/btnBonus30"
+                    style="@style/WineButton"
+                    android:layout_marginStart="8dp"
+                    android:text="+30분" />
+
+                <Button
+                    android:id="@+id/btnBonusReset"
+                    style="@style/WineButton"
+                    android:layout_marginStart="8dp"
+                    android:backgroundTint="@color/muted"
+                    android:text="추가 취소" />
+            </LinearLayout>
+
+            <!-- 잠금 -->
+            <TextView
+                style="@style/SectionTitle"
+                android:text="잠금" />
+
+            <Switch
+                android:id="@+id/switchLock"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="잔이 다 비면 폰 잠그기"
+                android:textColor="@color/ink"
+                android:textSize="14sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="다 비고 나면 잠금을 풀어도 15초 뒤 다시 잠겨요. 부모님은 알림을 눌러 PIN을 입력하면 시간을 더 줄 수 있어요."
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+
+            <!-- 권한 -->
+            <TextView
+                style="@style/SectionTitle"
+                android:text="처음 한 번만 설정해 주세요" />
+
+            <LinearLayout style="@style/PermRow">
+                <TextView
+                    android:id="@+id/statusUsage"
+                    style="@style/PermText" />
+                <Button
+                    android:id="@+id/btnUsage"
+                    style="@style/WineButton"
+                    android:text="허용" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/PermRow">
+                <TextView
+                    android:id="@+id/statusAdmin"
+                    style="@style/PermText" />
+                <Button
+                    android:id="@+id/btnAdmin"
+                    style="@style/WineButton"
+                    android:text="허용" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/PermRow">
+                <TextView
+                    android:id="@+id/statusNotif"
+                    style="@style/PermText" />
+                <Button
+                    android:id="@+id/btnNotif"
+                    style="@style/WineButton"
+                    android:text="허용" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/PermRow">
+                <TextView
+                    android:id="@+id/statusBattery"
+                    style="@style/PermText" />
+                <Button
+                    android:id="@+id/btnBattery"
+                    style="@style/WineButton"
+                    android:text="허용" />
+            </LinearLayout>
+
+            <!-- PIN -->
+            <TextView
+                style="@style/SectionTitle"
+                android:text="부모님 PIN" />
+
+            <TextView
+                android:id="@+id/statusPin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/muted"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnPin"
+                style="@style/WineButton"
+                android:layout_marginTop="6dp"
+                android:text="PIN 설정" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="40dp" />
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- PIN 잠금 화면 -->
+    <LinearLayout
+        android:id="@+id/pinOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/widget_bg_color"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="32dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/pinGlass"
+            android:layout_width="120dp"
+            android:layout_height="160dp"
+            android:contentDescription="와인잔"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/pinTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="부모님 PIN을 입력해 주세요"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/pinInput"
+            android:layout_width="200dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="#FFFFFF"
+            android:gravity="center"
+            android:inputType="numberPassword"
+            android:maxLength="8"
+            android:textColor="#FFFFFF"
+            android:textSize="22sp" />
+
+        <Button
+            android:id="@+id/btnPinOk"
+            style="@style/WineButton"
+            android:layout_marginTop="12dp"
+            android:text="확인" />
+    </LinearLayout>
+</FrameLayout>

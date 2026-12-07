@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">와인타임</string>
+    <string name="widget_desc">남은 사용 시간을 와인잔으로 보여줘요</string>
+    <string name="admin_desc">사용 시간이 다 되면 화면을 잠그기 위해 필요해요</string>
+</resources>
