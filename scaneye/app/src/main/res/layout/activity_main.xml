@@ -20,14 +20,14 @@
         <TextView
             style="@style/Hint"
             android:layout_marginBottom="16dp"
-            android:text="폰 화면을 실시간으로 보면서 물체엔 초록 박스를, 외국어엔 번역을 띄워줘요. 모든 분석은 폰 안에서 이뤄져요." />
+            android:text="화면에 떠 있는 눈을 궁금한 곳에 끌어다 놓으면, AI가 그게 뭔지 알려주고 외국어는 번역해줘요." />
 
         <Button
             android:id="@+id/startBtn"
             android:layout_width="match_parent"
             android:layout_height="64dp"
             android:backgroundTint="@color/scan_green_dark"
-            android:text="스캔 시작"
+            android:text="눈 띄우기"
             android:textColor="#FFFFFF"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -49,86 +49,112 @@
             <TextView
                 style="@style/SectionTitle"
                 android:layout_marginTop="0dp"
-                android:text="무엇을 볼까요" />
-
-            <Switch
-                android:id="@+id/swObjects"
-                style="@style/OptSwitch"
-                android:text="물체 찾기 (초록 박스 + 이름)" />
-
-            <Switch
-                android:id="@+id/swScene"
-                style="@style/OptSwitch"
-                android:text="화면 전체 설명 (위쪽에 한 줄)" />
-
-            <Switch
-                android:id="@+id/swTranslate"
-                style="@style/OptSwitch"
-                android:text="외국어 번역 (한국어로)" />
-
-            <TextView
-                style="@style/SectionTitle"
-                android:text="번역할 글자 종류" />
+                android:text="어떤 AI를 쓸까요" />
 
             <RadioGroup
-                android:id="@+id/rgScript"
+                android:id="@+id/rgProvider"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">
 
                 <RadioButton
-                    android:id="@+id/rbLatin"
+                    android:id="@+id/rbGemini"
                     style="@style/OptRadio"
-                    android:text="영어 · 유럽어 (가장 정확)" />
+                    android:text="Gemini (구글) · 무료 사용량 있음" />
 
                 <RadioButton
-                    android:id="@+id/rbJapanese"
+                    android:id="@+id/rbOpenai"
                     style="@style/OptRadio"
-                    android:text="일본어 (+영어)" />
+                    android:text="ChatGPT (OpenAI)" />
 
                 <RadioButton
-                    android:id="@+id/rbChinese"
+                    android:id="@+id/rbClaude"
                     style="@style/OptRadio"
-                    android:text="중국어 (+영어)" />
+                    android:text="Claude (Anthropic)" />
             </RadioGroup>
+
+            <TextView
+                android:id="@+id/keyTitle"
+                style="@style/SectionTitle"
+                android:text="API 키" />
+
+            <EditText
+                android:id="@+id/keyInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="여기에 API 키 붙여넣기"
+                android:importantForAutofill="no"
+                android:inputType="textPassword"
+                android:singleLine="true"
+                android:textColor="@color/ink"
+                android:textColorHint="@color/muted"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <CheckBox
+                    android:id="@+id/showKey"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="키 보기"
+                    android:textColor="@color/muted"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/getKeyBtn"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="키 받으러 가기 →"
+                    android:textColor="@color/scan_green" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/keyHint"
+                style="@style/Hint" />
 
             <TextView
                 style="@style/SectionTitle"
-                android:text="스캔 속도" />
+                android:text="모델 (비워두면 기본값)" />
 
-            <RadioGroup
-                android:id="@+id/rgSpeed"
+            <EditText
+                android:id="@+id/modelInput"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <RadioButton
-                    android:id="@+id/rbFast"
-                    style="@style/OptRadio"
-                    android:text="빠르게 (배터리 많이 씀)" />
-
-                <RadioButton
-                    android:id="@+id/rbNormal"
-                    style="@style/OptRadio"
-                    android:text="보통" />
-
-                <RadioButton
-                    android:id="@+id/rbSlow"
-                    style="@style/OptRadio"
-                    android:text="절약 (2초마다)" />
-            </RadioGroup>
+                android:layout_height="wrap_content"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:singleLine="true"
+                android:textColor="@color/ink"
+                android:textColorHint="@color/muted"
+                android:textSize="14sp" />
 
             <TextView
-                style="@style/Hint"
-                android:layout_marginTop="8dp"
-                android:text="설정은 스캔 중에도 바로 적용돼요." />
+                style="@style/SectionTitle"
+                android:text="매번 같이 부탁할 것 (선택)" />
+
+            <EditText
+                android:id="@+id/extraInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="예: 가격대도 알려줘 / 아이 눈높이로 설명해줘"
+                android:importantForAutofill="no"
+                android:inputType="textMultiLine"
+                android:textColor="@color/ink"
+                android:textColorHint="@color/muted"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <TextView
             style="@style/SectionTitle"
-            android:text="처음 쓸 때" />
+            android:text="쓰는 법" />
 
         <TextView
             style="@style/Hint"
             android:lineSpacingExtra="4dp"
-            android:text="1. '다른 앱 위에 표시' 권한을 켜주세요 (박스를 그리는 데 필요해요)\n2. 화면 녹화 확인 창이 뜨면 '전체 화면'으로 시작을 눌러주세요\n3. 번역은 언어마다 처음 한 번 모델(약 30MB)을 받아요. 와이파이에서 쓰는 걸 추천해요\n4. 멈추거나 끄려면 알림창의 '일시정지' / '끄기'를 누르세요" />
+            android:text="1. 위에서 AI를 고르고 API 키를 넣어요\n2. '눈 띄우기'를 누르고 '다른 앱 위에 표시' 권한을 켜요\n3. 화면 녹화 창이 뜨면 '시작'을 눌러요\n4. 아무 앱에서나 눈을 궁금한 물체나 글자 위로 끌어다 놓아요\n5. 초록 박스와 설명 카드가 떠요. 카드의 ✕나 눈을 톡 치면 닫혀요\n6. 눈을 그냥 톡 치면 그 자리를 다시 봐요\n7. 끄려면 알림창의 '끄기'를 눌러요\n\n화면은 눈을 놓았을 때만 한 장 찍어서 고른 AI에게 보내요. API 키는 이 폰에만 저장돼요." />
     </LinearLayout>
 </ScrollView>

@@ -2,39 +2,55 @@ package com.scaneye.app
 
 import android.content.Context
 
-/** 앱 설정. 스캔 루프가 매 프레임 다시 읽어서 스캔 중에 바꿔도 바로 적용돼요. */
+/** 앱 설정. API 키는 이 폰 안에만 저장돼요. */
 class Prefs(context: Context) {
     private val sp = context.applicationContext.getSharedPreferences("scaneye", Context.MODE_PRIVATE)
 
-    var objects: Boolean
-        get() = sp.getBoolean("objects", true)
-        set(v) = sp.edit().putBoolean("objects", v).apply()
+    var provider: String
+        get() = sp.getString("provider", GEMINI) ?: GEMINI
+        set(v) = sp.edit().putString("provider", v).apply()
 
-    var scene: Boolean
-        get() = sp.getBoolean("scene", true)
-        set(v) = sp.edit().putBoolean("scene", v).apply()
+    fun key(p: String = provider): String = sp.getString("key_$p", "") ?: ""
+    fun setKey(p: String, v: String) = sp.edit().putString("key_$p", v.trim()).apply()
 
-    var translate: Boolean
-        get() = sp.getBoolean("translate", true)
-        set(v) = sp.edit().putBoolean("translate", v).apply()
+    /** 직접 적은 모델 이름 (비어 있으면 기본값) */
+    fun customModel(p: String): String = sp.getString("model_$p", "") ?: ""
+    fun setCustomModel(p: String, v: String) = sp.edit().putString("model_$p", v.trim()).apply()
+    fun model(p: String = provider): String = customModel(p).ifBlank { defaultModel(p) }
 
-    /** "latin" | "ja" | "zh" */
-    var script: String
-        get() = sp.getString("script", SCRIPT_LATIN) ?: SCRIPT_LATIN
-        set(v) = sp.edit().putString("script", v).apply()
+    /** 매번 같이 보낼 사용자 요청 (예: "가격대도 알려줘") */
+    var extra: String
+        get() = sp.getString("extra", "") ?: ""
+        set(v) = sp.edit().putString("extra", v).apply()
 
-    /** 프레임 사이 쉬는 시간(ms) */
-    var intervalMs: Long
-        get() = sp.getLong("interval", INTERVAL_NORMAL)
-        set(v) = sp.edit().putLong("interval", v).apply()
+    var bubbleX: Int
+        get() = sp.getInt("bx", -1)
+        set(v) = sp.edit().putInt("bx", v).apply()
+    var bubbleY: Int
+        get() = sp.getInt("by", -1)
+        set(v) = sp.edit().putInt("by", v).apply()
 
     companion object {
-        const val SCRIPT_LATIN = "latin"
-        const val SCRIPT_JA = "ja"
-        const val SCRIPT_ZH = "zh"
+        const val GEMINI = "gemini"
+        const val OPENAI = "openai"
+        const val CLAUDE = "claude"
 
-        const val INTERVAL_FAST = 250L
-        const val INTERVAL_NORMAL = 700L
-        const val INTERVAL_SLOW = 2000L
+        fun defaultModel(p: String) = when (p) {
+            OPENAI -> "gpt-5-mini"
+            CLAUDE -> "claude-haiku-5-5"
+            else -> "gemini-flash-latest"
+        }
+
+        fun label(p: String) = when (p) {
+            OPENAI -> "ChatGPT"
+            CLAUDE -> "Claude"
+            else -> "Gemini"
+        }
+
+        fun keyUrl(p: String) = when (p) {
+            OPENAI -> "https://platform.openai.com/api-keys"
+            CLAUDE -> "https://console.anthropic.com/settings/keys"
+            else -> "https://aistudio.google.com/apikey"
+        }
     }
 }
