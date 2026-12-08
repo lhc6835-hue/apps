@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="스캔아이"
+            android:textColor="@color/scan_green"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            style="@style/Hint"
+            android:layout_marginBottom="16dp"
+            android:text="폰 화면을 실시간으로 보면서 물체엔 초록 박스를, 외국어엔 번역을 띄워줘요. 모든 분석은 폰 안에서 이뤄져요." />
+
+        <Button
+            android:id="@+id/startBtn"
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:backgroundTint="@color/scan_green_dark"
+            android:text="스캔 시작"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/statusText"
+            style="@style/Hint"
+            android:layout_marginTop="8dp"
+            android:gravity="center" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                style="@style/SectionTitle"
+                android:layout_marginTop="0dp"
+                android:text="무엇을 볼까요" />
+
+            <Switch
+                android:id="@+id/swObjects"
+                style="@style/OptSwitch"
+                android:text="물체 찾기 (초록 박스 + 이름)" />
+
+            <Switch
+                android:id="@+id/swScene"
+                style="@style/OptSwitch"
+                android:text="화면 전체 설명 (위쪽에 한 줄)" />
+
+            <Switch
+                android:id="@+id/swTranslate"
+                style="@style/OptSwitch"
+                android:text="외국어 번역 (한국어로)" />
+
+            <TextView
+                style="@style/SectionTitle"
+                android:text="번역할 글자 종류" />
+
+            <RadioGroup
+                android:id="@+id/rgScript"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <RadioButton
+                    android:id="@+id/rbLatin"
+                    style="@style/OptRadio"
+                    android:text="영어 · 유럽어 (가장 정확)" />
+
+                <RadioButton
+                    android:id="@+id/rbJapanese"
+                    style="@style/OptRadio"
+                    android:text="일본어 (+영어)" />
+
+                <RadioButton
+                    android:id="@+id/rbChinese"
+                    style="@style/OptRadio"
+                    android:text="중국어 (+영어)" />
+            </RadioGroup>
+
+            <TextView
+                style="@style/SectionTitle"
+                android:text="스캔 속도" />
+
+            <RadioGroup
+                android:id="@+id/rgSpeed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <RadioButton
+                    android:id="@+id/rbFast"
+                    style="@style/OptRadio"
+                    android:text="빠르게 (배터리 많이 씀)" />
+
+                <RadioButton
+                    android:id="@+id/rbNormal"
+                    style="@style/OptRadio"
+                    android:text="보통" />
+
+                <RadioButton
+                    android:id="@+id/rbSlow"
+                    style="@style/OptRadio"
+                    android:text="절약 (2초마다)" />
+            </RadioGroup>
+
+            <TextView
+                style="@style/Hint"
+                android:layout_marginTop="8dp"
+                android:text="설정은 스캔 중에도 바로 적용돼요." />
+        </LinearLayout>
+
+        <TextView
+            style="@style/SectionTitle"
+            android:text="처음 쓸 때" />
+
+        <TextView
+            style="@style/Hint"
+            android:lineSpacingExtra="4dp"
+            android:text="1. '다른 앱 위에 표시' 권한을 켜주세요 (박스를 그리는 데 필요해요)\n2. 화면 녹화 확인 창이 뜨면 '전체 화면'으로 시작을 눌러주세요\n3. 번역은 언어마다 처음 한 번 모델(약 30MB)을 받아요. 와이파이에서 쓰는 걸 추천해요\n4. 멈추거나 끄려면 알림창의 '일시정지' / '끄기'를 누르세요" />
+    </LinearLayout>
+</ScrollView>

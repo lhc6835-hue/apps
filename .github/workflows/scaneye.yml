@@ -1,0 +1,46 @@
+name: ScanEye APK
+
+on:
+  push:
+    paths:
+      - "scaneye/**"
+      - ".github/workflows/scaneye.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scaneye
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../ScanEye.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScanEye
+          path: ScanEye.apk
+
+      - name: Publish download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete scaneye-latest --yes --cleanup-tag || true
+          gh release create scaneye-latest ../ScanEye.apk \
+            --target "$GITHUB_SHA" \
+            --title "스캔아이 최신 APK" \
+            --notes "폰에서 ScanEye.apk를 눌러 받아 설치하세요. (빌드: ${GITHUB_SHA::7})"
