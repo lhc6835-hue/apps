@@ -18,6 +18,11 @@ class Audio {
     this.muted = localStorage.getItem("ppg.mute") === "1";
     this.loading = null;
     this.speed = 1;
+    this.loops = new Set();
+  }
+  stopLoops() {
+    for (const h of this.loops) h.stop(0.1);
+    this.loops.clear();
   }
   /** 첫 사용자 입력에서 호출. */
   unlock() {
@@ -75,10 +80,12 @@ class Audio {
     src.loop = !!o.loop;
     const t0 = c.currentTime + (o.delay ?? 0);
     src.start(t0);
-    return {
+    const self = this;
+    const h = {
       src,
       gain: g,
       stop(fade = 0.08) {
+        self.loops.delete(h);
         try {
           g.gain.setTargetAtTime(0, c.currentTime, fade / 3);
           src.stop(c.currentTime + fade + 0.05);
@@ -91,6 +98,8 @@ class Audio {
         g.gain.setTargetAtTime(v, c.currentTime, 0.05);
       },
     };
+    if (src.loop) this.loops.add(h);
+    return h;
   }
   /** 드럼롤: dur초 동안 점점 빨라지는 스네어. stop()으로 끊을 수 있다. */
   drumroll(dur = 2, o = {}) {

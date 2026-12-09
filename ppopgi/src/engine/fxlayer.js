@@ -27,7 +27,9 @@ export class FxLayer {
   }
   add(name, o = {}) {
     const mod = typeof name === "string" ? FX[name] : name;
-    const fx = createFx(mod, { seed: ++seedN, ...o });
+    const clean = {};
+    for (const k in o) if (o[k] !== undefined) clean[k] = o[k];
+    const fx = createFx(mod, { seed: ++seedN, ...clean });
     fx.follow = o.follow ?? null;
     this.list.push(fx);
     return fx;

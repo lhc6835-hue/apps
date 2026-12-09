@@ -68,7 +68,7 @@ export class Actor {
     const sx = this.shake > 0 ? Math.round(Math.sin(this.t * 80) * 1.5) : 0;
     if (o.shadow !== false) shadow(p, this.x, this.y, 5 * this.scale * (1 - Math.min(0.5, this.z / 80)), 0.35 * this.a);
     drawPerson(p, this.person, this.x + sx, this.y - this.z, {
-      pose: this.pose2, expr: this.expr, flip: this.flip, scale: this.scale, a: this.a, white: this.white > 0.5, tint: this.tint, squash: this.squash,
+      pose: this.pose2, expr: this.expr, flip: this.flip, scale: this.scale, a: this.a, white: this.white > 0.5, tint: this.tint, tintK: this.tintK, squash: this.squash,
     });
     if (this.tag && o.tag !== false) nameTag(p, this.person, this.x, this.y + 2, { a: this.a, max: o.tagMax ?? 44, size: o.tagSize ?? 7 });
   }

@@ -70,6 +70,8 @@ export class Runner {
     this.waits.length = 0;
     this.app.hidePrompt();
     this.game.dispose?.();
+    sfx.stopLoops();
+    this.screen.world.ox = this.screen.world.oy = 0;
     this.screen.setDim(0);
     this.screen.setVignette(0);
     this.screen.resetCam(true);
@@ -235,7 +237,9 @@ export class Runner {
   }
 
   draw() {
-    const sc = this.screen;
+    const sc = this.screen, v = this.game.view;
+    sc.world.ox = v ? Math.round(v.x) : 0;
+    sc.world.oy = v ? Math.round(v.y) : 0;
     const p = sc.begin();
     this.game.draw(p, sc.world);
     p.reset();
