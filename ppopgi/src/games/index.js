@@ -18,5 +18,11 @@ import chairs from "./chairs.js";
 import rps from "./rps.js";
 import fishing from "./fishing.js";
 import bottle from "./bottle.js";
+import chests from "./chests.js";
+import cupid from "./cupid.js";
+import darts from "./darts.js";
+import plinko from "./plinko.js";
+import zombie from "./zombie.js";
+import sumo from "./sumo.js";
 
-export const GAMES = [roulette, capsule, marble, battle, bomb, slot, race, ladder, lotto, spotlight, claw, cards, meteor, dice, balloon, chairs, rps, fishing, bottle];
+export const GAMES = [roulette, capsule, marble, battle, bomb, slot, race, ladder, lotto, spotlight, claw, cards, meteor, dice, balloon, chairs, rps, fishing, bottle, chests, cupid, darts, plinko, zombie, sumo];

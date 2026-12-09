@@ -187,7 +187,7 @@ export default {
               r.shown = Math.min(1, (ctx.t - t0) / 0.12);
             }
           };
-          anim();
+          anim().catch(() => {});
           await ctx.wait(Math.max(0.02, 1.2 / rungs.length));
         }
         await ctx.wait(0.3);
