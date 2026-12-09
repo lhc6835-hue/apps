@@ -13,7 +13,7 @@ function buildTrack(R) {
   seg(Rt, -40, Rt, GOAL + 40);
   // 핀밭
   for (let row = 0, y = 104; y < 420; row++, y += 22)
-    for (let x = L + 12 + (row % 2 ? 12 : 0); x < Rt - 6; x += 24) if (R.chance(0.92)) pegs.push([x + R.range(-1.5, 1.5), y, 2.5]);
+    for (let x = L + 17 + (row % 2 ? 12 : 0); x <= Rt - 17; x += 24) if (R.chance(0.92)) pegs.push([x + R.range(-1.5, 1.5), y, 2.5]);
   // 깔때기 → 회전 날개 방
   seg(L, 440, 214, 492);
   seg(Rt, 440, 266, 492);
@@ -25,9 +25,14 @@ function buildTrack(R) {
   const zz = [[L, 696, Rt - 50, 756], [Rt, 790, L + 50, 850], [L, 884, Rt - 50, 944], [Rt, 978, L + 50, 1038]];
   for (const [x1, y1, x2, y2] of zz) {
     seg(x1, y1, x2, y2);
-    // 경사로 위 작은 턱
-    const k = R.range(0.3, 0.7), mx = x1 + (x2 - x1) * k, my = y1 + (y2 - y1) * k;
-    pegs.push([mx, my - 5, 2.5]);
+    // 경사로 위 작은 둔덕 (구르는 힘으로 넘어갈 수 있는 높이)
+    const k = R.range(0.3, 0.7), len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+    const nx = uy, ny = -ux; // 경사로 위쪽 법선
+    const at = (t) => [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t];
+    const [ax, ay] = at(k - 8 / len), [cx, cy] = at(k), [bx, by] = at(k + 8 / len);
+    const h = 3.5, sgn = ny < 0 ? 1 : -1;
+    seg(ax, ay, cx + nx * h * sgn, cy + ny * h * sgn);
+    seg(cx + nx * h * sgn, cy + ny * h * sgn, bx, by);
   }
   // 범퍼
   for (const [x, y] of [[170, 1080], [310, 1080], [240, 1130], [140, 1170], [340, 1170], [205, 1205], [275, 1205]]) bumps.push([x + R.range(-6, 6), y, 9, 0]);
@@ -59,7 +64,7 @@ export default {
   create(ctx) {
     const R = ctx.rng, T = buildTrack(R);
     const balls = ctx.people.map((per, i) => ({
-      per, x: 0, y: 0, vx: 0, vy: 0, done: false, still: 0, init: [...per.name][0] ?? "?", c: hex(per.color), lit: mix(hex(per.color), WHITE, 0.5), dk: scale(hex(per.color), 0.55),
+      per, x: 0, y: 0, vx: 0, vy: 0, w: 0, ang: R.range(0, TAU), touch: false, done: false, still: 0, init: [...per.name][0] ?? "?", c: hex(per.color), lit: mix(hex(per.color), WHITE, 0.5), dk: scale(hex(per.color), 0.55),
     }));
     // 출발 위치 섞기
     const order = balls.map((_, i) => i).sort(() => R.next() - 0.5);
@@ -103,7 +108,30 @@ export default {
       p.glow(240, GOAL, 60, GOLD[2], 0.3);
     }, 480, HT);
 
-    const collideSeg = (b, x1, y1, x2, y2, e = 0.35, vx0 = 0, vy0 = 0) => {
+    // 접촉 처리: 구슬(속이 찬 구, I = 2/5·m·r²)의 반발 + 마찰 + 회전.
+    // n: 면에서 공 쪽으로 향하는 법선, (svx, svy): 면의 속도(회전 날개 등)
+    const MU = 0.45;
+    const contact = (b, nx, ny, svx, svy, e) => {
+      const rvx = b.vx - svx, rvy = b.vy - svy, vn = rvx * nx + rvy * ny;
+      if (vn >= 0) return;
+      // 살살 닿는 접촉은 튀지 않게 (굴러가는 중 떨림 방지)
+      const ee = vn > -40 ? 0 : e;
+      const jn = -(1 + ee) * vn;
+      b.vx += jn * nx;
+      b.vy += jn * ny;
+      // 접점 미끄러짐 = 접선 속도 - ω·r  (t = (-ny, nx))
+      const tx = -ny, ty = nx;
+      const slip = (b.vx - svx) * tx + (b.vy - svy) * ty - b.w * BR;
+      let jt = slip / 3.5;
+      const lim = MU * jn;
+      if (jt > lim) jt = lim;
+      if (jt < -lim) jt = -lim;
+      b.vx -= jt * tx;
+      b.vy -= jt * ty;
+      b.w += (2.5 * jt) / BR;
+      b.touch = true;
+    };
+    const collideSeg = (b, x1, y1, x2, y2, e = 0.3, vx0 = 0, vy0 = 0) => {
       const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy;
       const u = clamp(((b.x - x1) * dx + (b.y - y1) * dy) / L2);
       const px = x1 + dx * u, py = y1 + dy * u, ex = b.x - px, ey = b.y - py, d = Math.hypot(ex, ey), m = BR + 2;
@@ -111,13 +139,7 @@ export default {
       const nx = ex / d, ny = ey / d;
       b.x = px + nx * m;
       b.y = py + ny * m;
-      const rvx = b.vx - vx0, rvy = b.vy - vy0, vn = rvx * nx + rvy * ny;
-      if (vn < 0) {
-        b.vx -= (1 + e) * vn * nx;
-        b.vy -= (1 + e) * vn * ny;
-        b.vx *= 0.995;
-        b.vy *= 0.995;
-      }
+      contact(b, nx, ny, vx0, vy0, e);
       return true;
     };
     const collideCircle = (b, x, y, r, e) => {
@@ -127,11 +149,8 @@ export default {
       b.x = x + nx * m;
       b.y = y + ny * m;
       const vn = b.vx * nx + b.vy * ny;
-      if (vn < 0) {
-        b.vx -= (1 + e) * vn * nx;
-        b.vy -= (1 + e) * vn * ny;
-      }
-      return true;
+      contact(b, nx, ny, 0, 0, e);
+      return vn < 0;
     };
 
     const step = (dt) => {
@@ -139,19 +158,25 @@ export default {
       for (const b of balls) {
         if (b.done) continue;
         b.vy += G * dt;
-        b.vx += R.range(-6, 6) * dt;
+        // 공기 저항 + 바닥에 닿아 있을 때 약한 구름 저항
+        const drag = Math.exp(-(b.touch ? 0.12 : 0.04) * dt);
+        b.vx *= drag;
+        b.vy *= drag;
+        b.w *= Math.exp(-(b.touch ? 0.1 : 0.02) * dt);
+        b.touch = false;
         const sp = Math.hypot(b.vx, b.vy);
-        if (sp > 380) (b.vx *= 380 / sp), (b.vy *= 380 / sp);
+        if (sp > 560) (b.vx *= 560 / sp), (b.vy *= 560 / sp);
         b.x += b.vx * dt;
         b.y += b.vy * dt;
+        b.ang += b.w * dt;
         if (gate && b.y > 66) {
           b.y = 66;
           b.vy = Math.min(0, b.vy) * -0.2;
         }
         for (const s of T.segs) collideSeg(b, ...s);
-        for (const [x, y, r] of T.pegs) if (Math.abs(b.y - y) < 12 && collideCircle(b, x, y, r, 0.55) && Math.abs(b.vy) > 60 && R.chance(0.08)) sfx.play("tick3", { vol: 0.08, rate: 1.6 });
+        for (const [x, y, r] of T.pegs) if (Math.abs(b.y - y) < 12 && collideCircle(b, x, y, r, 0.5) && Math.abs(b.vy) > 60 && R.chance(0.08)) sfx.play("tick3", { vol: 0.08, rate: 1.6 });
         for (const bm of T.bumps)
-          if (Math.abs(b.y - bm[1]) < 18 && collideCircle(b, bm[0], bm[1], bm[2], 1.15)) {
+          if (Math.abs(b.y - bm[1]) < 18 && collideCircle(b, bm[0], bm[1], bm[2], 1.1)) {
             if (!bm[3] || bm[3] < ctx.t - 0.15) sfx.play("inter4", { vol: 0.2, rate: 1.2 + R.range(0, 0.4) });
             bm[3] = ctx.t;
           }
@@ -161,7 +186,7 @@ export default {
           const x1 = s.cx - ca * s.len, y1 = s.cy - sa * s.len, x2 = s.cx + ca * s.len, y2 = s.cy + sa * s.len;
           // 접점 속도 (회전)
           const rx = b.x - s.cx, ry = b.y - s.cy;
-          collideSeg(b, x1, y1, x2, y2, 0.5, -s.w * ry, s.w * rx);
+          collideSeg(b, x1, y1, x2, y2, 0.4, -s.w * ry, s.w * rx);
         }
         if (b.y > GOAL && b.x > 200 && b.x < 280) {
           b.done = true;
@@ -184,8 +209,18 @@ export default {
             A.x -= nx * o; A.y -= ny * o; B.x += nx * o; B.y += ny * o;
             const vn = (B.vx - A.vx) * nx + (B.vy - A.vy) * ny;
             if (vn < 0) {
-              const k = -vn * 0.8;
+              const ee = vn > -40 ? 0 : 0.85;
+              const k = (-vn * (1 + ee)) / 2;
               A.vx -= nx * k; A.vy -= ny * k; B.vx += nx * k; B.vy += ny * k;
+              // 접점 미끄러짐 (서로의 회전 포함)
+              const tx = -ny, ty = nx;
+              const slip = (B.vx - A.vx) * tx + (B.vy - A.vy) * ty + (A.w + B.w) * BR;
+              let jt = slip / 7;
+              const lim = 0.15 * k;
+              jt = Math.max(-lim, Math.min(lim, jt));
+              A.vx += jt * tx; A.vy += jt * ty; B.vx -= jt * tx; B.vy -= jt * ty;
+              A.w -= (2.5 * jt) / BR; B.w -= (2.5 * jt) / BR;
+              A.touch = B.touch = true;
             }
           }
         }
@@ -214,16 +249,17 @@ export default {
         return tall.subarray(y * 480, (y + 270) * 480);
       },
       update(dt) {
-        const n = Math.max(2, Math.ceil(dt * 360));
-        if (count < 0 || !gate || true) for (let i = 0; i < n; i++) step(dt / n);
+        const n = Math.max(2, Math.ceil(dt * 480));
+        for (let i = 0; i < n; i++) step(dt / n);
         // 멈춘 공 툭 치기
         for (const b of balls) {
           if (b.done || gate) continue;
-          if (Math.hypot(b.vx, b.vy) < 10) b.still += dt;
+          if (Math.hypot(b.vx, b.vy) < 6) b.still += dt;
           else b.still = 0;
-          if (b.still > 1.2) {
-            b.vx += R.range(-80, 80);
-            b.vy -= R.range(40, 120);
+          if (b.still > 2.5) {
+            // 기계를 톡 친 것처럼 살짝만
+            b.vx += R.range(-40, 40);
+            b.vy -= R.range(30, 60);
             b.still = 0;
           }
         }
@@ -278,6 +314,11 @@ export default {
           if (b.done) continue;
           p.circle(b.x, b.y, BR + 0.5, b.dk);
           p.circle(b.x, b.y, BR - 0.5, (d, a) => (d > 0.55 && Math.sin(a) > 0.2 ? b.dk : b.c));
+          // 구슬 속 무늬 (회전 표시)
+          for (const o of [0, Math.PI]) {
+            const mx = b.x + Math.cos(b.ang + o) * 3.2, my = b.y + Math.sin(b.ang + o) * 3.2;
+            p.px(mx, my, b.lit);
+          }
           p.px(b.x - 2, b.y - 3, b.lit);
           p.px(b.x - 3, b.y - 2, b.lit);
           p.px(b.x - 2, b.y - 2, WHITE);
