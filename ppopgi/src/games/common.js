@@ -153,3 +153,13 @@ export function roundSpeed(ctx, round) {
   if (round >= 3 && ctx.remaining.length > 4) return 2;
   return 1;
 }
+
+/** 반투명 타원 (디더링 없이 섞기) */
+export function softEllipse(p, cx, cy, rx, ry, c, a) {
+  if (a <= 0 || rx < 0.5 || ry < 0.5) return;
+  for (let y = Math.floor(cy - ry); y <= cy + ry; y++)
+    for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
+      const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry;
+      if (dx * dx + dy * dy <= 1) p.blend(x, y, c, a);
+    }
+}
