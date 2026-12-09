@@ -143,7 +143,7 @@ export default {
         let round = 0;
         while (!ctx.decided) {
           await ctx.prompt(round === 0 ? "낚싯대 던지기!" : "다시 던지기!");
-          const fast = round >= 3 && fish.filter((f) => f.in).length > 4;
+          const fast = round >= (ctx.session.full ? 2 : 3) && fish.filter((f) => f.in).length > 4;
           // 휙~ 퐁당
           bend = -0.6;
           sfx.play("whistle", { vol: 0.3, rate: 2.2 });

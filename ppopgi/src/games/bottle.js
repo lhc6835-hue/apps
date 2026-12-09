@@ -116,7 +116,7 @@ export default {
           layout();
           await ctx.wait(0.6);
           await ctx.prompt(round === 0 ? "병 돌리기!" : "한 번 더 돌리기!");
-          const fast = round >= 3 && seats.length > 4;
+          const fast = round >= (ctx.session.full ? 2 : 3) && seats.length > 4;
           vel = R.range(16, 22) * (R.chance(0.5) ? 1 : -1);
           sfx.play("whistle", { vol: 0.3, rate: 1.5 });
           ctx.tension(1);

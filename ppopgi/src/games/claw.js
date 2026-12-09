@@ -129,7 +129,7 @@ export default {
           await ctx.prompt(round === 0 ? "코인 넣기!" : "한 판 더!");
           sfx.play("coin", { vol: 0.5 });
           sfx.play("inter1", { vol: 0.35, delay: 0.15 });
-          const fast = round >= 3 && dolls.filter((d) => d.in).length > 4;
+          const fast = round >= (ctx.session.full ? 1 : 3) && dolls.filter((d) => d.in).length > 4;
           const pool = dolls.filter((d) => d.in);
           const target = pool[R.int(0, pool.length - 1)];
           // 좌우로 왔다갔다 (조준)
@@ -172,7 +172,7 @@ export default {
           claw.vsp = fast ? 120 : 70;
           const up = sfx.play("mech2", { vol: 0.25, loop: true, rate: 1 });
           // 놓치기 (첫 판엔 자주)
-          const slip = !fast && (tries === 0 ? R.chance(0.6) : R.chance(0.25));
+          const slip = !fast && !(ctx.session.full && round > 0) && (tries === 0 ? R.chance(0.6) : R.chance(0.25));
           if (slip) {
             await ctx.until(() => claw.y < target.y - 26 - 40 || claw.y <= RAIL + 1);
             claw.sway = 4;

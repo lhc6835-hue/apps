@@ -201,7 +201,7 @@ export default {
         let round = 0;
         while (!ctx.decided) {
           await ctx.prompt(round === 0 ? "송풍기 켜기!" : "다음 공 추첨!");
-          const fast = round >= 3 && ctx.remaining.length > 4;
+          const fast = round >= (ctx.session.full ? 2 : 3) && ctx.remaining.length > 4;
           // 바람 세게
           const wind = sfx.play("vapor", { vol: 0.25, loop: true, rate: 0.7 });
           for (let k = 0; k < 20; k++) {

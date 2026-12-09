@@ -162,3 +162,8 @@ textarea:focus { box-shadow: inset 0 0 0 3px var(--gold); }
   .btn.big { font-size: 20px; padding: 12px 24px 15px; }
   .hud-top .btn.small { font-size: 11px; padding: 5px 6px 7px; }
 }
+
+/* 만든 사람들 */
+.btn.tiny { font-size: 11px; padding: 4px 8px 6px; margin-top: 10px; opacity: 0.85; }
+.credits p { margin: 0 0 12px; line-height: 1.6; font-size: 13px; }
+.credits b { color: var(--gold, #ffe066); }

@@ -176,6 +176,8 @@ class App {
       this.go("title", false);
     };
     $("#btn-modal-close").onclick = $("#btn-modal-ok").onclick = () => $("#modal").classList.add("hidden");
+    $("#btn-credits").onclick = () => this.openCredits();
+    $(".title-sub").textContent = `${GAMES.length}가지 뽑기 방식으로 운명을 결정하세요`;
     $("#btn-copy").onclick = () => {
       navigator.clipboard?.writeText(this.resultText).then(
         () => this.toast("결과를 복사했어요"),
@@ -256,7 +258,10 @@ class App {
     return CATEGORIES[this.cat].items ? dedupe(this.items) : dedupe(this.names);
   }
   gameList() {
-    return GAMES.filter((g) => (this.filter === "all" ? true : g.cats.includes(this.cat)));
+    if (this.filter === "all") return GAMES.slice();
+    // 그 카테고리를 앞쪽에 적어 둔 게임(전용에 가까운 것)이 먼저, 같으면 인기 우선
+    const score = (g) => g.cats.indexOf(this.cat) * 2 - (g.hot ? 1 : 0);
+    return GAMES.filter((g) => g.cats.includes(this.cat)).sort((a, b) => score(a) - score(b));
   }
   gameOk(g) {
     const n = this.entries.length;
@@ -408,7 +413,21 @@ class App {
       $("#ticker").innerHTML = "";
     }, 1800);
   }
+  openCredits() {
+    sfx.play("select", { vol: 0.5 });
+    $("#modal-title").textContent = "만든 사람들 · 출처";
+    $("#btn-copy").classList.add("hidden");
+    $("#modal-body").innerHTML = `<div class="credits">
+      <p><b>게임·캐릭터·이펙트·배경</b><br>뽑기천국을 위해 새로 그린 픽셀 아트예요. 이펙트는 pixelfx 엔진 위에서 직접 만들었어요.</p>
+      <p><b>효과음</b><br>Juhani Junkala — The Essential Retro Video Game Sound Effects Collection (CC0, OpenGameArt)<br>
+      환호성: Gregor Quendel — Free Crowd Cheering Sounds (CC BY 4.0, 잘라서 사용)</p>
+      <p><b>글꼴</b><br>갈무리 Galmuri — quiple (SIL Open Font License 1.1)</p>
+      <p><b>엔진</b><br>pixelfx core — Patch, Hugo Duprez (MIT)</p>
+    </div>`;
+    $("#modal").classList.remove("hidden");
+  }
   openResult() {
+    $("#btn-copy").classList.remove("hidden");
     const r = this.runner;
     if (!r) return;
     sfx.play("select", { vol: 0.5 });

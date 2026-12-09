@@ -108,7 +108,7 @@ export default {
           dim = 1;
           lamp.on = 0;
           await ctx.wait(0.5);
-          const fast = round >= 3 && stage.length > 4;
+          const fast = round >= (ctx.session.full ? 2 : 3) && stage.length > 4;
           // 조명 켜짐
           lamp.src = R.pick([120, 240, 360]);
           let i = R.int(0, stage.length - 1);
