@@ -24,5 +24,13 @@ import darts from "./darts.js";
 import plinko from "./plinko.js";
 import zombie from "./zombie.js";
 import sumo from "./sumo.js";
+import jump from "./jump.js";
+import tiles from "./tiles.js";
+import snowball from "./snowball.js";
+import ski from "./ski.js";
+import duck from "./duck.js";
+import bumper from "./bumper.js";
+import armwrestle from "./armwrestle.js";
+import cannon from "./cannon.js";
 
-export const GAMES = [roulette, capsule, marble, battle, bomb, slot, race, ladder, lotto, spotlight, claw, cards, meteor, dice, balloon, chairs, rps, fishing, bottle, chests, cupid, darts, plinko, zombie, sumo];
+export const GAMES = [roulette, capsule, marble, battle, bomb, slot, race, ladder, lotto, spotlight, claw, cards, meteor, dice, balloon, chairs, rps, fishing, bottle, chests, cupid, darts, plinko, zombie, sumo, jump, tiles, snowball, ski, duck, bumper, armwrestle, cannon];
