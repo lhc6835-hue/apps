@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>해시계 정원</title>
+<meta name="claude:search" content="해시계 정원은 돌기둥을 세워 그림자를 드리우는 논리 퍼즐 게임입니다. 해가 동·남·서·북 네 방향에서 차례로 비추고, 기둥은 높이만큼 반대쪽으로 그림자를 만듭니다. 꽃은 그늘이 한 번 이하, 버섯은 두 번 이상이어야 하며 위에서 내려다본 잔디 정원 판에 11개 스테이지가 있습니다. 스도쿠나 노노그램 같은 펜슬 퍼즐 계열입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+<style>
+/* VOICE 차분한 정원 퍼즐, 게임이지만 조용하고 또렷하게
+   IDEA 위에서 내려다본 돌담 화단, 둘레를 도는 해가 해시계처럼 그림자를 돌린다
+   PICTURE 큰 잔디 판 자체: 기둥, 꽃, 버섯, 해 방향에 따라 길게 눕는 남색 그림자
+   COLOUR 세이지 바탕, 잔디 초록, 돌 회색, 해 노랑 하나를 강조로, 그림자는 남색
+   TYPE Jua(제목, 숫자) + Gowun Dodum(본문)
+   LAYOUT 노트북: 왼쪽 큰 판, 오른쪽 해 조작·기둥 바구니·규칙. 폰: 제목, 판, 조작 순 */
+:root{color-scheme:light dark;
+--bg:light-dark(#e6eedb,#0f1913);--ink:light-dark(#1c2a1f,#e4eedc);--mut:light-dark(#4f6152,#a6b8a6);
+--panel:light-dark(#f4f8ee,#17241b);--line:light-dark(#c5d3b8,#2b3d2f);
+--g1:light-dark(#8cc46a,#3d6a37);--g2:light-dark(#82bb60,#376231);--wall:light-dark(#9a8f7c,#4a4438);
+--shade:light-dark(rgba(28,36,92,.42),rgba(4,6,30,.62));--sun:#ffbe1a;--ok:light-dark(#2e7d32,#8fd694);--bad:#e0413a;
+--stone1:light-dark(#d9d6cf,#a9a59c);--stone2:light-dark(#9c978c,#6d695f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Gowun Dodum",system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+.top{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px 24px;padding:20px max(4vw,16px) 8px;max-width:1240px;margin:0 auto}
+h1{font:400 clamp(32px,5vw,46px)/1.05 Jua,sans-serif;letter-spacing:-.02em;margin:0}
+.lvls{display:flex;flex-wrap:wrap;gap:6px}
+.lvls button{width:40px;height:40px;border-radius:50%;border:1.5px solid var(--line);background:var(--panel);font-family:Jua,sans-serif;font-size:16px}
+.lvls button.done{background:var(--g1);border-color:transparent;color:#183018}
+.lvls button.cur{border-color:var(--ink);border-width:2.5px}
+main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(16px,3vw,40px);padding:12px max(4vw,16px) 40px;max-width:1240px;margin:0 auto;align-items:start}
+.stage{position:relative;padding:40px;max-width:640px;width:100%;justify-self:center}
+.wall{position:relative;background:var(--wall);padding:8px;border-radius:14px;box-shadow:0 6px 0 color-mix(in srgb,var(--wall),#000 30%)}
+.board{position:relative;display:grid;border-radius:8px;overflow:hidden;aspect-ratio:1}
+.cell{position:relative;border:0;padding:0;background:var(--g1);aspect-ratio:1}
+.cell:nth-child(odd){background:var(--g2)}
+.cell:hover{filter:brightness(1.06)}
+.cell svg{position:absolute;inset:0;width:100%;height:100%;z-index:2}
+.cell.clue{cursor:default}
+.shades{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+.board .cell svg.pil{z-index:3}
+.sun{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;transition:left .7s cubic-bezier(.4,0,.2,1),top .7s cubic-bezier(.4,0,.2,1),opacity .3s;z-index:5;pointer-events:none}
+.cmp{position:absolute;font:15px Jua,sans-serif;color:var(--mut)}
+.cmp.e{right:8px;top:50%;transform:translateY(-50%)}.cmp.w{left:8px;top:50%;transform:translateY(-50%)}
+.cmp.n{top:8px;left:50%;transform:translateX(-50%)}.cmp.s{bottom:8px;left:50%;transform:translateX(-50%)}
+.side{display:grid;gap:14px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.box h2{font:400 20px/1.2 Jua,sans-serif;margin:0 0 10px}
+.seg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;background:var(--bg);padding:4px;border-radius:12px}
+.seg button{min-height:44px;border:0;border-radius:9px;background:transparent;font-family:Jua,sans-serif;font-size:16px}
+.seg button[aria-pressed=true]{background:var(--sun);color:#3a2a00}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel)}
+.btn.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn:disabled{opacity:.4;cursor:default}
+.tray{display:flex;flex-wrap:wrap;gap:8px}
+.tray button{width:58px;height:70px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);padding:4px;position:relative}
+.tray button svg{width:100%;height:100%}
+.tray button.sel{border-color:var(--sun);border-width:3px;background:color-mix(in srgb,var(--sun) 16%,var(--bg))}
+.tray button.used{opacity:.35}
+.status{font:400 20px/1.3 Jua,sans-serif;margin:0}
+.status.win{color:var(--ok)}
+.tally{display:flex;gap:16px;flex-wrap:wrap;margin-top:6px;color:var(--mut);font-size:15px}
+.tally b{color:var(--ink);font-weight:400;font-family:Jua,sans-serif;white-space:nowrap}
+.rules{margin:0;padding-left:20px;font-size:15px}
+.rules li{margin:3px 0}
+.legend{display:flex;gap:6px;align-items:center}
+.legend svg{width:22px;height:22px;flex:none}
+.win-card{position:absolute;inset:40px;display:none;place-items:center;z-index:9;pointer-events:none}
+.win-card.on{display:grid}
+.win-card div{pointer-events:auto;background:var(--panel);border:2px solid var(--sun);border-radius:18px;padding:22px 26px;text-align:center;box-shadow:0 12px 30px rgba(0,0,0,.2)}
+.win-card p{font:400 26px/1.2 Jua,sans-serif;margin:0 0 4px}
+.foot{color:var(--mut);font-size:13px;margin-top:4px}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}.stage{padding:34px}.win-card{inset:34px}}
+@media(max-width:600px){.top{padding-top:14px}.stage{padding:28px}.win-card{inset:28px}.cmp{font-size:13px;}.cmp.e{right:4px}.cmp.w{left:4px}.cmp.n{top:4px}.cmp.s{bottom:4px}.sun{width:34px;height:34px;margin:-17px 0 0 -17px}}
+@media(prefers-reduced-motion:reduce){.sun{transition:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>해시계 정원</h1>
+  <nav class="lvls" id="lvls" aria-label="스테이지"></nav>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <span class="cmp n">북</span><span class="cmp s">남</span><span class="cmp w">서</span><span class="cmp e">동</span>
+    <svg class="sun" id="sun" viewBox="0 0 44 44" aria-hidden="true"><g stroke="#ffbe1a" stroke-width="3" stroke-linecap="round"><path d="M22 2v6M22 36v6M2 22h6M36 22h6M7.9 7.9l4.2 4.2M31.9 31.9l4.2 4.2M7.9 36.1l4.2-4.2M31.9 12.1l4.2-4.2"/></g><circle cx="22" cy="22" r="10" fill="#ffbe1a"/><circle cx="19" cy="19" r="4" fill="#ffe07a"/></svg>
+    <div class="wall"><div class="board" id="board"></div></div>
+    <div class="win-card" id="win"><div><p>정원이 활짝 웃어요</p><div class="foot" id="winNote"></div><div class="row" style="justify-content:center"><button class="btn main" id="next">다음 정원</button></div></div></div>
+  </div>
+  <aside class="side">
+    <section class="box">
+      <p class="status" id="status"></p>
+      <div class="tally" id="tally"></div>
+    </section>
+    <section class="box">
+      <h2>해의 위치</h2>
+      <div class="seg" id="seg" role="group" aria-label="해의 위치">
+        <button data-t="-1">하루</button><button data-t="0">동</button><button data-t="1">남</button><button data-t="2">서</button><button data-t="3">북</button>
+      </div>
+      <div class="row"><button class="btn" id="play">해 한 바퀴 돌리기</button></div>
+    </section>
+    <section class="box">
+      <h2>돌기둥 바구니</h2>
+      <div class="tray" id="tray"></div>
+      <div class="row">
+        <button class="btn" id="undo">되돌리기</button>
+        <button class="btn" id="reset">다시 하기</button>
+        <button class="btn" id="hint">힌트</button>
+      </div>
+    </section>
+    <section class="box">
+      <h2>규칙</h2>
+      <ol class="rules">
+        <li>바구니의 돌기둥을 모두 빈 잔디에 세워요.</li>
+        <li>해는 동, 남, 서, 북 순서로 비추고, 기둥은 해 반대쪽으로 <b>높이만큼</b> 그림자를 드리워요.</li>
+        <li class="legend"><svg viewBox="0 0 40 40" id="lgF"></svg><span>꽃은 하루에 그늘이 <b>1번 이하</b>여야 해요.</span></li>
+        <li class="legend"><svg viewBox="0 0 40 40" id="lgM"></svg><span>버섯은 그늘이 <b>2번 이상</b> 져야 해요.</span></li>
+      </ol>
+      <p class="foot">칸 가장자리의 작은 점은 그 방향 해일 때 그늘이 졌다는 뜻이에요. 오른쪽 점은 동쪽 해, 위쪽 점은 북쪽 해.</p>
+    </section>
+  </aside>
+</main>
+<script>
+{
+const LV=[
+ {h:[2,2],r:".....|.....|.....|..m..|....m",s:[[22,2],[19,2]]},
+ {h:[1,2,3],r:".f...|fm.m.|.f...|....m|.....",s:[[7,1],[9,2],[16,3]]},
+ {h:[2,2,3],r:"...m.|..mm.|.....|.m...|.....",s:[[2,2],[6,2],[18,3]]},
+ {h:[1,2,3],r:"ffff..|ff..f.|fmff.f|.f..f.|f.fff.|.f...f",s:[[5,1],[25,2],[16,3]]},
+ {h:[2,2,3],r:"ff.m.f|.ff.m.|f.ff..|f..ff.|f.ffff|fff.ff",s:[[25,2],[9,2],[4,3]]},
+ {h:[1,2,2,3],r:"m.....|..m...|f.....|......|m...mf|....f.",s:[[22,1],[2,2],[26,2],[6,3]]},
+ {h:[1,1,3,3],r:"....f.|.f..f.|.mfmf.|....mf|....f.|......",s:[[19,1],[21,1],[34,3],[12,3]]},
+ {h:[1,2,2,3],r:".mf....|m......|mf.....|..mm...|.......|.......|.......",s:[[8,1],[25,2],[0,2],[21,3]]},
+ {h:[2,2,3,3],r:".fff.ff|f.f..ff|..f.f.f|.m.f.f.|..f....|ffm..ff|..f.f..",s:[[39,2],[23,2],[21,3],[4,3]]},
+ {h:[1,1,2,2,3],r:".ffff..|ffff.ff|fff.f.m|f.fmfm.|.f.f..f|.m..f.f|f.fm.f.",s:[[19,1],[0,1],[43,2],[38,2],[27,3]]},
+ {h:[1,2,2,3,3],r:"fff..f.f|.ff..f..|ff.ff.ff|.mf..mf.|f..f.m.f|..f.f.f.|.f.f.f.f|.f.f.f.f",s:[[3,1],[41,2],[45,2],[24,3],[21,3]]}
+];
+const DIR=[[0,-1],[-1,0],[0,1],[1,0]],TN=['동','남','서','북'];
+const $=id=>document.getElementById(id);
+const KEY='sundial-garden-v1';
+let st={lv:0,pos:{},done:[],hints:{}};
+let t=-1,sel=0,hist=[],playing=null;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}};
+const cur=()=>LV[st.lv];
+const N=()=>cur().r.split('|').length;
+const clues=()=>cur().r.split('|').join('');
+const pos=()=>st.pos[st.lv]||(st.pos[st.lv]=cur().h.map(()=>-1));
+function masks(){const n=N(),m=new Array(n*n).fill(0),p=pos(),h=cur().h;
+  p.forEach((c,i)=>{if(c<0)return;const r=Math.floor(c/n),cc=c%n;DIR.forEach(([dr,dc],k)=>{for(let d=1;d<=h[i];d++){const y=r+dr*d,x=cc+dc*d;if(y<0||x<0||y>=n||x>=n)break;m[y*n+x]|=1<<k}})});return m}
+const bits=x=>(x&1)+(x>>1&1)+(x>>2&1)+(x>>3&1);
+function evalBoard(){const m=masks(),cl=clues(),all=pos().every(c=>c>=0);let fOk=0,fT=0,mOk=0,mT=0;const state={};
+  for(let i=0;i<cl.length;i++){const k=cl[i];if(k==='.')continue;const n=bits(m[i]);
+    if(k==='f'){fT++;const ok=n<=1;if(ok)fOk++;state[i]=ok?'ok':'bad'}
+    else{mT++;const ok=n>=2;if(ok)mOk++;state[i]=ok?'ok':(all?'bad':'wait')}}
+  return {m,state,fOk,fT,mOk,mT,all,win:all&&fOk===fT&&mOk===mT}}
+// drawings
+const flower=`<g transform="translate(20 20)"><g fill="#f26b9a">${[0,72,144,216,288].map(a=>`<ellipse rx="5.2" ry="8" cy="-7" transform="rotate(${a})"/>`).join('')}</g><g fill="#ffd2e2" opacity=".55">${[0,72,144,216,288].map(a=>`<ellipse rx="2" ry="4" cy="-8" transform="rotate(${a-8})"/>`).join('')}</g><circle r="4.6" fill="#ffc928"/><circle r="1.8" cx="-1.2" cy="-1.2" fill="#fff3b0"/></g>`;
+const mush=`<g transform="translate(20 21)"><ellipse cy="12" rx="10" ry="2.6" fill="#000" opacity=".18"/><path d="M-5 0h10l1.6 11.5c0 1.6-13.2 1.6-13.2 0z" fill="#f4ead5"/><path d="M1 0h4l1.6 11.5c0 .8-3 1.2-5.6 1.2z" fill="#d9ccb0"/><path d="M-14 1c0-10 6-15 14-15s14 5 14 15c-8 2.4-20 2.4-28 0z" fill="#e0413a"/><path d="M2-13.6c7 1.4 12 6 12 14.6-3 .9-6 1.4-9 1.6 2-6 0-12-3-16.2z" fill="#b92d27"/><circle cx="-6" cy="-5" r="2.6" fill="#fff"/><circle cx="3" cy="-8.5" r="2" fill="#fff"/><circle cx="7" cy="-2" r="2.2" fill="#fff"/><circle cx="-1" cy="-1" r="1.6" fill="#fff"/></g>`;
+function pillar(h,small){const bh=6+h*6,top=32-bh;return `<g><ellipse cx="20" cy="33" rx="12" ry="3.6" fill="#000" opacity=".22"/><path d="M10 ${top}v${bh}a10 3.4 0 0 0 20 0v-${bh}z" fill="var(--stone2)"/><path d="M10 ${top}v${bh}a10 3.4 0 0 0 7 3.1v-${bh}z" fill="var(--stone1)" opacity=".7"/><ellipse cx="20" cy="${top}" rx="10" ry="3.6" fill="var(--stone1)"/><text x="20" y="${top+bh/2+5}" text-anchor="middle" font-family="Jua,sans-serif" font-size="${small?13:12}" fill="#fff">${h}</text></g>`}
+$('lgF').innerHTML=flower;$('lgM').innerHTML=mush;
+function pips(mask,state){const c=state==='bad'?'var(--bad)':'#1c245c';const P=[[36.5,20],[20,36.5],[3.5,20],[20,3.5]];
+  return P.map(([x,y],k)=>`<circle cx="${x}" cy="${y}" r="2.6" fill="${mask>>k&1?c:'rgba(255,255,255,.55)'}"/>`).join('')+(state==='bad'?`<circle cx="20" cy="20" r="16.5" fill="none" stroke="var(--bad)" stroke-width="2.2"/>`:state==='ok'&&pos().every(c=>c>=0)?`<circle cx="20" cy="20" r="16.5" fill="none" stroke="#fff" stroke-width="1.6" opacity=".8"/>`:'')}
+function render(){
+  const n=N(),cl=clues(),p=pos(),h=cur().h,E=evalBoard();
+  $('lvls').innerHTML=LV.map((_,i)=>`<button data-l="${i}" class="${st.done.includes(i)?'done':''} ${i===st.lv?'cur':''}" aria-label="스테이지 ${i+1}" ${i===st.lv?'aria-current="true"':''}>${i+1}</button>`).join('');
+  const b=$('board');b.style.gridTemplateColumns=`repeat(${n},minmax(0,1fr))`;
+  const at={};p.forEach((c,i)=>{if(c>=0)at[c]=i});
+  let html='';
+  for(let i=0;i<n*n;i++){const k=cl[i],r=Math.floor(i/n),c=i%n,odd=(r+c)%2;
+    const bg=`style="background:var(${odd?'--g2':'--g1'})"`;
+    if(k!=='.'){html+=`<button class="cell clue" ${bg} data-c="${i}" aria-label="${k==='f'?'꽃':'버섯'}, 그늘 ${bits(E.m[i])}번"><svg viewBox="0 0 40 40">${k==='f'?flower:mush}${pips(E.m[i],E.state[i])}</svg></button>`}
+    else if(at[i]!=null){html+=`<button class="cell" ${bg} data-c="${i}" aria-label="높이 ${h[at[i]]} 기둥, 눌러서 빼기"><svg class="pil" viewBox="3 1 34 37">${pillar(h[at[i]])}</svg></button>`}
+    else html+=`<button class="cell" ${bg} data-c="${i}" aria-label="빈 잔디 ${r+1}행 ${c+1}열"></button>`}
+  b.innerHTML=html+`<svg class="shades" id="shades" viewBox="0 0 ${n} ${n}" preserveAspectRatio="none"></svg>`;
+  drawShades();
+  $('tray').innerHTML=h.map((x,i)=>`<button data-i="${i}" class="${i===sel?'sel':''} ${p[i]>=0?'used':''}" aria-label="높이 ${x} 기둥${p[i]>=0?', 놓음':''}" aria-pressed="${i===sel}"><svg viewBox="6 4 28 34">${pillar(x,1)}</svg></button>`).join('');
+  [...$('seg').children].forEach(x=>x.setAttribute('aria-pressed',+x.dataset.t===t));
+  placeSun();
+  const left=p.filter(c=>c<0).length;
+  $('status').className='status'+(E.win?' win':'');
+  $('status').textContent=E.win?'완성! 모든 꽃과 버섯이 만족해요':left?`스테이지 ${st.lv+1} · 기둥 ${left}개 남았어요`:'아직 불만인 친구가 있어요';
+  $('tally').innerHTML=`${E.fT?`<span>꽃 <b>${E.fOk} / ${E.fT}</b></span>`:''}${E.mT?`<span>버섯 <b>${E.mOk} / ${E.mT}</b></span>`:''}<span>힌트 <b>${st.hints[st.lv]||0}번</b></span>`;
+  $('undo').disabled=!hist.length;
+  if(E.win&&!st.done.includes(st.lv)){st.done.push(st.lv)}
+  $('win').classList.toggle('on',E.win);
+  $('winNote').textContent=st.lv<LV.length-1?`스테이지 ${st.lv+1} 클리어`:'마지막 정원까지 모두 가꿨어요';
+  $('next').textContent=st.lv<LV.length-1?'다음 정원':'처음 정원으로';
+  save()}
+function drawShades(){const n=N(),p=pos(),h=cur().h,w=.56,o=(1-w)/2;let s='';
+  const ts=t<0?[0,1,2,3]:[t];
+  ts.forEach(k=>{const [dr,dc]=DIR[k];let g='';
+    p.forEach((c,i)=>{if(c<0)return;const r=Math.floor(c/n),cc=c%n;
+      let L=0;for(let d=1;d<=h[i];d++){const y=r+dr*d,x=cc+dc*d;if(y<0||x<0||y>=n||x>=n)break;L=d}
+      if(!L)return;
+      if(dc){const x0=dc<0?cc-L+.06:cc+.5,x1=dc<0?cc+.5:cc+1+L-.06;g+=`<rect x="${x0}" y="${r+o}" width="${x1-x0}" height="${w}" rx=".22"/>`}
+      else{const y0=dr<0?r-L+.06:r+.5,y1=dr<0?r+.5:r+1+L-.06;g+=`<rect y="${y0}" x="${cc+o}" height="${y1-y0}" width="${w}" rx=".22"/>`}});
+    s+=`<g fill="var(--shade)" opacity="${t<0?.55:1}">${g}</g>`});
+  $('shades').innerHTML=s}
+function placeSun(){const sun=$('sun'),W=$('stage').clientWidth,pad=parseFloat(getComputedStyle($('stage')).paddingLeft)/2;
+  if(t<0){sun.style.opacity=0;return}sun.style.opacity=1;
+  const P=[[W-pad,W/2],[W/2,W-pad],[pad,W/2],[W/2,pad]][t];sun.style.left=P[0]+'px';sun.style.top=P[1]+'px'}
+function push(){hist.push(JSON.stringify(pos()));if(hist.length>200)hist.shift()}
+function nextFree(){const p=pos();const i=p.findIndex(c=>c<0);sel=i<0?sel:i}
+$('board').addEventListener('click',e=>{const el=e.target.closest('[data-c]');if(!el)return;const c=+el.dataset.c,p=pos();
+  if(clues()[c]!=='.')return;const at=p.indexOf(c);
+  if(at>=0){push();p[at]=-1;sel=at}
+  else{push();if(p[sel]>=0&&p.some(x=>x<0))nextFree();p[sel]=c;nextFree()}
+  render()});
+$('tray').addEventListener('click',e=>{const el=e.target.closest('[data-i]');if(!el)return;sel=+el.dataset.i;render()});
+$('seg').addEventListener('click',e=>{const el=e.target.closest('[data-t]');if(!el)return;stopPlay();t=+el.dataset.t;render()});
+$('lvls').addEventListener('click',e=>{const el=e.target.closest('[data-l]');if(!el)return;go(+el.dataset.l)});
+function go(i){stopPlay();st.lv=i;hist=[];sel=0;nextFree();t=-1;render()}
+$('next').onclick=()=>go((st.lv+1)%LV.length);
+$('undo').onclick=()=>{if(!hist.length)return;st.pos[st.lv]=JSON.parse(hist.pop());nextFree();render()};
+$('reset').onclick=()=>{push();st.pos[st.lv]=cur().h.map(()=>-1);sel=0;render()};
+$('hint').onclick=()=>{const p=pos(),h=cur().h,S=cur().s;
+  const miss=S.find(([c,x])=>!p.some((q,i)=>q===c&&h[i]===x));if(!miss)return;
+  const [c,x]=miss;push();
+  const occ=p.indexOf(c);if(occ>=0)p[occ]=-1;
+  const good=i=>S.some(([sc,sx])=>sc===p[i]&&sx===h[i]);
+  let i=h.findIndex((y,j)=>y===x&&p[j]<0);if(i<0)i=h.findIndex((y,j)=>y===x&&!good(j));
+  p[i]=c;st.hints[st.lv]=(st.hints[st.lv]||0)+1;nextFree();render()};
+function stopPlay(){if(playing){clearInterval(playing);playing=null;$('play').textContent='해 한 바퀴 돌리기'}}
+$('play').onclick=()=>{if(playing){stopPlay();t=-1;render();return}
+  t=0;render();$('play').textContent='멈추기';playing=setInterval(()=>{t++;if(t>3){stopPlay();t=-1}render()},1100)};
+const ro=new ResizeObserver(placeSun);ro.observe($('stage'));
+function start(d){
+  let had=false;
+  try{const s=d&&d.lv!=null?d:JSON.parse(localStorage.getItem(KEY)||'null');if(s&&LV[s.lv]){st={lv:s.lv,pos:s.pos||{},done:s.done||[],hints:s.hints||{}};had=true}}catch(e){}
+  if(!had)st.pos[0]=[22,-1]; /* 첫 방문: 기둥 하나를 미리 세워 둔 상태로 시작 */
+  nextFree();render()}
+window.claude?.hot?.snapshot?.(()=>st);
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
