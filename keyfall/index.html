@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KEYFALL</title>
+<meta name="claude:search" content="KEYFALL은 모션그래픽 편집 앱처럼 생긴 물리 퍼즐 게임이에요. 타임라인에서 파란 판, 노란 막대, 보라 공 같은 재료에 위치·회전·크기 키프레임과 이징을 넣어 떨어지는 공을 목표 지점까지 보내요. 재료마다 키프레임 개수가 제한된 12개 스테이지가 있어요.">
+<meta name="description" content="키프레임으로 공을 떨어뜨리는 모션그래픽 퍼즐 게임">
+<meta name="theme-color" content="#1c1d21">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231c1d21'/%3E%3Crect x='9' y='9' width='14' height='14' transform='rotate(45 16 16)' fill='%233d8bff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Unbounded:wght@700;900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ===== 타이틀 ===== -->
+  <section id="title" class="screen on">
+    <canvas id="tcv"></canvas>
+    <div class="t-menu" id="tmenu">
+      <button class="btn big pri" id="tStart">시작하기</button>
+      <button class="btn big ghost" id="tHelp">플레이 방법</button>
+    </div>
+    <div class="t-skip" id="tskip">아무 곳이나 누르면 건너뛰어요</div>
+    <div class="t-tl" id="ttl">
+      <div class="t-tl-head"><span class="tc" id="ttc">0:00:00:00</span><span class="t-tl-name">컴포지션: KEYFALL 인트로</span></div>
+      <div class="t-tl-body">
+        <div class="t-tl-names"><div>로고</div><div>도형</div><div>공</div><div>메뉴</div></div>
+        <div class="t-tl-track" id="ttrack"><div class="t-ph" id="tph"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 스테이지 선택 ===== -->
+  <section id="select" class="screen">
+    <header class="bar">
+      <div class="logo" data-go="title"><i class="dia"></i>KEYFALL</div>
+      <div class="bar-mid">프로젝트</div>
+      <div class="bar-r">
+        <span class="star-total" id="starTotal"></span>
+        <button class="ibtn" data-act="help" title="플레이 방법">?</button>
+        <button class="ibtn snd" data-act="sound" title="소리 켜기/끄기"></button>
+      </div>
+    </header>
+    <div class="sel-wrap">
+      <div class="sel-head">
+        <h1>컴포지션을 골라 주세요</h1>
+        <p>스테이지마다 재료와 키프레임 한도가 달라요. 기준 키 수 이하로 깨면 별 세 개예요.</p>
+        <p class="pc">편집 앱 화면이라 PC나 태블릿 가로 화면에서 가장 편하게 할 수 있어요.</p>
+      </div>
+      <div class="grid" id="grid"></div>
+    </div>
+  </section>
+
+  <!-- ===== 편집기 ===== -->
+  <section id="editor" class="screen">
+    <header class="menubar">
+      <div class="logo" data-act="home"><i class="dia"></i>KEYFALL</div>
+      <nav class="menus" id="menus"></nav>
+      <div class="mb-r">
+        <span class="mb-stage" id="mbStage"></span>
+        <button class="ibtn snd" data-act="sound" title="소리 켜기/끄기"></button>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div class="tools" id="tools">
+        <button class="tool" data-tool="pos" title="위치 도구 (V)"><svg viewBox="0 0 20 20"><path d="M5 2l11 8-5 1.2L14 17l-2.2 1-3-5.8L5 15.5z"/></svg><span>위치</span><kbd>V</kbd></button>
+        <button class="tool" data-tool="rot" title="회전 도구 (W)"><svg viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 7 7h-2.4A4.6 4.6 0 1 1 10 5.4V8l4-3.6L10 1z"/></svg><span>회전</span><kbd>W</kbd></button>
+        <button class="tool" data-tool="scl" title="크기 도구 (S)"><svg viewBox="0 0 20 20"><path d="M2 2h7v2.4H6.1L9.5 7.8 7.8 9.5 4.4 6.1V9H2zM18 18h-7v-2.4h2.9l-3.4-3.4 1.7-1.7 3.4 3.4V11H18z"/></svg><span>크기</span><kbd>S</kbd></button>
+      </div>
+      <div class="tb-sep"></div>
+      <label class="chk"><input type="checkbox" id="optPath" checked><span>모션 경로</span></label>
+      <label class="chk"><input type="checkbox" id="optGhost" checked><span>이전 렌더 궤적</span></label>
+      <label class="chk"><input type="checkbox" id="optGrid"><span>격자</span></label>
+      <div class="tb-fill"></div>
+      <div class="tb-ws">작업 영역: <b>모션</b></div>
+      <button class="btn pri render" id="btnRender"><svg viewBox="0 0 20 20"><path d="M6 3.5v13l11-6.5z"/></svg><span>렌더</span><kbd>Space</kbd></button>
+    </div>
+
+    <aside class="panel left" id="pLeft">
+      <div class="ph"><span>프로젝트</span></div>
+      <div class="pb">
+        <div class="brief">
+          <div class="brief-no" id="bNo"></div>
+          <h2 id="bName"></h2>
+          <p id="bText"></p>
+        </div>
+        <div class="sec-t">재료</div>
+        <ul class="mats" id="matList"></ul>
+        <div class="sec-t">컴포지션 설정</div>
+        <dl class="comp-info" id="compInfo"></dl>
+        <button class="btn hint-btn" id="btnHint">힌트 보기</button>
+        <p class="hint" id="hintText"></p>
+      </div>
+    </aside>
+
+    <main class="viewer" id="viewer">
+      <div class="v-tabs"><div class="v-tab on" id="vTab"></div></div>
+      <div class="v-stage" id="vStage">
+        <canvas id="vcv"></canvas>
+        <div class="v-banner" id="vBanner"></div>
+      </div>
+      <div class="v-foot">
+        <span class="vf-zoom" id="vZoom">맞춤</span>
+        <span class="vf-tc tc" id="vTc">0:00:00:00</span>
+        <span class="vf-msg" id="vMsg">재료를 고르고 시간을 옮긴 뒤 움직여 보세요</span>
+        <span class="vf-res">1280 × 720 · 30fps</span>
+      </div>
+    </main>
+
+    <aside class="panel right" id="pRight">
+      <div class="ph"><span>속성</span></div>
+      <div class="pb" id="props"></div>
+    </aside>
+
+    <section class="timeline" id="timeline">
+      <div class="tl-head">
+        <div class="tl-hl">
+          <span class="tc big" id="tlTc">0:00:00:00</span>
+          <span class="tl-fr" id="tlFr">0 프레임</span>
+          <div class="tl-nav">
+            <button class="ibtn" data-act="first" title="처음으로 (Home)"><svg viewBox="0 0 20 20"><path d="M4 4h2v12H4zM16 4v12L7 10z"/></svg></button>
+            <button class="ibtn" data-act="prev" title="이전 프레임 (←)"><svg viewBox="0 0 20 20"><path d="M13 4v12L5 10z"/></svg></button>
+            <button class="ibtn" data-act="next" title="다음 프레임 (→)"><svg viewBox="0 0 20 20"><path d="M7 4v12l8-6z"/></svg></button>
+          </div>
+        </div>
+        <div class="tl-ruler" id="ruler"></div>
+      </div>
+      <div class="tl-body" id="tlBody">
+        <div class="tl-rows" id="tlRows"></div>
+        <div class="tl-ph" id="tlPh"><i></i></div>
+      </div>
+    </section>
+  </section>
+
+  <div id="wipe"><i></i><i></i><i></i></div>
+  <div id="toasts"></div>
+  <div id="modal" class="modal"><div class="m-card" id="mCard"></div></div>
+</div>
+<script src="engine.js"></script>
+<script src="levels.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
