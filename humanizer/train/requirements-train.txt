@@ -1,0 +1,7 @@
+# 3·4·5단계 (파인튜닝, 웹 변환, 검사기 보정). vLLM과 torch 버전이 부딪칠 수 있어서 런타임을 다시 시작한 뒤 설치한다.
+unsloth
+datasets>=3.0
+huggingface_hub>=0.30
+onnx>=1.17
+onnxruntime-genai>=0.8
+scikit-learn

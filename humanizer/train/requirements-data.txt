@@ -1,0 +1,4 @@
+# 1·2단계 (데이터 모으기, AI 말투 쌍 만들기)
+datasets>=3.0
+huggingface_hub>=0.30
+vllm>=0.8

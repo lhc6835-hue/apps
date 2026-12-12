@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>휴머나이저</title>
+<meta name="description" content="AI가 쓴 티가 나는 한국어·영어 글을 사람이 쓴 글처럼 다시 써 주는 도구. 브라우저 안에서 직접 학습시킨 언어 모델이 돌아가고, 자체 검사기로 결과를 확인한다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a2540;--panel:#0f3156;--panel2:#123a64;--line:#24507f;--ink:#fff;--mute:#a9c2dc;--sky:#8fd3ff;--pink:#ff5c8a;--warn:#ffd36e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Hanken Grotesk","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+header{padding:clamp(36px,7vw,72px) 0 28px;border-bottom:1px solid var(--line)}
+h1{font-weight:300;font-size:clamp(40px,7vw,72px);line-height:1.05;margin:0 0 12px;letter-spacing:-.02em}
+h1 b{font-weight:700;color:var(--sky)}
+.lead{color:var(--mute);max-width:62ch;margin:0 0 28px;font-size:17px}
+.steps{display:flex;gap:8px;flex-wrap:wrap;list-style:none;margin:0;padding:0}
+.steps li{padding:8px 16px;border-radius:999px;border:1px solid var(--line);color:var(--mute);font-size:15px}
+.steps li.on{background:var(--sky);border-color:var(--sky);color:var(--bg);font-weight:600}
+.steps li.done{color:var(--ink);border-color:var(--sky)}
+main{padding:32px 0 56px}
+section[hidden]{display:none}
+h2{font-size:clamp(24px,3.4vw,34px);line-height:1.15;margin:0 0 8px;font-weight:600}
+.sub{color:var(--mute);margin:0 0 22px}
+textarea,input[type=text]{width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;font:inherit;font-size:17px;line-height:1.75;padding:18px 20px}
+textarea{min-height:46vh;resize:vertical}
+textarea:focus,input:focus,button:focus-visible,.out:focus{outline:3px solid var(--sky);outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.between{justify-content:space-between}
+.meta{color:var(--mute);font-size:14px;margin:10px 0 20px}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--panel2);color:var(--sky);font-size:13px;font-weight:600}
+button{font:inherit;cursor:pointer;min-height:44px;border-radius:12px;padding:10px 18px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+button:hover{border-color:var(--sky)}
+button.primary{background:var(--pink);border-color:var(--pink);color:#fff;font-weight:700;padding:12px 26px}
+button.primary:hover{filter:brightness(1.08)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.q{margin:0 0 22px}
+.q h3{font-size:17px;margin:0 0 10px;font-weight:600}
+.q small{color:var(--mute);font-weight:400;margin-left:6px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border-radius:999px;padding:9px 16px;font-size:15px}
+.chip[aria-pressed=true]{background:var(--sky);border-color:var(--sky);color:var(--bg);font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px}
+.card h3{margin:0 0 6px;font-size:17px}
+.card p{margin:0 0 12px;color:var(--mute);font-size:15px}
+.card label{display:block;font-size:14px;color:var(--mute);margin:12px 0 6px}
+.card input[type=text]{font-size:15px;padding:10px 12px;line-height:1.4;border-radius:10px}
+.check{display:flex;gap:10px;align-items:center;margin-top:12px;color:var(--ink)!important;font-size:15px!important}
+.check input{width:20px;height:20px;accent-color:var(--sky)}
+.bar{height:10px;background:var(--panel2);border-radius:99px;overflow:hidden;margin:10px 0 6px}
+.bar i{display:block;height:100%;width:0;background:var(--sky);transition:width .3s}
+.note{font-size:14px;color:var(--mute)}
+.warn{color:var(--warn)}
+.strat{margin-top:14px;padding-top:14px;border-top:1px solid var(--line);font-size:14px;color:var(--mute)}
+.strat b{color:var(--ink)}
+.prog{list-style:none;padding:0;margin:0 0 18px}
+.prog li{padding:6px 0 6px 26px;position:relative;color:var(--mute);font-size:15px}
+.prog li::before{content:"";position:absolute;left:4px;top:13px;width:10px;height:10px;border-radius:50%;border:2px solid var(--line)}
+.prog li.run{color:var(--ink)}
+.prog li.run::before{border-color:var(--sky);animation:pulse 1s infinite alternate}
+.prog li.ok::before{background:var(--sky);border-color:var(--sky)}
+@keyframes pulse{to{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.prog li.run::before{animation:none}.bar i{transition:none}}
+.out{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;font-size:17px;line-height:1.8;white-space:pre-wrap;min-height:30vh}
+.out .s{border-radius:4px;padding:1px 0}
+.live{color:var(--mute)}
+.scores{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.score{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.score .k{font-size:14px;color:var(--mute)}
+.score .v{font-size:clamp(34px,5vw,48px);font-weight:700;line-height:1.1}
+.score.before .v{color:var(--pink)}
+.score.after .v{color:var(--sky)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mute);font-weight:400}
+td:nth-child(n+2),th:nth-child(n+2){text-align:right;font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin:8px 0 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.err{background:#3a1424;border:1px solid var(--pink);color:#ffd1dd;border-radius:12px;padding:12px 16px;margin:0 0 16px}
+footer{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--mute);font-size:14px}
+footer p{margin:0 0 6px;max-width:80ch}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>휴머<b>나이저</b></h1>
+    <p class="lead">AI 티 나는 글을 붙여넣으면, 몇 가지 물어본 뒤 사람이 직접 쓴 글처럼 다시 써 드려요. 모델이 이 브라우저 안에서 돌아가서 글이 밖으로 나가지 않아요.</p>
+    <ol class="steps" id="steps">
+      <li data-s="1" class="on">글 붙여넣기</li>
+      <li data-s="2">몇 가지 질문</li>
+      <li data-s="3">결과</li>
+    </ol>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="err" id="err" hidden></div>
+
+  <section id="s1">
+    <div class="grid">
+      <div>
+        <h2>다듬을 글을 붙여넣어 주세요</h2>
+        <p class="sub">한국어든 영어든 괜찮아요. 길면 문단 단위로 나눠서 처리해요.</p>
+        <textarea id="src" placeholder="여기에 글을 붙여넣으세요" aria-label="원문"></textarea>
+        <div class="row between meta">
+          <span><span class="badge" id="lang">언어 감지 전</span> <span id="count">0자</span></span>
+          <span class="row"><button id="exKo" type="button">한국어 예시</button><button id="exEn" type="button">영어 예시</button></span>
+        </div>
+        <button class="primary" id="next1" type="button" disabled>다음: 몇 가지 물어볼게요</button>
+      </div>
+      <aside class="card" id="modelCard">
+        <h3>AI 모델</h3>
+        <p id="modelInfo">처음 한 번만 모델을 내려받아요. 그다음부터는 브라우저에 저장돼서 바로 열려요.</p>
+        <div class="bar" aria-hidden="true"><i id="mbar"></i></div>
+        <div class="note" id="mstat">아직 안 받았어요</div>
+        <button id="loadBtn" type="button" style="margin-top:12px">지금 모델 받기</button>
+        <label for="genId">재작성 모델 (Hugging Face 저장소)</label>
+        <input type="text" id="genId" spellcheck="false">
+        <label class="check"><input type="checkbox" id="useScorer" checked> 자체 검사기 쓰기 (모델 0.6B 추가)</label>
+        <label for="scorerId">검사 모델</label>
+        <input type="text" id="scorerId" spellcheck="false">
+        <p class="note" id="detInfo" style="margin-top:12px"></p>
+      </aside>
+    </div>
+  </section>
+
+  <section id="s2" hidden>
+    <div class="grid">
+      <div>
+        <h2>작업 전에 몇 가지만 물어볼게요</h2>
+        <p class="sub" id="s2sub">고른 답에 맞춰 어투와 재작성 전략이 바뀌어요.</p>
+        <div id="qs"></div>
+        <div class="q" id="customWrap" hidden>
+          <h3>원하는 어투를 적어 주세요</h3>
+          <input type="text" id="customTone" placeholder="예: 친한 선배가 후배한테 설명하듯이">
+        </div>
+        <div class="q">
+          <h3>꼭 그대로 둘 단어나 표현<small>쉼표로 구분</small></h3>
+          <input type="text" id="keep" placeholder="예: 머신러닝, GDP 3.2%, 김철수 교수">
+        </div>
+        <div class="row">
+          <button id="back2" type="button">뒤로</button>
+          <button class="primary" id="go" type="button">다듬기 시작</button>
+        </div>
+      </div>
+      <aside class="card">
+        <h3>이렇게 작업할게요</h3>
+        <div id="plan" class="note"></div>
+        <div class="strat" id="stratNote"></div>
+      </aside>
+    </div>
+  </section>
+
+  <section id="s3" hidden>
+    <div class="grid">
+      <div>
+        <div class="row between">
+          <h2 id="s3title">다듬는 중이에요</h2>
+          <button id="stop" type="button">멈추기</button>
+        </div>
+        <ul class="prog" id="prog"></ul>
+        <div class="out" id="out" aria-live="polite"></div>
+        <div class="legend" id="legend" hidden>
+          <span><i style="background:rgba(255,92,138,.45)"></i>AI 티가 남은 문장</span>
+          <span><i style="background:rgba(255,211,110,.3)"></i>조금 의심되는 문장</span>
+          <span>결과는 직접 고칠 수 있어요</span>
+        </div>
+        <div class="row" id="actions" hidden style="margin-top:16px">
+          <button class="primary" id="copy" type="button">복사하기</button>
+          <button id="rescore" type="button">고친 글 다시 검사</button>
+          <button id="again" type="button">한 번 더 다듬기</button>
+          <button id="restart" type="button">새 글 넣기</button>
+        </div>
+      </div>
+      <aside>
+        <div class="scores">
+          <div class="score before"><div class="k">원문 AI 확률</div><div class="v" id="pBefore">–</div></div>
+          <div class="score after"><div class="k">결과 AI 확률</div><div class="v" id="pAfter">–</div></div>
+        </div>
+        <div class="card">
+          <h3>무엇이 바뀌었나</h3>
+          <table><thead><tr><th>지표</th><th>원문</th><th>결과</th></tr></thead><tbody id="metrics"></tbody></table>
+          <p class="note" style="margin-top:12px" id="scoreNote"></p>
+        </div>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>AI 확률은 이 프로그램 안의 검사기가 낸 추정치예요. Turnitin, GPTZero 같은 실제 사이트는 각자 다른 모델을 쓰고 수시로 바뀌어서 결과가 다를 수 있으니, 중요한 글은 제출 전에 그 사이트에서 직접 한 번 확인해 보세요.</p>
+    <p>과제나 시험처럼 AI 사용 규칙이 있는 곳에서는 그 규칙을 먼저 확인하세요.</p>
+  </div>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
