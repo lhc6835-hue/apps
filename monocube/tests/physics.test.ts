@@ -333,3 +333,31 @@ test('큐브가 내려찍는 중에 갈고리를 타도 큐브 속으로 파고�
     assert.ok(worst > -0.5, `(${x},${z}) 큐브 속으로 ${(-worst).toFixed(2)}m 들어감`);
   }
 });
+
+test('코어 노출: 열린 면 구멍 안을 맞히면 구멍 벽이어도 열린 면 피해로 친다', () => {
+  const body = new Body();
+  const pose = bossPose(T0, null);
+  const F = 0; // +x 면이 열림
+  // +x 면 가운데를 세 칸 깊이, 3x3 넓이로 파낸 구멍
+  const m = VN >> 1;
+  for (let i = VN - 3; i < VN; i++) for (let j = m - 1; j <= m + 1; j++) for (let k = m - 1; k <= m + 1; k++) body.set(vIdx(i, j, k), VSTATE.DEAD);
+  // 구멍 안쪽 옆벽을 비스듬히 노리는 광선 (큐브 로컬에서 만들어 월드로)
+  const oL: V3 = [CUBE_HALF + 30, 0, 0];
+  const target: V3 = [CUBE_HALF - VS * 1.2, (m + 2) * VS - CUBE_HALF - 0.1, 0]; // 구멍 윗벽 바로 아래
+  const eye = toWorld(pose, oL);
+  const dir = norm3(sub3(toWorld(pose, target), eye));
+  const plain = rayCube(pose, body, eye, dir, 300)!;
+  assert.ok(plain, '맞기는 맞음');
+  assert.notEqual(plain.face, F, '그냥 판정이면 구멍 벽(다른 면)에 맞음');
+  const core = rayCube(pose, body, eye, dir, 300, F)!;
+  assert.equal(core.face, F, '코어 노출 중이면 열린 면으로 침');
+  assert.ok(body.isSolid(core.idx), '실제로 붙어 있는 큐브를 깎음');
+  // 다른 면을 맞히는 광선은 그대로
+  const eye2 = toWorld(pose, [0, 0, CUBE_HALF + 30]);
+  const dir2 = norm3(sub3(toWorld(pose, [0, 0, 0]), eye2));
+  assert.equal(rayCube(pose, body, eye2, dir2, 300, F)!.face, 4, '+z 면은 그대로 +z');
+  // 열린 면 바깥(옆으로 빗나간 광선)은 맞지 않음
+  const eye3 = toWorld(pose, [CUBE_HALF + 30, CUBE_HALF + 20, 0]);
+  const dir3 = norm3(sub3(toWorld(pose, [CUBE_HALF - 1, CUBE_HALF + 20, 0]), eye3));
+  assert.equal(rayCube(pose, body, eye3, dir3, 300, F), null);
+});

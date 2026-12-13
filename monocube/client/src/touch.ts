@@ -6,7 +6,7 @@
 import { BTN, PLAYER } from '../../shared/constants';
 import { MODE } from '../../shared/physics';
 import type { Game } from './game';
-import { put } from './dom';
+import { put, viewport } from './dom';
 
 export const IS_TOUCH =
   new URLSearchParams(location.search).has('touch') ||
@@ -57,7 +57,7 @@ export class TouchControls {
       if ((e.target as HTMLElement).closest('.tbtn')) return;
       e.preventDefault();
       root.setPointerCapture(e.pointerId);
-      if (e.clientX < window.innerWidth * 0.42 && this.stickId < 0) {
+      if (e.clientX < viewport.w * 0.42 && this.stickId < 0) {
         this.stickId = e.pointerId;
         this.stickO = { x: e.clientX, y: e.clientY };
         this.base.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;

@@ -24,6 +24,9 @@ interface PlayOpts {
   delay?: number;
 }
 
+/** 동시에 울릴 수 있는 최대 수 (나머지는 조용히 건너뛰어요) */
+const VOICE_CAP: Record<string, number> = { hit_rifle1: 3, hit_rifle2: 3, hit_melee1: 3, hit_melee2: 3, crit: 2, debris: 3 };
+
 export class Sfx {
   ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -82,10 +85,22 @@ export class Sfx {
     return this.loading;
   }
 
+  /** 마지막으로 받은 듣는 위치 (가까운 소리는 입체 처리를 건너뛰어요) */
+  private ear: V3 = [0, 0, 0];
+  /** 소리별로 동시에 울리는 수 (빠른 연사·연타에 소리가 수십 개씩 겹치지 않게) */
+  private voices = new Map<string, number>();
+  private allVoices = 0;
+
   private dest(pos?: V3, ref = 14): AudioNode {
     if (!pos) return this.sfxBus;
+    // 발밑·손끝처럼 아주 가까운 소리는 어차피 정면에서 들리니 입체 처리 없이 바로
+    const dx = pos[0] - this.ear[0];
+    const dy = pos[1] - this.ear[1];
+    const dz = pos[2] - this.ear[2];
+    if (dx * dx + dy * dy + dz * dz < 64) return this.sfxBus;
     const p = this.ctx!.createPanner();
-    p.panningModel = 'HRTF';
+    // HRTF는 소리마다 무거운 계산을 해서 휴대폰에서 끊겨요. 좌우 음량만 나누는 방식으로
+    p.panningModel = 'equalpower';
     p.distanceModel = 'inverse';
     p.refDistance = ref;
     p.rolloffFactor = 0.8;
@@ -100,8 +115,16 @@ export class Sfx {
     const ctx = this.ctx;
     const buf = this.buffers.get(key);
     if (!ctx || !buf) return;
+    const n = this.voices.get(key) ?? 0;
+    if (n >= (VOICE_CAP[key] ?? 6) || this.allVoices >= 28) return;
+    this.voices.set(key, n + 1);
+    this.allVoices++;
     const src = ctx.createBufferSource();
     src.buffer = buf;
+    src.onended = () => {
+      this.voices.set(key, (this.voices.get(key) ?? 1) - 1);
+      this.allVoices--;
+    };
     const vary = o.vary ?? 0.05;
     src.playbackRate.value = (o.rate ?? 1) * (1 + (Math.random() * 2 - 1) * vary);
     const g = ctx.createGain();
@@ -179,16 +202,18 @@ export class Sfx {
     if (!this.ctx) return;
     const l = this.ctx.listener;
     const t = this.ctx.currentTime;
+    this.ear = cam.pos;
+    // 매 프레임 자동화 예약을 쌓지 않고 값만 바로 바꿔요
     if (l.positionX) {
-      l.positionX.setTargetAtTime(cam.pos[0], t, 0.02);
-      l.positionY.setTargetAtTime(cam.pos[1], t, 0.02);
-      l.positionZ.setTargetAtTime(cam.pos[2], t, 0.02);
-      l.forwardX.setTargetAtTime(cam.fwd[0], t, 0.02);
-      l.forwardY.setTargetAtTime(cam.fwd[1], t, 0.02);
-      l.forwardZ.setTargetAtTime(cam.fwd[2], t, 0.02);
-      l.upX.setTargetAtTime(cam.up[0], t, 0.02);
-      l.upY.setTargetAtTime(cam.up[1], t, 0.02);
-      l.upZ.setTargetAtTime(cam.up[2], t, 0.02);
+      l.positionX.value = cam.pos[0];
+      l.positionY.value = cam.pos[1];
+      l.positionZ.value = cam.pos[2];
+      l.forwardX.value = cam.fwd[0];
+      l.forwardY.value = cam.fwd[1];
+      l.forwardZ.value = cam.fwd[2];
+      l.upX.value = cam.up[0];
+      l.upY.value = cam.up[1];
+      l.upZ.value = cam.up[2];
     }
     const h = this.hum;
     if (h) {

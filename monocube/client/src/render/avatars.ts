@@ -1,6 +1,7 @@
 // 다른 플레이어 모습: 큐브 테마의 각진 아바타 + 이름표
 import * as THREE from 'three';
 import type { V3 } from '../../../shared/math';
+import { viewport } from '../dom';
 
 interface Av {
   root: THREE.Group;
@@ -130,8 +131,8 @@ export class Avatars {
   }
 
   updateTags(cam: THREE.PerspectiveCamera) {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = viewport.w;
+    const h = viewport.h;
     for (const a of this.map.values()) {
       if (!a.root.visible) continue;
       tmp.copy(a.root.position).add(UP.clone().applyQuaternion(a.root.quaternion).multiplyScalar(2.3));

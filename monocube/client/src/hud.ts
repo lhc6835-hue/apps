@@ -1,6 +1,17 @@
 // 화면 UI 갱신
 import { type MeleeDef, RARITY_COLOR, RARITY_NAME, type RangedDef } from '../../shared/weapons';
-import { put } from './dom';
+import { commas, put, replay } from './dom';
+const BUMP_FRAMES: Keyframe[] = [{ color: '#bfe9ff', textShadow: '0 0 28px rgba(140, 217, 255, 1)' }, {}];
+const HIT_FRAMES: Keyframe[] = [
+  { opacity: 1, transform: 'scale(1.3)' },
+  { opacity: 0, transform: 'scale(0.9)' },
+];
+const BREAK_FRAMES: Keyframe[] = [
+  { opacity: 0, transform: 'translateX(-50%) scale(1.6)', offset: 0 },
+  { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.12 },
+  { opacity: 1, transform: 'translateX(-50%) translateY(-6px)', offset: 0.7 },
+  { opacity: 0, transform: 'translateX(-50%) translateY(-14px)', offset: 1 },
+];
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export class Hud {
@@ -53,7 +64,7 @@ export class Hud {
     this.targetShards = total;
     if (this.shownShards < 0) {
       this.shownShards = total;
-      this.el.shards.textContent = total.toLocaleString();
+      this.el.shards.textContent = commas(total);
     }
   }
 
@@ -87,17 +98,17 @@ export class Hud {
     this.maxHp = maxHp || 1;
     if (this.shownHp < 0) this.shownHp = hp;
     put(this.el.season, 'text', `SEASON ${season}`);
-    put(this.el.dps, 'text', Math.round(dps).toLocaleString());
-    put(this.el.online, 'text', online.toLocaleString());
+    put(this.el.dps, 'text', commas(Math.round(dps)));
+    put(this.el.online, 'text', commas(online));
     this.el.defeated.classList.toggle('hidden', !defeated);
   }
 
   setTitleHp(hp: number) {
-    this.el.titleHp.textContent = Math.round(hp).toLocaleString();
+    this.el.titleHp.textContent = commas(Math.round(hp));
   }
 
   setMine(total: number) {
-    this.el.mine.textContent = total.toLocaleString();
+    this.el.mine.textContent = commas(total);
   }
 
   /** 보스 체력 숫자: 목표값까지 부드럽게 굴러가요 */
@@ -105,7 +116,7 @@ export class Hud {
     if (this.shownHp >= 0) {
       const diff = this.shownHp - this.targetHp;
       this.shownHp = Math.abs(diff) < 1 ? this.targetHp : this.shownHp - diff * Math.min(1, dt * 5);
-      const txt = Math.max(0, Math.round(this.shownHp)).toLocaleString();
+      const txt = commas(Math.max(0, Math.round(this.shownHp)));
       if (txt !== this.lastTickText) {
         this.el.bossHp.textContent = txt;
         this.lastTickText = txt;
@@ -117,7 +128,7 @@ export class Hud {
     if (this.shownShards >= 0 && this.shownShards !== this.targetShards) {
       const d = this.targetShards - this.shownShards;
       this.shownShards = Math.abs(d) < 1 ? this.targetShards : this.shownShards + d * Math.min(1, dt * 6);
-      this.el.shards.textContent = Math.round(this.shownShards).toLocaleString();
+      this.el.shards.textContent = commas(Math.round(this.shownShards));
     }
     if (this.hitTimer > 0) this.hitTimer -= dt;
     if (this.hurtTimer > 0) {
@@ -130,10 +141,13 @@ export class Hud {
     }
   }
 
+  private bumpAt = 0;
   bump() {
-    this.el.bossHp.classList.remove('tick');
-    void this.el.bossHp.offsetWidth;
-    this.el.bossHp.classList.add('tick');
+    // 체력은 거의 매 순간 줄어드니 너무 자주 다시 틀지 않아요
+    const now = performance.now();
+    if (now - this.bumpAt < 180) return;
+    this.bumpAt = now;
+    replay(this.el.bossHp, BUMP_FRAMES, 250);
   }
 
   setHp(hp: number) {
@@ -170,7 +184,7 @@ export class Hud {
     el.classList.toggle('weak', weak);
     el.classList.toggle('low', frac < 0.25);
     this.voxFill.style.transform = `scaleX(${Math.max(0, Math.min(1, frac)).toFixed(3)})`;
-    const txt = `${weak ? '약점 · ' : ''}${Math.ceil(hp).toLocaleString()}`;
+    const txt = `${weak ? '약점 · ' : ''}${commas(Math.ceil(hp))}`;
     if (txt !== this.lastVoxText) {
       this.lastVoxText = txt;
       this.voxText.textContent = txt;
@@ -179,17 +193,13 @@ export class Hud {
 
   /** 내 일격으로 큐브가 떨어져 나감 */
   voxelBreak() {
-    const b = this.el.voxBreak;
-    b.className = '';
-    void b.offsetWidth;
-    b.className = 'on';
+    replay(this.el.voxBreak, BREAK_FRAMES, 1100);
   }
 
   hitMarker(crit: boolean) {
     const h = this.el.hitmark;
-    h.className = '';
-    void h.offsetWidth;
-    h.className = crit ? 'on crit' : 'on';
+    h.classList.toggle('crit', crit);
+    replay(h, HIT_FRAMES, 180);
   }
 
   /** 피격 방향 표시 (화면 기준 각도, 라디안. 0 = 정면) */

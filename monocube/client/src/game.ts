@@ -705,7 +705,7 @@ export class Game {
     let firstHit: { wp: V3; local: V3; face: number } | null = null;
     for (let k = 0; k < w.pellets; k++) {
       const dir = w.spread > 0 ? spreadDir(sendDir, w.spread) : sendDir;
-      const ch = rayCube(pose, this.body, eye, dir, w.range);
+      const ch = rayCube(pose, this.body, eye, dir, w.range, this.openFace(now));
       const bh = rayBoxes(eye, dir, w.range);
       const mh = this.rayMinion(eye, dir, w.range);
       if (mh && (!ch || mh.t < ch.t) && (!bh || mh.t < bh.t)) {
@@ -768,7 +768,7 @@ export class Game {
     let local: V3 | null = null;
     let face = 0;
     let idx = -1;
-    const ch = rayCube(pose, this.body, eye, look, mw.range);
+    const ch = rayCube(pose, this.body, eye, look, mw.range, this.openFace(now));
     if (ch) {
       local = ch.local;
       face = ch.face;
@@ -1327,7 +1327,7 @@ export class Game {
     const eye = eyeWorld(this.phys, pose);
     const look = this.lookWorld(pose);
     const range = this.slot === 0 ? this.rangedW.range : this.meleeW.range + 2;
-    const ch = rayCube(pose, this.body, eye, look, range);
+    const ch = rayCube(pose, this.body, eye, look, range, this.openFace(serverClock()));
     const bh = ch ? rayBoxes(eye, look, ch.t) : null;
     if (!ch || (bh && bh.t < ch.t)) {
       this.hud.setTarget(null, 0);
@@ -1355,8 +1355,13 @@ export class Game {
 
   /** 코어 노출 중 열린 면이면 피해 배율 */
   private coreMul(face: number, t: number) {
+    return face >= 0 && face === this.openFace(t) ? CORE.mul : 1;
+  }
+
+  /** 지금 활짝 열려 있는 면 (-1 = 없음). 그 면의 구멍 안을 맞히면 무조건 코어 피해 */
+  private openFace(t: number) {
     const a = activeAction(this.actions, t);
-    return a && a.kind === ACTION.CORE && a.data?.[0] === face && coreOpen(a, t) > 0.5 ? CORE.mul : 1;
+    return a && a.kind === ACTION.CORE && coreOpen(a, t) > 0.5 ? (a.data?.[0] ?? -1) : -1;
   }
 
   private targetPos(id: number, sn: number, pose: Pose): V3 | null {

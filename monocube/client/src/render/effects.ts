@@ -5,6 +5,7 @@ import { CUBE_HALF } from '../../../shared/constants';
 import { BEAM, SLAM } from '../../../shared/boss';
 import { PALETTE } from './stage';
 import { screenFS } from './out';
+import { commas, viewport } from '../dom';
 
 const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
@@ -31,6 +32,8 @@ export class Particles {
   private baseSize: Float32Array;
   private baseCol: Float32Array;
   private next = 0;
+  /** 살아 있는 파티클이 없으면 매 프레임 계산·업로드를 건너뛰어요 */
+  private idle = true;
   private geo: THREE.BufferGeometry;
   points: THREE.Points;
 
@@ -90,6 +93,7 @@ export class Particles {
   emit(p: V3, v: V3, life: number, size: number, color: THREE.Color, drag = 2, grav = 0) {
     const i = this.next;
     this.next = (this.next + 1) % this.cap;
+    this.idle = false;
     this.pos.set(p, i * 3);
     this.vel.set(v, i * 3);
     this.life[i] = life;
@@ -130,11 +134,14 @@ export class Particles {
   }
 
   update(dt: number) {
+    if (this.idle) return;
+    let live = 0;
     for (let i = 0; i < this.cap; i++) {
       if (this.life[i] <= 0) {
         if (this.alpha[i] !== 0) this.alpha[i] = 0;
         continue;
       }
+      live++;
       this.life[i] -= dt;
       const k = Math.max(0, this.life[i] / this.maxLife[i]);
       const dr = Math.exp(-this.drag[i] * dt);
@@ -155,6 +162,8 @@ export class Particles {
       this.col[j + 1] = this.baseCol[j + 1];
       this.col[j + 2] = this.baseCol[j + 2];
     }
+    // 다 꺼졌으면 마지막으로 한 번(투명하게) 올리고 쉬어요
+    if (live === 0) this.idle = true;
     // 쓰는 범위만 GPU로 올려요
     for (const n of ['position', 'color', 'size', 'alpha']) {
       const a = this.geo.getAttribute(n) as THREE.BufferAttribute;
@@ -457,13 +466,13 @@ class DamageNumbers {
     o.life = melee || crit ? 1.1 : 0.75;
     o.vx = (Math.random() - 0.5) * 60;
     o.vy = -60 - Math.random() * 30;
-    o.el.textContent = amount.toLocaleString();
+    o.el.textContent = commas(amount);
     o.el.className = `dmg${crit ? ' crit' : ''}${melee ? ' melee' : ''}${mine ? '' : ' other'}`;
     o.el.style.display = 'block';
   }
   update(dt: number, cam: THREE.Camera) {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = viewport.w;
+    const h = viewport.h;
     for (const o of this.pool) {
       if (!o.active) continue;
       o.t += dt;

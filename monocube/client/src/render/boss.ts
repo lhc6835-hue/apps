@@ -22,29 +22,32 @@ const MAX_HITS = 16;
 const G = VS * 0.955;
 
 /** 큐브 체력 그리기용 공통 GLSL (보스 몸과 떨어지는 큐브가 같이 써요) */
+// 금 모양: 면 위 2D 보로노이 경계. 큐브 위에 서서 때리면 금 간 큐브가 화면을 꽉 채우니
+// 3D로 계산하면 휴대폰에서 크게 느려져요. 면 좌표(uv)로 9칸만 봐요.
 const CRACK_GLSL = /* glsl */ `
-  float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-  vec3 h33(vec3 p){ return fract(sin(vec3(dot(p, vec3(127.1,311.7,74.7)), dot(p, vec3(269.5,183.3,246.1)), dot(p, vec3(113.5,271.9,124.6)))) * 43758.5453); }
-  // 보로노이 경계 = 균열 모양
-  float crackDist(vec3 p){
-    vec3 i = floor(p); vec3 f = fract(p);
+  float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+  float crackDist(vec2 p){
+    vec2 i = floor(p); vec2 f = fract(p);
     float d1 = 8.0, d2 = 8.0;
-    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
-      vec3 g = vec3(float(x), float(y), float(z));
-      vec3 r = g + h33(i + g) - f;
+    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 r = g + h22(i + g) - f;
       float d = dot(r, r);
       if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
     }
     return sqrt(d2) - sqrt(d1);
   }
-  // 체력이 줄수록 금이 넓게, 굵게, 뜨겁게
-  float crackAmt(vec3 lp, float dmg){
+  // 체력이 줄수록 금이 넓게, 굵게, 뜨겁게 (lp: 면 좌표, 큐브 한 변 = 약 6칸)
+  float crackAmt(vec2 lp, float dmg){
     if (dmg < 0.03) return 0.0;
     float cd = crackDist(lp * 0.95);
-    float cd2 = crackDist(lp * 2.3 + 7.3);
-    float spread = step(h3(floor(lp * 0.7)), dmg * 1.6);
+    float spread = step(h2(floor(lp * 0.7)), dmg * 1.6);
     float w = 0.015 + dmg * 0.05;
-    return smoothstep(w, 0.0, cd) * spread + smoothstep(0.025, 0.0, cd2) * step(0.55, dmg) * 0.6;
+    float c = smoothstep(w, 0.0, cd) * spread;
+    // 많이 깎인 큐브만 잔금 한 겹 더
+    if (dmg > 0.55) c += smoothstep(0.025, 0.0, crackDist(lp * 2.3 + 7.3)) * 0.6;
+    return c;
   }
 `;
 
@@ -267,12 +270,11 @@ export class BossView {
         .replace(
           '#include <color_fragment>',
           /* glsl */ `#include <color_fragment>
-          {
-            float dmg = 1.0 - vHp;
-            float ck = crackAmt(vBoxP + vRand * 13.0, dmg);
-            // 금 간 자리는 그을린 것처럼 어둡게, 많이 깎인 큐브는 전체가 조금 어둡게
-            diffuseColor.rgb *= (1.0 - dmg * 0.35) * (1.0 - ck * 0.6 * vOpenFace);
-          }`,
+          // 금은 한 번만 계산해서 색과 발광에 같이 써요. 이웃을 향한(안 보이는) 면은 건너뛰어요
+          float bossDmg = 1.0 - vHp;
+          float bossCk = vOpenFace > 0.5 ? crackAmt(vTUv * ${f(VS)} + vRand * 13.0, bossDmg) : 0.0;
+          // 금 간 자리는 그을린 것처럼 어둡게, 많이 깎인 큐브는 전체가 조금 어둡게
+          diffuseColor.rgb *= (1.0 - bossDmg * 0.35) * (1.0 - bossCk * 0.6);`,
         )
         .replace(
           '#include <emissivemap_fragment>',
@@ -309,8 +311,8 @@ export class BossView {
             float wave = pow(0.5 + 0.5 * sin(length(vLocal) * ${f(9 / H)} - uTime * 4.0), 6.0);
             em += uGold * vCore * (seam * (1.4 + wave * 1.8) + top * (0.12 + wave * 0.35) + hidden * 0.8);
             // 큐브 체력: 금 사이로 뜨거운 빛이 새어 나와요
-            float dmg = 1.0 - vHp;
-            float ck = crackAmt(vBoxP + vRand * 13.0, dmg);
+            float dmg = bossDmg;
+            float ck = bossCk;
             em += uHot * ck * top * (0.5 + 2.6 * dmg * dmg) * (0.75 + 0.25 * flow) * mix(1.0, 0.6, far) * mix(0.3, 1.0, nearK);
             // 떼어지기 직전
             em += uHot * vFx * (1.4 + 0.8 * sin(uTime * 30.0)) * (seam * 3.0 + hidden * 2.0 + 0.35);

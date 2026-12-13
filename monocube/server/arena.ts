@@ -372,7 +372,7 @@ export class Arena extends DurableObject<Env> {
     let first: { local: V3; face: number } | null = null;
     for (let k = 0; k < w.pellets; k++) {
       const d = w.spread > 0 ? jitterDir(dir, w.spread) : dir;
-      const hit = rayCube(pose, this.body, origin, d, w.range);
+      const hit = rayCube(pose, this.body, origin, d, w.range, this.openFace(t));
       const cubeT = hit ? hit.t : w.range;
       // 큐블릿 (꿰뚫는 무기는 길 위의 전부, 아니면 첫 번째)
       const ms = w.pierce ? this.minions.rayHitAll(origin, d, cubeT, t) : [this.minions.rayHit(origin, d, cubeT, t)].filter((x) => !!x);
@@ -414,7 +414,7 @@ export class Arena extends DurableObject<Env> {
     let local: V3;
     let face: number;
     let idx: number;
-    const hit = rayCube(pose, this.body, origin, dir, w.range + 0.6);
+    const hit = rayCube(pose, this.body, origin, dir, w.range + 0.6, this.openFace(t));
     if (hit) {
       local = hit.local;
       face = hit.face;
@@ -438,8 +438,13 @@ export class Arena extends DurableObject<Env> {
 
   /** 코어 노출 중 열린 면은 피해 ×4 */
   private coreMul(face: number, t: number) {
+    return face >= 0 && face === this.openFace(t) ? CORE.mul : 1;
+  }
+
+  /** 지금 활짝 열려 있는 면 (-1 = 없음) */
+  private openFace(t: number) {
     const pa = activeAction(this.actions, t);
-    return pa && pa.kind === ACTION.CORE && pa.data?.[0] === face && coreOpen(pa, t) > 0.5 ? CORE.mul : 1;
+    return pa && pa.kind === ACTION.CORE && coreOpen(pa, t) > 0.5 ? (pa.data?.[0] ?? -1) : -1;
   }
 
   /** 큐브별 피해 넣기. 체력보다 많이 넣은 만큼은 버려져요 */
