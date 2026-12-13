@@ -35,7 +35,7 @@
       <div id="feed"></div>
 
       <div id="me">
-        <div id="shards"><i class="gem"></i><b id="shards-num">0</b><span>파편</span><em id="earn-pop"></em><button id="shop-btn" type="button">상점 <kbd>B</kbd></button></div>
+        <div id="shards"><i class="gem"></i><b id="shards-num">0</b><span>파편</span><em id="earn-pop"></em><button id="shop-btn" type="button">상점 <kbd>B</kbd></button><button id="set-btn" type="button">설정</button></div>
         <div class="hp-row"><span class="lbl">HP</span><div id="hp-bar"><i id="hp-fill"></i></div><span id="hp-num">100</span></div>
         <div class="cd-row">
           <div class="cd" id="cd-dash"><i></i><span>대시 <kbd>Shift</kbd></span></div>
@@ -76,6 +76,20 @@
       <p class="hint">눌러서 계속</p>
     </div>
 
+    <!-- 설정 -->
+    <div id="settings" class="hidden">
+      <div class="set-win">
+        <header><h2>설정</h2><button id="set-close" type="button" aria-label="닫기">✕</button></header>
+        <div class="set-scroll">
+          <h3>그래픽</h3>
+          <div id="set-body"></div>
+          <h3>소리 · 조작</h3>
+          <div id="set-sound"><input id="music-vol" type="range" min="0" max="1" step="0.05" value="0.45" /><input id="sens" type="range" min="0.3" max="3" step="0.05" value="1" /></div>
+        </div>
+      </div>
+    </div>
+    <div id="fps" class="hidden"></div>
+
     <div id="rotate"><div>📱↻</div><p>화면을 가로로 돌려주세요</p></div>
 
     <!-- 시작 화면 -->
@@ -106,11 +120,7 @@
           <div><kbd>1</kbd><kbd>2</kbd> / 휠 무기 교체</div>
           <div><kbd>F3</kbd> 네트워크 정보</div>
         </div>
-        <div class="opts">
-          <label>그래픽 <select id="quality"><option value="high">높음</option><option value="mid">중간</option><option value="low">낮음</option></select></label>
-          <label>음악 <input id="music-vol" type="range" min="0" max="1" step="0.05" value="0.45" /></label>
-          <label>감도 <input id="sens" type="range" min="0.3" max="3" step="0.05" value="1" /></label>
-        </div>
+        <div class="opts"><button id="title-settings" type="button">설정 · 그래픽</button></div>
         <p class="credit">효과음·음악: OpenGameArt CC0 에셋</p>
       </div>
     </div>

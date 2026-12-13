@@ -6,12 +6,13 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ARENA_RADIUS, BOSS_SCALE, CUBE_HALF } from '../../../shared/constants';
 import { BOXES } from '../../../shared/map';
+import type { Gfx } from '../gfx';
+import { screenFS } from './out';
 
 const NO_RENDER = new URLSearchParams(location.search).has('norender');
-
-export type Quality = 'low' | 'mid' | 'high';
 
 export const PALETTE = {
   seam: new THREE.Color(0.55, 0.85, 1.0),
@@ -90,7 +91,15 @@ export class Stage {
   private skyU = { uTime: { value: 0 } };
   private dust!: THREE.Points;
   private monoliths: THREE.Mesh[] = [];
-  quality: Quality = 'high';
+  private backdrop = new THREE.Group();
+  private skyMat!: THREE.ShaderMaterial;
+  private floaters = new THREE.Group();
+  /** 후처리를 모두 끄면 합성 단계 없이 화면에 바로 그려요 (휴대폰에서 가장 큰 절약) */
+  private direct = false;
+  private gfx: Gfx | null = null;
+  /** 자동 해상도가 곱하는 값 (0.5~1) */
+  dynRes = 1;
+  private overlay: { root: HTMLElement; red: HTMLElement; flash: HTMLElement; dead: HTMLElement } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -157,21 +166,58 @@ export class Stage {
     window.addEventListener('resize', () => this.resize());
   }
 
-  setQuality(q: Quality) {
-    this.quality = q;
-    const dpr = window.devicePixelRatio;
-    this.renderer.setPixelRatio(q === 'low' ? Math.min(dpr, 0.75) : q === 'mid' ? Math.min(dpr, 1) : Math.min(dpr, 1.75));
-    this.renderer.shadowMap.enabled = q !== 'low';
-    this.sun.castShadow = q !== 'low';
-    this.bloom.enabled = q !== 'low';
-    this.dust.visible = q !== 'low';
+  apply(g: Gfx) {
+    const prev = this.gfx;
+    this.gfx = { ...g };
+    // 그림자
+    const size = g.shadows === 2 ? 4096 : 2048;
+    if (!prev || prev.shadows !== g.shadows) {
+      this.renderer.shadowMap.enabled = g.shadows > 0;
+      this.sun.castShadow = g.shadows > 0;
+      if (this.sun.shadow.mapSize.x !== size) {
+        this.sun.shadow.mapSize.set(size, size);
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
+      }
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    // 후처리
+    this.bloom.enabled = g.bloom;
+    this.final.enabled = g.post;
+    this.direct = !g.bloom && !g.post;
+    // 배경
+    this.dust.visible = g.scenery;
+    this.floaters.visible = g.scenery;
+    const detail = g.scenery ? 1 : 0;
+    if (this.skyMat.defines.DETAIL !== detail) {
+      this.skyMat.defines.DETAIL = detail;
+      this.skyMat.needsUpdate = true;
+    }
+    if (!this.direct && this.overlay) this.overlay.root.style.display = 'none';
+    this.resize();
+  }
+
+  /** 기기 화면 밀도와 설정 배율, 자동 해상도를 합친 실제 픽셀 배율 */
+  pixelRatio() {
+    const g = this.gfx;
+    const scale = g ? g.scale : 1;
+    return Math.max(0.3, Math.min(window.devicePixelRatio, scale) * (g?.autoRes ? this.dynRes : 1));
+  }
+
+  setDynRes(k: number) {
+    const v = Math.max(0.5, Math.min(1, k));
+    if (Math.abs(v - this.dynRes) < 0.01) return;
+    this.dynRes = v;
     this.resize();
   }
 
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const pr = this.pixelRatio();
+    this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -182,6 +228,7 @@ export class Stage {
   private buildSky() {
     const geo = new THREE.SphereGeometry(2800, 48, 24);
     const mat = new THREE.ShaderMaterial({
+      defines: { DETAIL: 1 },
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
@@ -190,7 +237,7 @@ export class Stage {
         varying vec3 vDir;
         void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }
       `,
-      fragmentShader: /* glsl */ `
+      fragmentShader: screenFS(/* glsl */ `
         uniform float uTime;
         varying vec3 vDir;
         float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }
@@ -204,16 +251,22 @@ export class Stage {
           vec3 d = normalize(vDir);
           float h = d.y;
           vec3 col = mix(vec3(0.035,0.05,0.085), vec3(0.006,0.008,0.016), smoothstep(-0.02, 0.55, h));
+          #if DETAIL == 1
           float n = fbm(d * 2.6 + vec3(uTime * 0.004, 0.0, 0.0));
           float n2 = fbm(d * 5.0 - vec3(0.0, uTime * 0.003, 0.0));
           col += vec3(0.07,0.1,0.22) * pow(n, 3.2) * 1.6 * smoothstep(-0.1, 0.5, h);
           col += vec3(0.16,0.06,0.18) * pow(n2, 5.0) * 0.9 * smoothstep(0.0, 0.6, h);
+          #else
+          // 가벼운 하늘: 성운 대신 은은한 띠 하나
+          col += vec3(0.05,0.07,0.16) * smoothstep(0.5, 0.0, abs(d.x * 0.6 + d.z * 0.8 - 0.1)) * smoothstep(-0.1, 0.5, h) * 0.5;
+          #endif
           // 지평선 아래 어두운 안개
           col = mix(col, vec3(0.028,0.04,0.07), smoothstep(0.05, -0.2, h));
           gl_FragColor = vec4(col, 1.0);
         }
-      `,
+      `),
     });
+    this.skyMat = mat;
     const sky = new THREE.Mesh(geo, mat);
     sky.renderOrder = -10;
     this.scene.add(sky);
@@ -291,37 +344,51 @@ export class Stage {
     this.scene.add(floor);
   }
 
+  /** 경기장 물체는 움직이지 않으니 재질별로 하나로 합쳐 그려요 (그리기 호출 수백 번 → 몇 번) */
   private buildBoxes() {
     const stone = new THREE.MeshStandardMaterial({ color: 0x141a26, roughness: 0.55, metalness: 0.4 });
     const edgeMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0.35, 0.6, 0.9).multiplyScalar(1.6) });
     const padMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 0.8, 1).multiplyScalar(2.2) });
+    const solids: THREE.BufferGeometry[] = [];
+    const edges: THREE.BufferGeometry[] = [];
+    const pads: THREE.BufferGeometry[] = [];
     for (const b of BOXES) {
       const sx = b.max[0] - b.min[0];
       const sy = b.max[1] - b.min[1];
       const sz = b.max[2] - b.min[2];
+      const cx = (b.min[0] + b.max[0]) / 2;
+      const cz = (b.min[2] + b.max[2]) / 2;
       const g = new THREE.BoxGeometry(sx, sy, sz);
-      const m = new THREE.Mesh(g, stone);
-      m.position.set((b.min[0] + b.max[0]) / 2, sy / 2, (b.min[2] + b.max[2]) / 2);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      this.scene.add(m);
-      const e = new THREE.LineSegments(new THREE.EdgesGeometry(g), edgeMat);
-      e.position.copy(m.position);
-      e.scale.setScalar(1.004);
-      this.scene.add(e);
+      const e = new THREE.EdgesGeometry(g);
+      e.scale(1.004, 1.004, 1.004);
+      e.translate(cx, sy / 2, cz);
+      g.translate(cx, sy / 2, cz);
+      solids.push(g);
+      edges.push(e);
       if (b.kind === 'pillar') {
-        const pad = new THREE.Mesh(new THREE.PlaneGeometry(sx * 0.7, 0.12), padMat);
-        pad.rotation.x = -Math.PI / 2;
-        pad.position.set(m.position.x, sy + 0.02, m.position.z);
-        this.scene.add(pad);
+        const pad = new THREE.PlaneGeometry(sx * 0.7, 0.12);
+        pad.rotateX(-Math.PI / 2);
+        pad.translate(cx, sy + 0.02, cz);
+        pads.push(pad);
       }
     }
+    const m = new THREE.Mesh(mergeGeometries(solids), stone);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    this.scene.add(m, new THREE.LineSegments(mergeGeometries(edges), edgeMat));
+    if (pads.length) this.scene.add(new THREE.Mesh(mergeGeometries(pads), padMat));
+    for (const g of [...solids, ...edges, ...pads]) g.dispose();
   }
 
   private buildBackdrop() {
-    // 멀리 서 있는 거대한 검은 기둥/큐브들: 공간의 규모감을 줘요
+    // 멀리 서 있는 거대한 검은 기둥/큐브들: 공간의 규모감을 줘요.
+    // 서 있는 기둥은 하나로 합치고, 떠서 도는 큐브만 따로 그려요
     const mat = new THREE.MeshStandardMaterial({ color: 0x0a0d14, roughness: 0.8, metalness: 0.2 });
     const lineMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0.25, 0.45, 0.8).multiplyScalar(0.9), transparent: true, opacity: 0.55 });
+    const solids: THREE.BufferGeometry[] = [];
+    const edges: THREE.BufferGeometry[] = [];
+    const M = new THREE.Matrix4();
+    const Q = new THREE.Quaternion();
     for (let i = 0; i < 26; i++) {
       const a = (i / 26) * Math.PI * 2 + Math.random() * 0.2;
       const r = 800 + Math.random() * 700;
@@ -329,16 +396,27 @@ export class Stage {
       const s = (floating ? 30 + Math.random() * 40 : 24 + Math.random() * 30) * 2.5;
       const h = floating ? s : (60 + Math.random() * 220) * 2.5;
       const g = new THREE.BoxGeometry(s, h, s);
-      const m = new THREE.Mesh(g, mat);
-      m.position.set(Math.cos(a) * r, floating ? 200 + Math.random() * 400 : h / 2 - 25, Math.sin(a) * r);
-      m.rotation.y = Math.random() * Math.PI;
-      if (floating) m.rotation.set(Math.random(), Math.random(), Math.random());
-      const e = new THREE.LineSegments(new THREE.EdgesGeometry(g), lineMat);
-      m.add(e);
-      m.userData.spin = floating ? (Math.random() - 0.5) * 0.04 : 0;
-      this.scene.add(m);
-      this.monoliths.push(m);
+      if (floating) {
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(Math.cos(a) * r, 200 + Math.random() * 400, Math.sin(a) * r);
+        m.rotation.set(Math.random(), Math.random(), Math.random());
+        m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), lineMat));
+        m.userData.spin = (Math.random() - 0.5) * 0.04;
+        this.floaters.add(m);
+        this.monoliths.push(m);
+      } else {
+        M.compose(new THREE.Vector3(Math.cos(a) * r, h / 2 - 25, Math.sin(a) * r), Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI), new THREE.Vector3(1, 1, 1));
+        const e = new THREE.EdgesGeometry(g);
+        g.applyMatrix4(M);
+        e.applyMatrix4(M);
+        solids.push(g);
+        edges.push(e);
+      }
     }
+    this.backdrop.add(new THREE.Mesh(mergeGeometries(solids), mat), new THREE.LineSegments(mergeGeometries(edges), lineMat));
+    for (const g of [...solids, ...edges]) g.dispose();
+    this.backdrop.add(this.floaters);
+    this.scene.add(this.backdrop);
   }
 
   private buildDust() {
@@ -368,7 +446,7 @@ export class Stage {
     this.floorU.uTime.value = time;
     this.dust.rotation.y += dt * 0.006;
     this.dust.position.y = Math.sin(time * 0.1) * 1.5;
-    for (const m of this.monoliths) {
+    if (this.floaters.visible) for (const m of this.monoliths) {
       if (m.userData.spin) {
         m.rotation.x += m.userData.spin * dt;
         m.rotation.y += m.userData.spin * 0.7 * dt;
@@ -379,6 +457,41 @@ export class Stage {
   render() {
     // 네트워크 테스트 봇(?norender=1)은 그리기를 건너뛰어 CPU를 아껴요
     if (NO_RENDER) return;
-    this.composer.render();
+    if (!this.direct) {
+      this.composer.render();
+      return;
+    }
+    // 바로 그리기: 장면 → 손에 든 무기(깊이만 지우고 위에)
+    const r = this.renderer;
+    r.setRenderTarget(null);
+    r.autoClear = true;
+    r.render(this.scene, this.camera);
+    r.autoClear = false;
+    r.clearDepth();
+    r.render(this.viewScene, this.viewCam);
+    r.autoClear = true;
+    this.drawOverlay();
+  }
+
+  /** 후처리를 끄면 피격·경고·섬광 같은 화면 효과를 가벼운 HTML 층으로 대신해요 */
+  private drawOverlay() {
+    if (!this.overlay) {
+      const root = document.createElement('div');
+      root.id = 'fxov';
+      root.innerHTML = '<i class="red"></i><i class="flash"></i><i class="dead"></i>';
+      document.body.insertBefore(root, document.getElementById('dmg-layer'));
+      this.overlay = { root, red: root.querySelector('.red')!, flash: root.querySelector('.flash')!, dead: root.querySelector('.dead')! };
+    }
+    const u = this.final.uniforms;
+    const red = Math.min(1, Math.max(u.uDamage.value, u.uDanger.value * (0.55 + 0.45 * Math.sin(u.uTime.value * 14))));
+    const flash = Math.min(1, u.uFlash.value);
+    const dead = Math.min(1, u.uDesat.value);
+    const o = this.overlay;
+    const on = red > 0.01 || flash > 0.01 || dead > 0.01;
+    o.root.style.display = on ? 'block' : 'none';
+    if (!on) return;
+    o.red.style.opacity = red.toFixed(3);
+    o.flash.style.opacity = flash.toFixed(3);
+    o.dead.style.opacity = dead.toFixed(3);
   }
 }

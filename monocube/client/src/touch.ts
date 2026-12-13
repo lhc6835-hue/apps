@@ -6,6 +6,7 @@
 import { BTN, PLAYER } from '../../shared/constants';
 import { MODE } from '../../shared/physics';
 import type { Game } from './game';
+import { put } from './dom';
 
 export const IS_TOUCH =
   new URLSearchParams(location.search).has('touch') ||
@@ -19,7 +20,7 @@ export function haptic(ms: number) {
 const LOOK_GAIN = 2.3; // 손가락 1px = 마우스 2.3px
 const STICK_R = 58;
 
-type BtnKey = 'fire' | 'jump' | 'dash' | 'grap' | 'aim' | 'swap' | 'drop' | 'shop';
+type BtnKey = 'fire' | 'jump' | 'dash' | 'grap' | 'aim' | 'swap' | 'drop' | 'shop' | 'set';
 
 export class TouchControls {
   private root: HTMLDivElement;
@@ -43,7 +44,8 @@ export class TouchControls {
       <div class="tbtn aim" data-k="aim"><span>조준</span></div>
       <div class="tbtn swap" data-k="swap"><span>라이플</span></div>
       <div class="tbtn drop hidden" data-k="drop"><span>내리기</span></div>
-      <div class="tbtn shop" data-k="shop"><span>상점</span></div>`;
+      <div class="tbtn shop" data-k="shop"><span>상점</span></div>
+      <div class="tbtn set" data-k="set"><span>설정</span></div>`;
     document.getElementById('hud')!.appendChild(root);
     this.root = root;
     this.base = root.querySelector('.stick-base')!;
@@ -112,6 +114,10 @@ export class TouchControls {
       game.mouseDown = false;
       document.getElementById('shop-btn')?.click();
     });
+    hold('set', () => {
+      game.mouseDown = false;
+      document.getElementById('set-btn')?.click();
+    });
     hold('aim', () => (game.rightDown = !game.rightDown));
     hold('swap', () => {
       game.setSlot(1 - game.slot);
@@ -158,8 +164,8 @@ export class TouchControls {
   update() {
     const g = this.game;
     const ph = g.phys;
-    this.btn.dash.style.setProperty('--cd', String(Math.max(0, ph.dashCd / PLAYER.dashCd)));
-    this.btn.grap.style.setProperty('--cd', String(Math.max(0, ph.gCd / PLAYER.grappleCd)));
+    put(this.btn.dash, '--cd', Math.max(0, ph.dashCd / PLAYER.dashCd).toFixed(3));
+    put(this.btn.grap, '--cd', Math.max(0, ph.gCd / PLAYER.grappleCd).toFixed(3));
     const riding = ph.mode === MODE.CUBE;
     this.btn.drop.classList.toggle('hidden', !riding);
     this.btn.aim.classList.toggle('hidden', g.slot !== 0);

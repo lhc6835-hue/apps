@@ -1,5 +1,6 @@
 // 화면 UI 갱신
 import { type MeleeDef, RARITY_COLOR, RARITY_NAME, type RangedDef } from '../../shared/weapons';
+import { put } from './dom';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export class Hud {
@@ -85,9 +86,9 @@ export class Hud {
     this.targetHp = hp;
     this.maxHp = maxHp || 1;
     if (this.shownHp < 0) this.shownHp = hp;
-    this.el.season.textContent = `SEASON ${season}`;
-    this.el.dps.textContent = Math.round(dps).toLocaleString();
-    this.el.online.textContent = online.toLocaleString();
+    put(this.el.season, 'text', `SEASON ${season}`);
+    put(this.el.dps, 'text', Math.round(dps).toLocaleString());
+    put(this.el.online, 'text', online.toLocaleString());
     this.el.defeated.classList.toggle('hidden', !defeated);
   }
 
@@ -110,8 +111,8 @@ export class Hud {
         this.lastTickText = txt;
       }
       const r = Math.max(0, this.shownHp / this.maxHp);
-      this.el.bossFill.style.width = `${(r * 100).toFixed(4)}%`;
-      this.el.pct.textContent = `${(r * 100).toFixed(6)}%`;
+      put(this.el.bossFill, 'width', `${(r * 100).toFixed(3)}%`);
+      put(this.el.pct, 'text', `${(r * 100).toFixed(6)}%`);
     }
     if (this.shownShards >= 0 && this.shownShards !== this.targetShards) {
       const d = this.targetShards - this.shownShards;
@@ -138,12 +139,12 @@ export class Hud {
   setHp(hp: number) {
     this.el.hpFill.style.width = `${Math.max(0, hp)}%`;
     this.el.hpFill.classList.toggle('low', hp <= 30);
-    this.el.hpNum.textContent = String(Math.max(0, Math.round(hp)));
+    put(this.el.hpNum, 'text', String(Math.max(0, Math.round(hp))));
   }
 
   setCooldowns(dash: number, grap: number) {
-    (this.el.cdDash.firstElementChild as HTMLElement).style.width = `${(1 - dash) * 100}%`;
-    (this.el.cdGrap.firstElementChild as HTMLElement).style.width = `${(1 - grap) * 100}%`;
+    put(this.el.cdDash.firstElementChild as HTMLElement, 'width', `${((1 - dash) * 100).toFixed(1)}%`);
+    put(this.el.cdGrap.firstElementChild as HTMLElement, 'width', `${((1 - grap) * 100).toFixed(1)}%`);
     this.el.cdDash.classList.toggle('ready', dash <= 0);
     this.el.cdGrap.classList.toggle('ready', grap <= 0);
   }
@@ -155,7 +156,7 @@ export class Hud {
   }
 
   setSpread(px: number) {
-    this.el.xhair.style.setProperty('--gap', `${7 + px}px`);
+    put(this.el.xhair, '--gap', `${(7 + px).toFixed(1)}px`);
   }
 
   /** 조준한 작은 큐브의 남은 체력 (null = 안 보임) */

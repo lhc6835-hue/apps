@@ -4,6 +4,7 @@ import type { V3 } from '../../../shared/math';
 import { CUBE_HALF } from '../../../shared/constants';
 import { BEAM, SLAM } from '../../../shared/boss';
 import { PALETTE } from './stage';
+import { screenFS } from './out';
 
 const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
@@ -15,6 +16,9 @@ const Z = new THREE.Vector3(0, 0, 1);
 // ─────────────────────────────────────────── 파티클 (GPU 포인트, CPU에서 이동 계산)
 export class Particles {
   private max: number;
+  /** 그래픽 설정에 따라 실제로 쓰는 개수와 뿌리는 양 */
+  private cap: number;
+  private mul = 1;
   private pos: Float32Array;
   private col: Float32Array;
   private size: Float32Array;
@@ -32,6 +36,7 @@ export class Particles {
 
   constructor(scene: THREE.Scene, max = 5000) {
     this.max = max;
+    this.cap = max;
     this.pos = new Float32Array(max * 3);
     this.col = new Float32Array(max * 3);
     this.size = new Float32Array(max);
@@ -65,7 +70,7 @@ export class Particles {
           gl_PointSize = min(size * uScale / max(0.1, -mv.z), 48.0);
           gl_Position = projectionMatrix * mv;
         }`,
-      fragmentShader: /* glsl */ `
+      fragmentShader: screenFS(/* glsl */ `
         varying vec3 vCol; varying float vA;
         void main(){
           vec2 c = gl_PointCoord - 0.5;
@@ -74,7 +79,7 @@ export class Particles {
           a = a * a;
           if (a * vA < 0.003) discard;
           gl_FragColor = vec4(vCol * a * vA, 1.0);
-        }`,
+        }`),
     });
     this.points = new THREE.Points(g, mat);
     this.points.frustumCulled = false;
@@ -84,7 +89,7 @@ export class Particles {
 
   emit(p: V3, v: V3, life: number, size: number, color: THREE.Color, drag = 2, grav = 0) {
     const i = this.next;
-    this.next = (this.next + 1) % this.max;
+    this.next = (this.next + 1) % this.cap;
     this.pos.set(p, i * 3);
     this.vel.set(v, i * 3);
     this.life[i] = life;
@@ -97,7 +102,21 @@ export class Particles {
     this.baseCol[i * 3 + 2] = color.b;
   }
 
+  /** 파티클 양: 1이 기본, 낮추면 한 번에 뿌리는 양과 최대 개수가 같이 줄어요 */
+  setBudget(mul: number) {
+    this.mul = mul;
+    const cap = Math.max(200, Math.min(this.max, Math.round(this.max * mul)));
+    for (let i = cap; i < this.cap; i++) {
+      this.life[i] = 0;
+      this.alpha[i] = 0;
+    }
+    this.cap = cap;
+    this.next %= cap;
+    this.geo.setDrawRange(0, cap);
+  }
+
   burst(p: V3, n: number, speed: number, color: THREE.Color, opts: { life?: number; size?: number; spread?: V3 | null; cone?: number; grav?: number; drag?: number } = {}) {
+    n = this.mul >= 1 ? n : Math.max(1, Math.round(n * this.mul));
     for (let k = 0; k < n; k++) {
       let d: THREE.Vector3;
       if (opts.spread) {
@@ -111,7 +130,7 @@ export class Particles {
   }
 
   update(dt: number) {
-    for (let i = 0; i < this.max; i++) {
+    for (let i = 0; i < this.cap; i++) {
       if (this.life[i] <= 0) {
         if (this.alpha[i] !== 0) this.alpha[i] = 0;
         continue;
@@ -136,7 +155,13 @@ export class Particles {
       this.col[j + 1] = this.baseCol[j + 1];
       this.col[j + 2] = this.baseCol[j + 2];
     }
-    for (const n of ['position', 'color', 'size', 'alpha']) (this.geo.getAttribute(n) as THREE.BufferAttribute).needsUpdate = true;
+    // 쓰는 범위만 GPU로 올려요
+    for (const n of ['position', 'color', 'size', 'alpha']) {
+      const a = this.geo.getAttribute(n) as THREE.BufferAttribute;
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, this.cap * a.itemSize);
+      a.needsUpdate = true;
+    }
   }
 }
 
@@ -174,7 +199,9 @@ class Debris {
     for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, tmpM);
     scene.add(this.mesh);
   }
+  mul = 1;
   spawn(p: V3, dir: V3, count: number, speed: number, size: number) {
+    if (this.mul < 1) count = Math.max(1, Math.round(count * this.mul));
     for (let k = 0; k < count; k++) {
       const i = this.next;
       this.next = (this.next + 1) % this.n;
@@ -233,8 +260,8 @@ class Tracers {
         blending: THREE.AdditiveBlending,
         uniforms: u,
         vertexShader: `varying float vZ; void main(){ vZ = position.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `uniform vec3 uColor; uniform float uK, uLen; varying float vZ;
-          void main(){ float d = vZ * uLen; float a = smoothstep(0.5, 7.0, d) * 0.85 + 0.15 * smoothstep(0.0, 0.5, d); gl_FragColor = vec4(uColor * a * uK, 1.0); }`,
+        fragmentShader: screenFS(`uniform vec3 uColor; uniform float uK, uLen; varying float vZ;
+          void main(){ float d = vZ * uLen; float a = smoothstep(0.5, 7.0, d) * 0.85 + 0.15 * smoothstep(0.0, 0.5, d); gl_FragColor = vec4(uColor * a * uK, 1.0); }`),
       });
       const m = new THREE.Mesh(g, mat);
       m.visible = false;
@@ -292,13 +319,13 @@ class Shockwaves {
       side: THREE.DoubleSide,
       uniforms: u,
       vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: /* glsl */ `
+      fragmentShader: screenFS(/* glsl */ `
         uniform float uK; uniform vec3 uColor; varying vec2 vUv;
         void main(){
           float a = pow(1.0 - vUv.y, 2.5) * uK;
           a *= 0.75 + 0.25 * sin(vUv.x * 160.0);
           gl_FragColor = vec4(uColor * a * 2.2, 1.0);
-        }`,
+        }`),
     });
     const m = new THREE.Mesh(this.geo, mat);
     m.frustumCulled = false;
@@ -357,13 +384,13 @@ class Beam {
         uniforms: this.outerU,
         vertexShader: /* glsl */ `varying vec2 vUv; varying vec3 vN; varying vec3 vV;
           void main(){ vUv = uv; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position,1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-        fragmentShader: /* glsl */ `uniform float uTime, uK; uniform vec3 uColor; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+        fragmentShader: screenFS(/* glsl */ `uniform float uTime, uK; uniform vec3 uColor; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
           void main(){
             float f = abs(dot(vN, vV));
             float stripes = 0.6 + 0.4 * sin(vUv.y * 400.0 - uTime * 90.0 + vUv.x * 20.0);
             float a = pow(f, 1.5) * stripes * uK;
             gl_FragColor = vec4(uColor * a * 3.0, 1.0);
-          }`,
+          }`),
       }),
     );
     this.group.add(this.sight, this.core, this.outer);
@@ -468,6 +495,12 @@ export class Effects {
   waves: Shockwaves;
   beam: Beam;
   numbers: DamageNumbers;
+
+  /** 그래픽 설정의 파티클 양 (0.35 적게 ~ 1 많이) */
+  setBudget(mul: number) {
+    this.particles.setBudget(mul);
+    this.debris.mul = mul;
+  }
 
   constructor(scene: THREE.Scene, dmgLayer: HTMLElement) {
     this.particles = new Particles(scene);

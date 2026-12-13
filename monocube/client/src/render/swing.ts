@@ -8,6 +8,7 @@
 //  - 마지막에 가벼운 스프링을 한 겹 씌워서, 남은 꺾임을 지우고 살짝 무게가 실린 듯 따라오게 해요.
 
 import * as THREE from 'three';
+import { screenFS } from './out';
 
 export type Pose = { p: [number, number, number]; r: [number, number, number] };
 
@@ -278,7 +279,7 @@ export class SwingTrail {
       new THREE.ShaderMaterial({
         uniforms: this.u,
         vertexShader: trailVS,
-        fragmentShader: trailFS,
+        fragmentShader: screenFS(trailFS),
         transparent: true,
         depthWrite: false,
         depthTest: false,

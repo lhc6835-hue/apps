@@ -11,6 +11,7 @@ const box = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z
 };
 import { spring } from './spring';
 import { PoseSpring, SwingClip, SwingTrail, styleOf } from './swing';
+import { screenFS } from './out';
 export { SWING_TIMING } from './swing';
 
 type Pose = { p: [number, number, number]; r: [number, number, number] };
@@ -89,11 +90,11 @@ export class ViewModel {
         blending: THREE.AdditiveBlending,
         uniforms: { uK: { value: 0 }, uRot: { value: 0 }, uColor: { value: new THREE.Color(0.6, 0.9, 1.0) } },
         vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `uniform float uK, uRot; uniform vec3 uColor; varying vec2 vUv;
+        fragmentShader: screenFS(`uniform float uK, uRot; uniform vec3 uColor; varying vec2 vUv;
           void main(){ vec2 c = vUv - 0.5; float r = length(c); float a = atan(c.y, c.x) + uRot;
             float star = pow(abs(cos(a * 3.0)), 18.0) * smoothstep(0.5, 0.0, r);
             float core = smoothstep(0.2, 0.0, r);
-            gl_FragColor = vec4(uColor * (star * 2.5 + core * 4.0) * uK, 1.0); }`,
+            gl_FragColor = vec4(uColor * (star * 2.5 + core * 4.0) * uK, 1.0); }`),
       }),
     );
     this.flashLight = new THREE.PointLight(PALETTE.seam, 0, 2.5, 2);

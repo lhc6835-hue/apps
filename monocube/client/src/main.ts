@@ -1,7 +1,8 @@
 import './style.css';
 import { sfx } from './audio';
 import { Game } from './game';
-import type { Quality } from './render/stage';
+import { loadGfx, saveGfx, PARTICLE_MUL, type Gfx } from './gfx';
+import { Settings } from './settings';
 import { IS_TOUCH } from './touch';
 import { account } from './account';
 import { Shop } from './shop';
@@ -12,7 +13,6 @@ const game = new Game(canvas);
 
 // ── 설정 (브라우저에 저장)
 const nick = document.getElementById('nick') as HTMLInputElement;
-const quality = document.getElementById('quality') as HTMLSelectElement;
 const musicVol = document.getElementById('music-vol') as HTMLInputElement;
 const sens = document.getElementById('sens') as HTMLInputElement;
 const err = document.getElementById('join-err')!;
@@ -60,18 +60,44 @@ document.getElementById('title-shop')!.addEventListener('click', async () => {
 });
 
 nick.value = localStorage.getItem('mc.nick') ?? '';
-// 휴대폰은 처음엔 가벼운 설정으로
-quality.value = localStorage.getItem('mc.quality') ?? (IS_TOUCH ? 'low' : 'high');
 musicVol.value = localStorage.getItem('mc.music') ?? '0.45';
 sens.value = localStorage.getItem('mc.sens') ?? '1';
-game.stage.setQuality(quality.value as Quality);
 game.sens = Number(sens.value);
 sfx.setMusicVolume(Number(musicVol.value));
 
-quality.onchange = () => {
-  localStorage.setItem('mc.quality', quality.value);
-  game.stage.setQuality(quality.value as Quality);
+// ── 그래픽 설정 (휴대폰은 처음엔 "낮음"으로)
+const fpsEl = document.getElementById('fps')!;
+let gfx: Gfx = loadGfx();
+const applyGfx = (g: Gfx) => {
+  const resetRes = g.autoRes !== gfx.autoRes || g.scale !== gfx.scale;
+  gfx = { ...g };
+  saveGfx(gfx);
+  if (resetRes) game.stage.dynRes = 1;
+  game.stage.apply(gfx);
+  game.fx.setBudget(PARTICLE_MUL[gfx.particles]);
+  fpsEl.classList.toggle('hidden', !gfx.showFps);
+  gov.reset();
 };
+const settings = new Settings(gfx, applyGfx, { music: musicVol, sens });
+const openSettings = () => {
+  game.mouseDown = game.rightDown = false;
+  game.keys.clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+  if (shop.open) shop.close();
+  settings.show();
+};
+settings.onClose = () => {
+  if (game.joined && !IS_TOUCH && !game.bot) canvas.requestPointerLock();
+};
+document.getElementById('set-btn')!.addEventListener('click', (e) => {
+  e.stopPropagation();
+  settings.open ? settings.close() : openSettings();
+});
+document.getElementById('title-settings')!.addEventListener('click', () => {
+  unlock();
+  sfx.uiConfirm();
+  settings.show();
+});
 musicVol.oninput = () => {
   localStorage.setItem('mc.music', musicVol.value);
   sfx.setMusicVolume(Number(musicVol.value));
@@ -148,11 +174,61 @@ function enterMobileFullscreen() {
 }
 
 // ── 메인 루프
+/**
+ * 자동 해상도: 1초마다 프레임을 재서, 목표보다 많이 모자라면 해상도를 10%씩 내리고
+ * 넉넉한 상태가 몇 초 이어지면 5%씩 되돌려요. FPS 표시도 여기서 갱신해요.
+ */
+const gov = {
+  t: 0,
+  n: 0,
+  good: 0,
+  hold: 0,
+  reset() {
+    this.t = this.n = this.good = this.hold = 0;
+  },
+  sample(dt: number) {
+    // 탭 전환·로딩처럼 한 번 크게 멈춘 프레임은 판단에서 빼요
+    if (dt > 0.25 || document.hidden) {
+      this.reset();
+      return;
+    }
+    this.t += dt;
+    this.n++;
+    if (this.t < 1) return;
+    const fps = this.n / this.t;
+    this.t = this.n = 0;
+    const st = game.stage;
+    if (gfx.showFps) fpsEl.textContent = `${Math.round(fps)} FPS · 해상도 ${Math.round(st.pixelRatio() * 100)}%`;
+    if (!gfx.autoRes || settings.open || shop.open) return;
+    const target = gfx.fpsCap || 60;
+    if (this.hold > 0) {
+      this.hold--;
+      return;
+    }
+    if (fps < target * 0.85 && st.dynRes > 0.5) {
+      st.setDynRes(st.dynRes - 0.1);
+      this.good = 0;
+      this.hold = 2;
+    } else if (fps >= target * 0.95) {
+      if (++this.good >= 4 && st.dynRes < 1) {
+        st.setDynRes(st.dynRes + 0.05);
+        this.good = 0;
+        this.hold = 1;
+      }
+    } else this.good = 0;
+  },
+};
+
+applyGfx(gfx);
+
 let last = performance.now();
 function loop(now: number) {
+  requestAnimationFrame(loop);
+  // 프레임 제한: 화면 주사율이 더 높아도 정한 횟수까지만 그려요 (발열·배터리 절약)
+  if (gfx.fpsCap && now - last < 1000 / gfx.fpsCap - 2) return;
   const dt = (now - last) / 1000;
   last = now;
   game.frame(dt);
-  requestAnimationFrame(loop);
+  gov.sample(dt);
 }
 requestAnimationFrame(loop);

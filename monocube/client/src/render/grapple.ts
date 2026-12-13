@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { PALETTE } from './stage';
 import type { Particles } from './effects';
 import { spring } from './spring';
+import { screenFS } from './out';
 
 type V3 = [number, number, number];
 
@@ -155,7 +156,7 @@ export class HookRope {
       new THREE.ShaderMaterial({
         uniforms: this.u,
         vertexShader: ropeVS,
-        fragmentShader: ropeFS,
+        fragmentShader: screenFS(ropeFS),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,

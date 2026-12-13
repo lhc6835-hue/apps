@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { MINION, RAIN, SWEEP } from '../../../shared/boss';
 import type { V3 } from '../../../shared/math';
 import { PALETTE } from './stage';
+import { screenFS } from './out';
 
 const additive = (u: Record<string, { value: unknown }>, frag: string) =>
   new THREE.ShaderMaterial({
@@ -12,7 +13,7 @@ const additive = (u: Record<string, { value: unknown }>, frag: string) =>
     side: THREE.DoubleSide,
     uniforms: u,
     vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: frag,
+    fragmentShader: screenFS(frag),
   });
 
 // ─────────────────────────────────────────── 타일 폭격
