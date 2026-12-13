@@ -38,7 +38,7 @@ export interface BossAction {
   start: number; // 서버 시각
   target: number; // BEAM: 대상 플레이어 id
   dir: V3 | null; // BEAM: 고정된 발사 방향 (lock 이후)
-  /** 패턴별 추가 정보 (RAIN: [x,z,지연]..., SWEEP: [시작각, 방향], SURGE: [축,부호,축,부호], SWARM: [마리수], CORE: [면]) */
+  /** 패턴별 추가 정보 (SLAM: [중심~가장 낮은 면 거리], RAIN: [x,z,지연]..., SWEEP: [시작각, 방향], SURGE: [축,부호,축,부호], SWARM: [큐브 번호...], CORE: [면]) */
   data?: number[];
 }
 
@@ -131,8 +131,10 @@ export function surgeBands(a: BossAction, t: number): SurgeBand[] {
 }
 
 // ── 큐블릿 소환
-export const SWARM = { tele: 1.4, total: 2.2 };
-export const MINION = { hp: 60, speed: 19, radius: 2.0, explodeRange: 3.6, blast: 6, dmg: 18, life: 28, max: 24, killBonus: 400 };
+// 몸에서 큐브를 떼어내요. 큐블릿을 잡으면 그 큐브는 영영 부서지고(남은 체력만큼 보스 피해),
+// 못 잡으면 자폭하거나 시간이 다 된 뒤 몸으로 날아가 다시 붙어요.
+export const SWARM = { tele: 1.4, total: 2.2, back: 1.3 };
+export const MINION = { hp: 90, speed: 19, radius: 2.0, explodeRange: 3.6, blast: 6, dmg: 18, life: 28, max: 24 };
 
 // ── 코어 노출: 한 면이 열리고 큐브가 조금 내려와요
 export const CORE = { open: 1.4, hold: 11, close: 1.4, drop: 22, mul: 4 };
@@ -216,7 +218,8 @@ export function bossPose(t: number, a: BossAction | null): Pose {
 
   if (a && a.kind === ACTION.SLAM) {
     const el = t - a.start;
-    const ground = CUBE_HALF + 0.05;
+    // 아랫부분이 부서져 나갔으면 그만큼 더 내려와서 땅에 닿아요
+    const ground = (a.data?.[0] ?? CUBE_HALF) + 0.05;
     if (el < SLAM.rise) {
       const k = easeInOut(el / SLAM.rise);
       y = lerp(baseY(t), SLAM.peakY, k);

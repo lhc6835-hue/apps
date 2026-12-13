@@ -28,7 +28,8 @@ import {
   toWorld,
 } from '../../shared/boss';
 import { BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, faceAxis, faceSign, serverClock } from '../../shared/constants';
-import { type WeakTile, isWeak, rayBoxes, rayCube, tileIndex } from '../../shared/combat';
+import { isWeak, rayBoxes, rayCube } from '../../shared/combat';
+import { Body, VSTATE, cellOf, fromB64, vCenter, vIdx, voxelMaxHp } from '../../shared/body';
 import { type MeleeDef, type RangedDef, meleeDamage, meleeDef, nextComboFor, rangedDamage, rangedDef } from '../../shared/weapons';
 import { type V3, dist3, norm3 } from '../../shared/math';
 import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, newPhys, step, upWorld } from '../../shared/physics';
@@ -37,7 +38,7 @@ import { sfx } from './audio';
 import { Hud } from './hud';
 import { Net } from './net';
 import { Avatars } from './render/avatars';
-import { BossView } from './render/boss';
+import { BossView, voxelOut } from './render/boss';
 import { Effects } from './render/effects';
 import { MinionView, RainFx, type RainView, SweepFx } from './render/patterns';
 import { PALETTE, Stage } from './render/stage';
@@ -93,7 +94,10 @@ export class Game {
 
   // ── 서버에서 받은 것
   actions: BossAction[] = [];
-  weak: WeakTile | null = null;
+  /** 약점 큐브 번호 (-1 = 없음) */
+  weak = -1;
+  /** 보스 몸 (작은 큐브 상태). 서버가 알려주는 대로 바뀌어요 */
+  body = new Body();
   snaps: SnapBuf[] = [];
   global = { hp: 0, maxHp: 1, dps: 0, online: 0, season: 1, state: 0 };
   private localDmg: { amt: number; at: number }[] = [];
@@ -178,6 +182,14 @@ export class Game {
     this.rainFx = new RainFx(this.stage.scene);
     this.sweepFx = new SweepFx(this.stage.scene);
     this.minionView = new MinionView(this.stage.scene);
+    // 떨어진 큐브가 땅에 쿵, 다 굴러간 뒤 부서져요
+    this.boss.debris.onLand = (p, k) => {
+      this.fx.rainImpact(p);
+      sfx.play('slam_rubble', { pos: p, ref: 40, vol: 0.6 + k * 0.6, rate: 0.7 });
+      const d = dist3(p, arr(this.stage.camera.position));
+      this.trauma = Math.min(1, this.trauma + Math.max(0, 0.4 * k - d / 150));
+    };
+    this.boss.debris.onShatter = (p) => this.fx.minionPop(p, false);
     this.vm = new ViewModel(this.stage.viewScene);
     this.vm.root.visible = false;
     this.avatars = new Avatars(this.stage.scene, document.getElementById('tag-layer')!);
@@ -331,7 +343,7 @@ export class Game {
     this.btnQueue = 0;
     this.prevPhys = clonePhys(this.phys);
     const ev: StepEvents = {};
-    step(this.phys, inp, activeAction(this.actions, t), ev);
+    step(this.phys, inp, activeAction(this.actions, t), this.body, ev);
     this.transition(this.prevPhys, this.phys, pose);
     this.onStepEvents(ev);
     this.pending.push(inp);
@@ -441,7 +453,7 @@ export class Game {
     const beforeState = clonePhys(this.phys);
     this.phys = s.self;
     this.pending = this.pending.filter((p) => p.seq > s.ack);
-    for (const p of this.pending) step(this.phys, p, activeAction(this.actions, p.t));
+    for (const p of this.pending) step(this.phys, p, activeAction(this.actions, p.t), this.body);
     this.transition(beforeState, this.phys, pose);
     const after = v(eyeWorld(this.phys, pose));
     const err = before.distanceTo(after);
@@ -482,8 +494,35 @@ export class Game {
         for (const [id, n] of Object.entries(m.names)) this.names.set(Number(id), n);
         this.actions = m.actions;
         this.weak = m.weak;
+        this.loadBody(m.vox, m.away);
         this.hud.feed(`${m.arena}에 입장했어요`);
         break;
+      case 'vreset':
+        this.loadBody(m.vox, m.away);
+        break;
+      case 'vox':
+        for (let i = 0; i + 1 < m.u.length; i += 2) this.boss.setHp(m.u[i], m.u[i + 1]);
+        break;
+      case 'vbreak':
+        this.onVoxelBreak(m.i, m.by, !!m.quiet);
+        break;
+      case 'vaway':
+        this.onVoxelAway(m.list);
+        break;
+      case 'vback': {
+        const idx = m.i;
+        const left = Math.max(0.2, m.at - this.net.serverNow());
+        this.boss.debris.home(idx, m.from, left, () => {
+          if (this.body.st[idx] !== VSTATE.AWAY) return;
+          this.body.set(idx, VSTATE.SOLID);
+          const pose = this.pose(this.net.serverNow());
+          const wp = toWorld(pose, vCenter(idx));
+          this.boss.addHit(vCenter(idx), 1.1, this.time);
+          this.fx.cubeHit(wp, dirToWorld(pose, voxelOut(this.body, idx)), false, true, false);
+          sfx.play('hit_heavy', { pos: wp, ref: 40, vol: 0.9, rate: 0.6 });
+        });
+        break;
+      }
       case 'join':
         this.names.set(m.id, m.name);
         break;
@@ -537,7 +576,7 @@ export class Game {
       }
       case 'weak':
         this.weak = m.w;
-        if (m.w) {
+        if (m.w >= 0) {
           const p = this.pose(serverClockNow(this));
           sfx.weakAppear(arr(v(p.pos)));
         }
@@ -635,7 +674,7 @@ export class Game {
     let firstHit: { wp: V3; local: V3; face: number } | null = null;
     for (let k = 0; k < w.pellets; k++) {
       const dir = w.spread > 0 ? spreadDir(sendDir, w.spread) : sendDir;
-      const ch = rayCube(pose, eye, dir, w.range);
+      const ch = rayCube(pose, this.body, eye, dir, w.range);
       const bh = rayBoxes(eye, dir, w.range);
       const mh = this.rayMinion(eye, dir, w.range);
       if (mh && (!ch || mh.t < ch.t) && (!bh || mh.t < bh.t)) {
@@ -649,7 +688,7 @@ export class Game {
       }
       if (ch && (!bh || ch.t < bh.t)) {
         const wp = toWorld(pose, ch.local);
-        const c = isWeak(this.weak, ch.face, ch.i, ch.j);
+        const c = isWeak(this.weak, ch.idx);
         crit ||= c;
         total += rangedDamage(w, this.rangedLv, c) * this.coreMul(ch.face, now);
         if (!firstHit) firstHit = { wp, local: ch.local, face: ch.face };
@@ -697,13 +736,20 @@ export class Game {
     const mw = this.meleeW;
     let local: V3 | null = null;
     let face = 0;
-    const ch = rayCube(pose, eye, look, mw.range);
+    let idx = -1;
+    const ch = rayCube(pose, this.body, eye, look, mw.range);
     if (ch) {
       local = ch.local;
       face = ch.face;
+      idx = ch.idx;
     } else if (this.phys.mode === MODE.CUBE) {
-      local = [...this.phys.p] as V3;
-      face = this.phys.face;
+      const n = FACE_N[this.phys.face];
+      const q = [this.phys.p[0] - n[0] * 0.5, this.phys.p[1] - n[1] * 0.5, this.phys.p[2] - n[2] * 0.5].map(cellOf);
+      if (this.body.solid(q[0], q[1], q[2])) {
+        local = [...this.phys.p] as V3;
+        face = this.phys.face;
+        idx = vIdx(q[0], q[1], q[2]);
+      }
     }
     this.net.send(encodeAttack({ weapon: WEAPON_ID.BLADE, combo, t: now, origin: eye, dir: look }));
     // 앞에 있는 큐블릿 베기 (반응만 먼저, 피해는 서버 확인)
@@ -719,8 +765,7 @@ export class Game {
     }
     if (!local) return;
     haptic(heavy ? 25 : 12);
-    const [i, j] = tileIndex(face, local);
-    const crit = isWeak(this.weak, face, i, j);
+    const crit = isWeak(this.weak, idx);
     const dmg = meleeDamage(mw, this.meleeLv, combo, crit) * this.coreMul(face, now);
     const wp = toWorld(pose, local);
     if (heavy && mw.quake) this.fx.minionPop(wp, true);
@@ -791,7 +836,8 @@ export class Game {
     const t = serverClock();
     const pose = bossPose(t, null);
     this.boss.setPose(pose);
-    this.boss.update(this.time, dt, { charge: 0, beamDir: null, beamAmt: 0, weak: null, damage: 1 - this.global.hp / Math.max(1, this.global.maxHp || 1), dead: false });
+    this.boss.sync(this.body);
+    this.boss.update(this.time, dt, { charge: 0, beamDir: null, beamAmt: 0, weak: -1, damage: 1 - this.global.hp / Math.max(1, this.global.maxHp || 1), dead: false });
     const a = this.titleT * 0.06 + 0.6;
     const cam = this.stage.camera;
     // 땅에서 올려다보는 구도: 큐브가 화면을 압도하게
@@ -870,8 +916,13 @@ export class Game {
     this.updateMinions(sn);
 
     this.boss.setPose(pose);
+    this.updateSwarmTele(sn);
+    this.boss.sync(this.body);
     const dmgRatio = 1 - this.global.hp / Math.max(1, this.global.maxHp);
     this.boss.update(this.time, vdt, { charge, beamDir: beamDirLocal, beamAmt, weak: this.weak, damage: dmgRatio, dead: this.global.state === 1, surge, open, rage });
+    this.boss.inner.updateWorldMatrix(true, false);
+    this.boss.debris.update(vdt, this.time, pose, this.boss.inner);
+    this.updateTargetHud(pose);
 
     // ── 다른 플레이어 (100ms 과거로 보간)
     // 보간 지연은 시간이 튀지 않게 아주 천천히 따라가요 (초당 최대 5% 빠르거나 느리게)
@@ -1037,9 +1088,8 @@ export class Game {
     } else if (a.kind === ACTION.SWARM) {
       fire('start', a.start, () => {
         sfx.weakAppear(pose.pos);
-        this.hud.banner('큐블릿 출현', `쫓아와서 터져요. 처치하면 보스에 +${MINION.killBonus}`, 'info');
-        const d = a.data ?? [];
-        for (let i = 1; i + 2 < d.length; i += 3) this.boss.addHit([d[i], d[i + 1], d[i + 2]], 1.6, this.time);
+        this.hud.banner('큐블릿 출현', '몸에서 큐브를 떼어내요. 잡으면 그 큐브가 통째로 부서지고, 놓치면 다시 붙어요', 'info');
+        for (const idx of a.data ?? []) this.boss.addHit(vCenter(idx), 1.6, this.time);
       });
       fire('spawn', a.start + SWARM.tele, () => sfx.play('grapple', { pos: pose.pos, ref: 140, rate: 0.7, vol: 1, vary: 0 }));
     } else if (a.kind === ACTION.RAGE) {
@@ -1159,6 +1209,93 @@ export class Game {
     }
     this.minionDraw = draw;
     this.minionView.set(draw, this.time);
+  }
+
+  // ─────────────────────────────────────────── 보스 몸 (작은 큐브)
+  /** 서버가 보낸 몸 전체 (큐브마다 체력 1바이트, 0 = 부서짐) */
+  private loadBody(vox: string, away: number[]) {
+    const hp = fromB64(vox);
+    const awaySet = new Set(away);
+    for (let n = 0; n < hp.length; n++) {
+      this.body.set(n, hp[n] === 0 ? VSTATE.DEAD : awaySet.has(n) ? VSTATE.AWAY : VSTATE.SOLID);
+      this.boss.hpq[n] = hp[n];
+    }
+    this.boss.debris.cancelHome();
+    this.boss.clearFx();
+    // hpq를 바꿨으니 다시 그리기
+    this.body.version++;
+  }
+
+  /** 큐브 하나가 다 닳아 떨어져 나가요 */
+  private onVoxelBreak(idx: number, by: number, quiet: boolean) {
+    const wasSolid = this.body.st[idx] === VSTATE.SOLID;
+    const out = wasSolid ? voxelOut(this.body, idx) : ([0, 1, 0] as V3);
+    this.body.set(idx, VSTATE.DEAD);
+    this.boss.hpq[idx] = 0;
+    if (quiet || !wasSolid) return;
+    const pose = this.pose(this.net.serverNow());
+    const c = vCenter(idx);
+    const wp = toWorld(pose, c);
+    const outW = dirToWorld(pose, out);
+    this.boss.debris.drop(wp, outW, new THREE.Quaternion(pose.rot[0], pose.rot[1], pose.rot[2], pose.rot[3]));
+    this.boss.addHit(c, 1.4, this.time);
+    this.fx.cubeHit(wp, outW, false, true, true);
+    this.fx.minionPop(wp, false);
+    const d = dist3(wp, arr(this.stage.camera.position));
+    sfx.play('slam_rubble', { pos: wp, ref: 45, vol: 1, rate: 0.8 });
+    this.trauma = Math.min(1, this.trauma + Math.max(0, 0.35 - d / 120));
+    if (by === this.myId) {
+      this.hud.voxelBreak();
+      sfx.play('crit', { vol: 0.8, rate: 0.7 });
+      haptic(30);
+    }
+  }
+
+  /** 몸에서 큐브를 떼어내 큐블릿으로 */
+  private onVoxelAway(list: number[]) {
+    const pose = this.pose(this.net.serverNow());
+    const rot = new THREE.Quaternion(pose.rot[0], pose.rot[1], pose.rot[2], pose.rot[3]);
+    for (let i = 0; i + 1 < list.length; i += 2) {
+      const idx = list[i];
+      if (this.body.st[idx] !== VSTATE.SOLID) continue;
+      const out = dirToWorld(pose, voxelOut(this.body, idx));
+      const wp = toWorld(pose, vCenter(idx));
+      this.body.set(idx, VSTATE.AWAY);
+      this.boss.setFx(idx, 0);
+      this.boss.debris.pop(wp, out, rot);
+      this.fx.cubeHit(wp, out, false, true, false);
+    }
+    sfx.play('slam_rubble', { pos: pose.pos, ref: 140, vol: 0.9, rate: 1.25 });
+  }
+
+  /** 큐블릿 소환 예고: 떼어질 큐브들이 들썩이며 달아올라요 */
+  private updateSwarmTele(sn: number) {
+    for (const a of this.actions) {
+      if (a.kind !== ACTION.SWARM) continue;
+      const el = sn - a.start;
+      if (el < -0.2 || el > SWARM.tele + 0.5) continue;
+      const k = el < 0 || el >= SWARM.tele ? 0 : Math.min(1, el / (SWARM.tele * 0.7));
+      for (const idx of a.data ?? []) if (this.body.st[idx] === VSTATE.SOLID) this.boss.setFx(idx, k);
+    }
+  }
+
+  /** 조준한 큐브의 남은 체력 */
+  private updateTargetHud(pose: Pose) {
+    if (!this.alive) {
+      this.hud.setTarget(null, 0);
+      return;
+    }
+    const eye = eyeWorld(this.phys, pose);
+    const look = this.lookWorld(pose);
+    const range = this.slot === 0 ? this.rangedW.range : this.meleeW.range + 2;
+    const ch = rayCube(pose, this.body, eye, look, range);
+    const bh = ch ? rayBoxes(eye, look, ch.t) : null;
+    if (!ch || (bh && bh.t < ch.t)) {
+      this.hud.setTarget(null, 0);
+      return;
+    }
+    const frac = this.boss.hpq[ch.idx] / 255;
+    this.hud.setTarget(frac, frac * voxelMaxHp(ch.idx, this.global.maxHp), ch.idx === this.weak);
   }
 
   /** 내 총알이 화면에 보이는 큐블릿에 맞는지 (서버가 최종 판정) */

@@ -39,7 +39,12 @@ export class Hud {
     titleHp: $('title-hp-num'),
     shards: $('shards-num'),
     earnPop: $('earn-pop'),
+    voxHp: $('vox-hp'),
+    voxBreak: $('vox-break'),
   };
+  private voxFill = this.el.voxHp.querySelector('i') as HTMLElement;
+  private voxText = this.el.voxHp.querySelector('span') as HTMLElement;
+  private lastVoxText = '';
   private shownShards = -1;
   private targetShards = 0;
 
@@ -151,6 +156,32 @@ export class Hud {
 
   setSpread(px: number) {
     this.el.xhair.style.setProperty('--gap', `${7 + px}px`);
+  }
+
+  /** 조준한 작은 큐브의 남은 체력 (null = 안 보임) */
+  setTarget(frac: number | null, hp: number, weak = false) {
+    const el = this.el.voxHp;
+    if (frac === null) {
+      if (el.classList.contains('on')) el.classList.remove('on');
+      return;
+    }
+    if (!el.classList.contains('on')) el.classList.add('on');
+    el.classList.toggle('weak', weak);
+    el.classList.toggle('low', frac < 0.25);
+    this.voxFill.style.transform = `scaleX(${Math.max(0, Math.min(1, frac)).toFixed(3)})`;
+    const txt = `${weak ? '약점 · ' : ''}${Math.ceil(hp).toLocaleString()}`;
+    if (txt !== this.lastVoxText) {
+      this.lastVoxText = txt;
+      this.voxText.textContent = txt;
+    }
+  }
+
+  /** 내 일격으로 큐브가 떨어져 나감 */
+  voxelBreak() {
+    const b = this.el.voxBreak;
+    b.className = '';
+    void b.offsetWidth;
+    b.className = 'on';
   }
 
   hitMarker(crit: boolean) {

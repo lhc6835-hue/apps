@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ACTION, type BossAction, bossPose, slamImpactAt, toWorld } from '../shared/boss';
 import { BTN, CUBE_HALF, DT, FACE_TOP, FACE_N } from '../shared/constants';
 import { rayCube } from '../shared/combat';
+import { Body, VCOUNT, VN, VS, VSTATE, layerMaxHp, rayVox, vIdx, voxelMaxHp } from '../shared/body';
 import { MODE, type InputCmd, type Phys, clonePhys, newPhys, step, eyeWorld } from '../shared/physics';
 import {
   decodeInputs,
@@ -16,17 +17,19 @@ import {
 import { type V3, dist3, dot3, norm3, sub3 } from '../shared/math';
 
 const T0 = 1000;
+/** 멀쩡한 보스 몸 (테스트마다 새로 만들 땐 new Body()) */
+const B = new Body();
 const mk = (seq: number, wish: V3, look: V3 = [0, 0, -1], btn = 0): InputCmd =>
   quantizeInput({ seq, t: T0 + seq * DT, wish, look, btn });
 
 test('평지에서 걷고 점프하면 다시 착지한다', () => {
   const s = newPhys([80, 0, 0]);
   let seq = 0;
-  for (let i = 0; i < 30; i++) step(s, mk(++seq, [0, 0, -1]), null);
+  for (let i = 0; i < 30; i++) step(s, mk(++seq, [0, 0, -1]), null, B);
   assert.ok(s.p[2] < -2, '앞으로 이동');
-  step(s, mk(++seq, [0, 0, 0], [0, 0, -1], BTN.JUMP), null);
+  step(s, mk(++seq, [0, 0, 0], [0, 0, -1], BTN.JUMP), null, B);
   assert.ok(s.v[1] > 0 && !s.ground);
-  for (let i = 0; i < 120; i++) step(s, mk(++seq, [0, 0, 0]), null);
+  for (let i = 0; i < 120; i++) step(s, mk(++seq, [0, 0, 0]), null, B);
   assert.ok(s.ground && Math.abs(s.p[1]) < 1e-6);
 });
 
@@ -38,7 +41,7 @@ test('같은 입력을 다시 돌리면 결과가 완전히 같다 (예측 재�
   }
   const run = () => {
     const s = newPhys([70, 0, 10]);
-    for (const c of inputs) step(s, c, null);
+    for (const c of inputs) step(s, c, null, B);
     return s;
   };
   assert.deepEqual(run(), run());
@@ -49,11 +52,11 @@ test('갈고리로 큐브 옆면에 붙으면 그 면이 바닥이 된다', () =
   const pose = bossPose(T0, null);
   const eye = eyeWorld(s, pose);
   const look = norm3(sub3(pose.pos, eye));
-  assert.ok(rayCube(pose, eye, look, 100), '시선이 큐브에 닿아야 함');
+  assert.ok(rayCube(pose, B, eye, look, 100), '시선이 큐브에 닿아야 함');
   let seq = 0;
-  step(s, mk(++seq, [0, 0, 0], look, BTN.GRAPPLE), null);
+  step(s, mk(++seq, [0, 0, 0], look, BTN.GRAPPLE), null, B);
   assert.equal(s.mode, MODE.GRAPPLE);
-  for (let i = 0; i < 200 && s.mode === MODE.GRAPPLE; i++) step(s, mk(++seq, [0, 0, 0], look), null);
+  for (let i = 0; i < 200 && s.mode === MODE.GRAPPLE; i++) step(s, mk(++seq, [0, 0, 0], look), null, B);
   assert.equal(s.mode, MODE.CUBE, '큐브에 붙음');
   const n = FACE_N[s.face];
   assert.ok(Math.abs(dot3(s.p, n) - CUBE_HALF) < 0.05, '면 위에 서 있음');
@@ -69,7 +72,7 @@ test('큐브 윗면을 계속 걸어가면 옆면으로 넘어가고, 다시 돌
     // 항상 "현재 면에서 +X 쪽 또는 아래(-Y)로" 걷기
     let wish: V3 = s.face === FACE_TOP ? [1, 0, 0] : [0, -1, 0];
     wish = norm3(sub3(wish, [n[0] * dot3(wish, n), n[1] * dot3(wish, n), n[2] * dot3(wish, n)]));
-    step(s, mk(++seq, wish), null);
+    step(s, mk(++seq, wish), null, B);
     if (s.face !== FACE_TOP) wrapped = true;
     if (wrapped) after++;
     assert.equal(s.mode, MODE.CUBE, `떨어지면 안 됨 (틱 ${i})`);
@@ -80,7 +83,7 @@ test('큐브 윗면을 계속 걸어가면 옆면으로 넘어가고, 다시 돌
   // 거꾸로 걸어서 윗면으로 복귀
   for (let i = 0; i < 3000 && (s.face as number) !== FACE_TOP; i++) {
     const wish: V3 = s.face === 0 ? [0, 1, 0] : [-1, 0, 0];
-    step(s, mk(++seq, wish), null);
+    step(s, mk(++seq, wish), null, B);
   }
   assert.equal(s.face, FACE_TOP);
 });
@@ -92,9 +95,10 @@ test('면을 넘어가도 위치가 연속적이다 (월드 좌표로 순간이�
   for (let i = 1; i < 60; i++) {
     const n = FACE_N[s.face];
     const wish: V3 = s.face === FACE_TOP ? [1, 0, 0] : [-n[1], -1, 0];
-    step(s, mk(i, norm3(wish)), null);
+    step(s, mk(i, norm3(wish)), null, B);
     const w = toWorld(bossPose(T0 + i * DT, null), s.p);
-    assert.ok(dist3(w, prev) < 0.6, `틱 ${i}: ${dist3(w, prev)}`);
+    // 모서리를 돌 때 발이 모서리 너머로 반지름만큼 나갔다가 옆면에 붙어서 0.6m 안팎 움직여요
+    assert.ok(dist3(w, prev) < 0.8, `틱 ${i}: ${dist3(w, prev)}`);
     prev = w;
   }
 });
@@ -107,7 +111,7 @@ test('내려찍기: 큐브 밑에 있던 플레이어는 밀려나고 짓눌림 
   for (let i = 0; i < 200; i++) {
     const t = T0 + i * DT;
     const ev = {};
-    step(s, { seq: i + 1, t, wish: [0, 0, 0], look: [0, 0, -1], btn: 0 }, t < tImpact + 3 ? a : null, ev);
+    step(s, { seq: i + 1, t, wish: [0, 0, 0], look: [0, 0, -1], btn: 0 }, t < tImpact + 3 ? a : null, B, ev);
     if ((ev as { crushed?: boolean }).crushed) crushed = true;
   }
   assert.ok(crushed);
@@ -139,4 +143,107 @@ test('바이너리 통신 형식: 인코딩/디코딩이 일치한다', () => {
   assert.ok(Math.abs(s.players[0].pos[0] - 1.25) < 0.001);
   assert.equal(s.hits[0].crit, true);
   assert.ok(snap.byteLength < 140, `스냅샷 크기 ${snap.byteLength}B`);
+});
+
+// ─────────────────────────────────────────── 작은 큐브 몸
+test('체력 나누기: 전부 더하면 보스 체력, 겉보다 속이 단단하다', () => {
+  let sum = 0;
+  for (let n = 0; n < VCOUNT; n++) sum += voxelMaxHp(n, 100_000_000);
+  assert.ok(Math.abs(sum - 100_000_000) < 1, `합계 ${sum}`);
+  assert.ok(layerMaxHp(0, 1e8) < layerMaxHp(11, 1e8));
+});
+
+test('광선은 맞은 큐브를 찾고, 그 큐브가 부서지면 뒤의 큐브에 맞는다', () => {
+  const b = new Body();
+  const o: [number, number, number] = [0.5, 200, 0.5];
+  const d: [number, number, number] = [0, -1, 0];
+  const h1 = rayVox(b, o, d, 500)!;
+  assert.equal(h1.idx, vIdx(12, VN - 1, 12));
+  assert.equal(h1.face, FACE_TOP);
+  assert.ok(Math.abs(h1.local[1] - CUBE_HALF) < 1e-6);
+  b.set(h1.idx, VSTATE.DEAD);
+  const h2 = rayVox(b, o, d, 500)!;
+  assert.equal(h2.idx, vIdx(12, VN - 2, 12));
+  assert.ok(Math.abs(h2.local[1] - (CUBE_HALF - VS)) < 1e-6);
+  // 비스듬히 쏴도 같은 결과 (DDA 검산: 0.1m 간격으로 직접 걸어가며 확인)
+  for (let k = 0; k < 40; k++) {
+    const oo: [number, number, number] = [-150 + k * 3.7, 40 + k, 160 - k * 2];
+    const dd = norm3([0.8 - k * 0.03, -0.2 + k * 0.01, -0.6]);
+    const h = rayVox(b, oo, dd, 600);
+    let want = -1;
+    for (let t = 0; t < 600; t += 0.05) {
+      const q = [oo[0] + dd[0] * t, oo[1] + dd[1] * t, oo[2] + dd[2] * t].map((x) => Math.floor((x + CUBE_HALF) / VS));
+      if (q.every((c) => c >= 0 && c < VN) && b.solid(q[0], q[1], q[2])) {
+        want = vIdx(q[0], q[1], q[2]);
+        break;
+      }
+    }
+    assert.equal(h ? h.idx : -1, want, `광선 ${k}`);
+  }
+});
+
+const onTop = (x: number, z: number): Phys => ({ ...newPhys([0, 0, 0]), mode: MODE.CUBE, face: FACE_TOP, p: [x, CUBE_HALF, z] });
+
+test('발밑 큐브가 부서지면 구멍으로 떨어지고, 벽으로 걸어가면 타고 올라온다', () => {
+  const b = new Body();
+  const s = onTop(3, 3);
+  let seq = 0;
+  for (let i = 0; i < 10; i++) step(s, mk(++seq, [0, 0, 0]), null, b);
+  assert.ok(s.ground);
+  b.set(vIdx(12, VN - 1, 12), VSTATE.DEAD);
+  for (let i = 0; i < 90; i++) step(s, mk(++seq, [0, 0, 0]), null, b);
+  assert.equal(s.mode, MODE.CUBE, '구멍 바닥(한 칸 아래)에 서 있어야 함');
+  assert.ok(s.ground && Math.abs(s.p[1] - (CUBE_HALF - VS)) < 0.01, `높이 ${s.p[1]}`);
+  // +X 벽으로 걸어가면 벽이 바닥이 되고, 계속 가면 윗면으로 다시 나와요
+  let climbed = false;
+  for (let i = 0; i < 600 && !(climbed && s.face === FACE_TOP); i++) {
+    const n = FACE_N[s.face];
+    const wish: V3 = s.face === FACE_TOP ? [1, 0, 0] : [-n[0], 1, 0];
+    step(s, mk(++seq, norm3(wish)), null, b);
+    if (s.face !== FACE_TOP) climbed = true;
+    assert.equal(s.mode, MODE.CUBE, `틱 ${i}`);
+  }
+  assert.ok(climbed, '벽을 탐');
+  assert.equal(s.face, FACE_TOP);
+  assert.ok(Math.abs(s.p[1] - CUBE_HALF) < 0.01 && s.p[0] > 6, `윗면으로 나옴 ${s.p}`);
+});
+
+test('발밑 줄이 통째로 뚫리면 큐브에서 떨어져 나간다', () => {
+  const b = new Body();
+  const s = onTop(3, 3);
+  for (let j = 0; j < VN; j++) b.set(vIdx(12, j, 12), VSTATE.DEAD);
+  let seq = 0;
+  for (let i = 0; i < 5; i++) step(s, mk(++seq, [0, 0, 0]), null, b);
+  assert.equal(s.mode, MODE.WORLD);
+});
+
+test('돌아온 큐브가 몸을 덮으면 그 위로 밀려 올라간다', () => {
+  const b = new Body();
+  b.set(vIdx(12, VN - 1, 12), VSTATE.DEAD);
+  const s = onTop(3, 3);
+  s.p[1] = CUBE_HALF - VS;
+  let seq = 0;
+  for (let i = 0; i < 5; i++) step(s, mk(++seq, [0, 0, 0]), null, b);
+  b.set(vIdx(12, VN - 1, 12), VSTATE.SOLID);
+  step(s, mk(++seq, [0, 0, 0]), null, b);
+  assert.equal(s.mode, MODE.CUBE);
+  assert.ok(Math.abs(s.p[1] - CUBE_HALF) < 0.01, `${s.p[1]}`);
+});
+
+test('바깥 큐브 한 줄이 빠진 모서리도 넘어갈 수 있다', () => {
+  const b = new Body();
+  // +X 면 맨 위 모서리 줄을 전부 부숨 → 계단 모양
+  for (let k = 0; k < VN; k++) b.set(vIdx(VN - 1, VN - 1, k), VSTATE.DEAD);
+  const s = onTop(50, 0);
+  let seq = 0;
+  const faces = new Set<number>();
+  for (let i = 0; i < 2400; i++) {
+    const n = FACE_N[s.face];
+    let wish: V3 = [1, -1, 0];
+    wish = norm3(sub3(wish, [n[0] * dot3(wish, n), n[1] * dot3(wish, n), n[2] * dot3(wish, n)]));
+    step(s, mk(++seq, wish), null, b);
+    faces.add(s.face);
+    assert.equal(s.mode, MODE.CUBE, `틱 ${i}`);
+  }
+  assert.ok(faces.has(0), '+X 옆면까지 내려감');
 });

@@ -2,7 +2,6 @@
 // 가끔 오는 이벤트(입장, 보스 패턴 등)만 JSON으로 보내요.
 
 import type { BossAction } from './boss';
-import type { WeakTile } from './combat';
 import type { V3 } from './math';
 import type { InputCmd, Phys } from './physics';
 
@@ -312,7 +311,8 @@ export function readMessage(buf: ArrayBuffer | Uint8Array): { type: number; r: R
 
 // ───────────── JSON 이벤트
 export type ServerEvent =
-  | { type: 'welcome'; id: number; arena: string; names: Record<number, string>; actions: BossAction[]; weak: WeakTile | null; loadout: LoadoutInfo }
+  /** vox: 작은 큐브마다 1바이트(0 = 부서짐, 1~255 = 체력) base64 / away: 큐블릿이 되어 나가 있는 큐브 */
+  | { type: 'welcome'; id: number; arena: string; names: Record<number, string>; actions: BossAction[]; weak: number; loadout: LoadoutInfo; vox: string; away: number[] }
   | { type: 'loadout'; loadout: LoadoutInfo }
   /** 파편을 벌었어요 (why가 있으면 특별 보너스) */
   | { type: 'earn'; n: number; why?: string }
@@ -322,7 +322,19 @@ export type ServerEvent =
   | { type: 'leave'; id: number }
   | { type: 'action'; a: BossAction }
   | { type: 'beamLock'; id: number; dir: V3 }
-  | { type: 'weak'; w: WeakTile | null }
+  /** 약점 큐브 번호 (-1 = 없음) */
+  | { type: 'weak'; w: number }
+  /** 작은 큐브 체력 변화: [번호, 체력(0~255)] 반복 */
+  | { type: 'vox'; u: number[] }
+  /** 작은 큐브가 부서져 떨어져 나감 (by: 마지막 일격, 0 = 다른 경기장) */
+  /** quiet: 큐블릿으로 나가 있던 큐브라 떨어지는 연출 없이 */
+  | { type: 'vbreak'; i: number; by: number; quiet?: boolean }
+  /** 몸에서 큐브를 떼어내 큐블릿으로: [큐브 번호, 큐블릿 id] 반복 */
+  | { type: 'vaway'; list: number[] }
+  /** 살아남은 큐블릿이 몸으로 돌아가 다시 붙음 (at: 붙는 시각) */
+  | { type: 'vback'; i: number; from: V3; at: number }
+  /** 몸 전체를 다시 받아요 (시즌 변경 등) */
+  | { type: 'vreset'; vox: string; away: number[] }
   | { type: 'hurt'; amount: number; src: string; from: V3 | null }
   | { type: 'feed'; text: string; kind: string }
   | { type: 'respawn' }

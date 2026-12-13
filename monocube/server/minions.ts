@@ -13,6 +13,8 @@ export interface Minion {
   born: number;
   seed: number;
   hist: { t: number; p: V3 }[];
+  /** 몸에서 떼어낸 큐브 번호 (-1 = 없음) */
+  vox: number;
 }
 
 export interface Target {
@@ -31,10 +33,12 @@ export class Minions {
     return this.list.size;
   }
 
-  spawn(p: V3, v: V3, now: number) {
-    if (this.list.size >= MINION.max) return;
+  /** 새 큐블릿 id (자리가 없으면 -1) */
+  spawn(p: V3, v: V3, now: number, vox = -1): number {
+    if (this.list.size >= MINION.max) return -1;
     const id = (this.seq = (this.seq % 60000) + 1);
-    this.list.set(id, { id, p: [...p] as V3, v: [...v] as V3, hp: MINION.hp, born: now, seed: Math.random() * 100, hist: [] });
+    this.list.set(id, { id, p: [...p] as V3, v: [...v] as V3, hp: MINION.hp, born: now, seed: Math.random() * 100, hist: [], vox });
+    return id;
   }
 
   /** 한 틱 진행. 자폭한 것과 수명이 다한 것을 돌려줘요 */

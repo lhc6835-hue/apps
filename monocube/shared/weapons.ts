@@ -290,4 +290,6 @@ export const EARN = {
   coreBonus: 20,
   /** 폭주가 끝날 때 살아 있으면 */
   rageSurvive: 12,
+  /** 작은 큐브에 마지막 일격을 넣어 떼어내면 */
+  voxelBreak: 2,
 };

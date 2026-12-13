@@ -1,6 +1,7 @@
 // 경기장 하나 = Durable Object 하나.
 // 플레이어 입력을 받아 물리를 돌리고(서버가 최종 판정), 보스 패턴을 진행하고,
 // 초당 20번 스냅샷을 보내요. 모은 데미지는 1초마다 코어(전 세계 체력)로 보내요.
+// 보스 몸은 작은 큐브 13,824개. 큐브마다 체력이 있고, 다 닳으면 떨어져 나가요.
 
 import { DurableObject } from 'cloudflare:workers';
 import {
@@ -39,13 +40,13 @@ import {
   FACE_TOP,
   PLAYER,
   SERVER_TICK_HZ,
-  TILE_N,
   faceAxis,
-  faceSign,
   serverClock,
 } from '../shared/constants';
 import { Minions, type Minion, type Target } from './minions';
-import { type WeakTile, isWeak, rayBoxes, rayCube, tileIndex } from '../shared/combat';
+import { isWeak, rayBoxes, rayCube } from '../shared/combat';
+import { Body, VCOUNT, VN, VSTATE, cellOf, toB64, vCenter, vIdx, voxelMaxHp } from '../shared/body';
+import type { CoreReply } from './core';
 import {
   EARN,
   type MeleeDef,
@@ -59,7 +60,7 @@ import {
 import { type Credit, type Loadout, normalizeToken } from './vault';
 import { spawnPoint } from '../shared/map';
 import { type V3, dist3, dot3, len3, madd3, norm3, scale3, sub3 } from '../shared/math';
-import { MODE, type InputCmd, type Phys, type StepEvents, eyeWorld, feetWorld, newPhys, step } from '../shared/physics';
+import { MODE, type InputCmd, type Phys, type StepEvents, eyeWorld, feetWorld, gapBelow, newPhys, step } from '../shared/physics';
 import {
   type AttackMsg,
   type ClientEvent,
@@ -152,10 +153,23 @@ export class Arena extends DurableObject<Env> {
   private nextActionAt = 0;
   private beamHit = new Set<string>();
   private waveHit = new Set<string>();
-  private weak: WeakTile | null = null;
+  private weak = -1;
   private weakUntil = 0;
   private hits: HitRec[] = [];
-  private pendingDamage = 0;
+  /** 보스 몸: 이 경기장이 아는 큐브 상태와 남은 체력 */
+  private body = new Body();
+  private vhp = new Float32Array(VCOUNT);
+  /** 아직 코어에 안 보낸 큐브별 피해 */
+  private pend = new Map<number, number>();
+  private coreSeq = 0;
+  private coreEpoch = 0;
+  /** 체력이 바뀌어 다음 알림에 실어 보낼 큐브 */
+  private vDirty = new Set<number>();
+  private lastVoxNotice = 0;
+  /** 큐블릿이 되어 나가 있는 큐브 → 큐블릿 id */
+  private away = new Map<number, number>();
+  /** 몸으로 돌아오는 중인 큐브 */
+  private returning: { idx: number; at: number }[] = [];
   private lastReport = 0;
   private reporting = false;
   private global: GlobalState = { hp: 0, maxHp: 1, dps: 0, online: 0, season: 1, state: 0 };
@@ -248,7 +262,17 @@ export class Arena extends DurableObject<Env> {
 
     const names: Record<number, string> = {};
     for (const q of this.players.values()) names[q.id] = q.name;
-    this.sendJson(p, { type: 'welcome', id, arena: this.arenaId, names, actions: this.actions, weak: this.weak, loadout: this.loadoutInfo(p) });
+    this.sendJson(p, {
+      type: 'welcome',
+      id,
+      arena: this.arenaId,
+      names,
+      actions: this.actions,
+      weak: this.weak,
+      loadout: this.loadoutInfo(p),
+      vox: this.packVox(),
+      away: [...this.away.keys()],
+    });
     this.broadcast({ type: 'join', id, name: p.name }, id);
     this.broadcast({ type: 'feed', text: `${p.name} 님이 들어왔어요`, kind: 'join' }, id);
 
@@ -280,6 +304,7 @@ export class Arena extends DurableObject<Env> {
       this.timer = null;
       this.actions = [];
       this.minions.clear();
+      this.recallAll();
       this.nextRageAt = 0;
       this.coreAt = 0;
       this.rageRewarded.clear();
@@ -340,12 +365,13 @@ export class Arena extends DurableObject<Env> {
     p.attacked = true;
 
     const pose = bossPose(t, activeAction(this.actions, t));
-    let total = 0;
+    // 산탄은 큐브마다 모아서 한 번에
+    const per = new Map<number, number>();
     let anyCrit = false;
     let first: { local: V3; face: number } | null = null;
     for (let k = 0; k < w.pellets; k++) {
       const d = w.spread > 0 ? jitterDir(dir, w.spread) : dir;
-      const hit = rayCube(pose, origin, d, w.range);
+      const hit = rayCube(pose, this.body, origin, d, w.range);
       const cubeT = hit ? hit.t : w.range;
       // 큐블릿 (꿰뚫는 무기는 길 위의 전부, 아니면 첫 번째)
       const ms = w.pierce ? this.minions.rayHitAll(origin, d, cubeT, t) : [this.minions.rayHit(origin, d, cubeT, t)].filter((x) => !!x);
@@ -363,15 +389,13 @@ export class Arena extends DurableObject<Env> {
       if (stopped || !hit) continue;
       const block = rayBoxes(origin, d, hit.t);
       if (block && block.t < hit.t - 0.01) continue;
-      const [i, j] = tileIndex(hit.face, hit.local);
-      const crit = isWeak(this.weak, hit.face, i, j);
+      const crit = isWeak(this.weak, hit.idx);
       anyCrit ||= crit;
-      total += rangedDamage(w, p.rangedLv, crit) * this.coreMul(hit.face, t);
+      per.set(hit.idx, (per.get(hit.idx) ?? 0) + rangedDamage(w, p.rangedLv, crit) * this.coreMul(hit.face, t));
       if (!first) first = { local: hit.local, face: hit.face };
       if (w.splash) this.splash(p, toWorld(pose, hit.local), w.splash, rangedDamage(w, p.rangedLv, false));
     }
-    // 산탄은 한 번에 묶어서 기록 (스냅샷이 커지지 않게)
-    if (first && total > 0) this.dealBoss(p, first.local, first.face, total, anyCrit, false, t);
+    if (first && per.size) this.dealBoss(p, per, first.local, first.face, anyCrit, false, t);
   }
 
   private meleeAttack(p: SP, rawCombo: number, origin: V3, dir: V3, t: number, now: number) {
@@ -388,20 +412,27 @@ export class Arena extends DurableObject<Env> {
     const pose = bossPose(t, activeAction(this.actions, t));
     let local: V3;
     let face: number;
-    const hit = rayCube(pose, origin, dir, w.range + 0.6);
+    let idx: number;
+    const hit = rayCube(pose, this.body, origin, dir, w.range + 0.6);
     if (hit) {
       local = hit.local;
       face = hit.face;
+      idx = hit.idx;
     } else if (p.phys.mode === MODE.CUBE) {
       // 큐브 위에서 발밑을 베기
+      const n = FACE_N[p.phys.face];
+      const q = madd3(p.phys.p, n, -0.5);
+      const c = [cellOf(q[0]), cellOf(q[1]), cellOf(q[2])];
+      if (!this.body.solid(c[0], c[1], c[2])) return;
       local = [p.phys.p[0], p.phys.p[1], p.phys.p[2]];
       face = p.phys.face;
+      idx = vIdx(c[0], c[1], c[2]);
     } else return;
     // 3타째 충격: 주변 큐블릿까지
     if (combo === 2 && w.quake) this.splash(p, toWorld(pose, local), w.quake, meleeDamage(w, p.meleeLv, 1, false));
-    const [i, j] = tileIndex(face, local);
-    const crit = isWeak(this.weak, face, i, j);
-    this.dealBoss(p, local, face, meleeDamage(w, p.meleeLv, combo, crit) * this.coreMul(face, t), crit, true, t);
+    const crit = isWeak(this.weak, idx);
+    const per = new Map([[idx, meleeDamage(w, p.meleeLv, combo, crit) * this.coreMul(face, t)]]);
+    this.dealBoss(p, per, local, face, crit, true, t);
   }
 
   /** 코어 노출 중 열린 면은 피해 ×4 */
@@ -410,10 +441,13 @@ export class Arena extends DurableObject<Env> {
     return pa && pa.kind === ACTION.CORE && pa.data?.[0] === face && coreOpen(pa, t) > 0.5 ? CORE.mul : 1;
   }
 
-  private dealBoss(p: SP, local: V3, face: number, dmg: number, crit: boolean, melee: boolean, t: number) {
-    this.pendingDamage += dmg;
+  /** 큐브별 피해 넣기. 체력보다 많이 넣은 만큼은 버려져요 */
+  private dealBoss(p: SP, per: Map<number, number>, local: V3, face: number, crit: boolean, melee: boolean, t: number) {
+    let dmg = 0;
+    for (const [idx, raw] of per) dmg += this.hurtVoxel(p, idx, raw);
+    if (dmg <= 0) return;
     p.damageDealt += dmg;
-    this.hits.push({ by: p.id, local, dmg, crit, melee });
+    this.hits.push({ by: p.id, local, dmg: Math.round(dmg), crit, melee });
     this.addEarn(p, dmg / EARN.perDamage, dmg);
     // 코어 노출 보너스: 열린 면을 한 번이라도 때리면
     const pa = activeAction(this.actions, t);
@@ -421,6 +455,60 @@ export class Arena extends DurableObject<Env> {
       p.coreBonusId = pa.id;
       this.addEarn(p, EARN.coreBonus, 0, '코어 공격 보너스');
     }
+  }
+
+  /** 큐브 하나 깎기 → 실제로 깎인 양 */
+  private hurtVoxel(p: SP | null, idx: number, raw: number): number {
+    if (!this.body.isSolid(idx)) return 0;
+    const hp = this.vhp[idx];
+    const d = Math.min(hp, raw);
+    if (!(d > 0)) return 0;
+    this.vhp[idx] = hp - d;
+    this.pend.set(idx, (this.pend.get(idx) ?? 0) + d);
+    this.vDirty.add(idx);
+    if (this.vhp[idx] <= 0.5) this.breakVoxel(idx, p);
+    return d;
+  }
+
+  /** 큐브가 부서져 떨어져 나가요 */
+  private breakVoxel(idx: number, p: SP | null, quiet = false) {
+    this.vhp[idx] = 0;
+    this.body.set(idx, VSTATE.DEAD);
+    this.vDirty.delete(idx);
+    this.broadcast({ type: 'vbreak', i: idx, by: p ? p.id : 0, quiet });
+    // 화면에 "큐브 격파!"가 따로 떠서, 파편은 조용히 쌓아요
+    if (p) this.addEarn(p, EARN.voxelBreak, 0);
+    if (idx === this.weak) {
+      this.weak = -1;
+      this.weakUntil = 0;
+      this.broadcast({ type: 'weak', w: -1 });
+    }
+  }
+
+  private hpFrac(idx: number) {
+    if (this.coreEpoch === 0) return 1; // 아직 코어에서 못 받음
+    return this.vhp[idx] / Math.max(1e-6, voxelMaxHp(idx, this.global.maxHp));
+  }
+
+  private packVox(): string {
+    return toB64(Body.packHp(this.body.st, (n) => this.hpFrac(n)));
+  }
+
+  /** 체력이 바뀐 큐브를 0.25초마다 알려줘요 */
+  private flushVox(now: number) {
+    if (now - this.lastVoxNotice < 0.25 || !this.vDirty.size) return;
+    this.lastVoxNotice = now;
+    const u: number[] = [];
+    for (const idx of this.vDirty) u.push(idx, Math.max(1, Math.min(255, Math.ceil(this.hpFrac(idx) * 255))));
+    this.vDirty.clear();
+    this.broadcast({ type: 'vox', u });
+  }
+
+  /** 나가 있던 큐블릿 큐브를 전부 몸으로 (경기장이 비거나 시즌이 바뀔 때) */
+  private recallAll() {
+    for (const idx of this.away.keys()) if (this.body.st[idx] === VSTATE.AWAY) this.body.set(idx, this.vhp[idx] > 0 ? VSTATE.SOLID : VSTATE.DEAD);
+    this.away.clear();
+    this.returning = [];
   }
 
   private splash(p: SP, c: V3, radius: number, dmg: number, skip = -1) {
@@ -516,7 +604,7 @@ export class Arena extends DurableObject<Env> {
         p.budget -= 1;
         inp.t = Math.min(now + 0.05, Math.max(now - 0.5, inp.t));
         const ev: StepEvents = {};
-        step(p.phys, inp, activeAction(this.actions, inp.t), ev);
+        step(p.phys, inp, activeAction(this.actions, inp.t), this.body, ev);
         p.ack = inp.seq;
         p.look = inp.look;
         if (ev.crushed) this.damagePlayer(p, BOSS_DMG.crush, '짓눌림', null);
@@ -533,6 +621,8 @@ export class Arena extends DurableObject<Env> {
     this.updateShockwave(now);
     this.updateHazards(now, prev);
     this.updateMinions(now, prev);
+    this.updateReturns(now);
+    this.flushVox(now);
 
     // 3) 스냅샷 전송
     const list: RemotePlayer[] = [];
@@ -582,28 +672,76 @@ export class Arena extends DurableObject<Env> {
     if (this.reporting && !force) return;
     this.reporting = true;
     this.lastReport = serverClock();
-    const dmg = this.pendingDamage;
-    this.pendingDamage = 0;
+    const sent = this.pend;
+    this.pend = new Map();
+    const hits: number[] = [];
+    for (const [idx, d] of sent) hits.push(idx, d);
     try {
       const core = this.env.CORE.get(this.env.CORE.idFromName('global'));
       const prevSeason = this.global.season;
       const prevState = this.global.state;
-      this.global = await core.report(this.arenaId, dmg, this.players.size);
+      const rep = (await core.report(this.arenaId, hits, this.players.size, this.coreSeq, this.coreEpoch)) as CoreReply;
+      this.global = rep.g;
+      this.applyCore(rep);
       if (this.global.season !== prevSeason || this.global.state !== prevState) {
         this.broadcast({ type: 'season', season: this.global.season, maxHp: this.global.maxHp, state: this.global.state });
       }
     } catch (e) {
-      this.pendingDamage += dmg;
+      for (const [idx, d] of sent) this.pend.set(idx, (this.pend.get(idx) ?? 0) + d);
       console.error('report failed', e);
     } finally {
       this.reporting = false;
     }
   }
 
+  /** 코어가 알려준 체력을 이 경기장의 몸에 반영 (아직 안 보낸 내 피해는 빼고) */
+  private applyCore(rep: CoreReply) {
+    this.coreSeq = rep.seq;
+    if (rep.full) {
+      const newEpoch = rep.epoch !== this.coreEpoch;
+      if (newEpoch && this.coreEpoch !== 0) {
+        // 새 시즌: 큐블릿도 정리
+        this.minions.clear();
+        this.recallAll();
+      }
+      this.coreEpoch = rep.epoch;
+      for (let n = 0; n < VCOUNT; n++) {
+        const hp = rep.full[n] - (this.pend.get(n) ?? 0);
+        this.vhp[n] = Math.max(0, hp);
+        const want = hp <= 0.5 ? VSTATE.DEAD : this.away.has(n) ? VSTATE.AWAY : VSTATE.SOLID;
+        this.body.set(n, want);
+      }
+      this.vDirty.clear();
+      this.broadcast({ type: 'vreset', vox: this.packVox(), away: [...this.away.keys()] });
+      return;
+    }
+    const u = rep.upd ?? [];
+    for (let i = 0; i + 1 < u.length; i += 2) {
+      const idx = u[i];
+      const hp = u[i + 1] - (this.pend.get(idx) ?? 0);
+      this.vhp[idx] = Math.max(0, hp);
+      if (hp <= 0.5) {
+        if (this.body.st[idx] !== VSTATE.DEAD) this.breakVoxel(idx, null);
+      } else this.vDirty.add(idx);
+    }
+  }
+
+  /** 겉으로 드러난 아무 큐브 (아랫면 쪽 제외). 없으면 -1 */
+  private randomSurfaceVoxel(margin = 1, skip?: Set<number>): number {
+    const faces = [0, 1, 2, 4, 5];
+    for (let tries = 0; tries < 30; tries++) {
+      const f = faces[Math.floor(Math.random() * faces.length)];
+      const u = margin + Math.floor(Math.random() * (VN - margin * 2));
+      const v = margin + Math.floor(Math.random() * (VN - margin * 2));
+      const idx = this.body.outermost(f, u, v);
+      if (idx >= 0 && idx !== this.weak && !skip?.has(idx)) return idx;
+    }
+    return -1;
+  }
+
   private updateWeak(now: number) {
     if (now < this.weakUntil) return;
-    const face = Math.floor(Math.random() * 6);
-    this.weak = { face, i: 1 + Math.floor(Math.random() * (TILE_N - 2)), j: 1 + Math.floor(Math.random() * (TILE_N - 2)) };
+    this.weak = this.randomSurfaceVoxel(2);
     this.weakUntil = now + 9 + Math.random() * 4;
     this.broadcast({ type: 'weak', w: this.weak });
   }
@@ -636,8 +774,9 @@ export class Arena extends DurableObject<Env> {
         const a = this.pushAction(ACTION.CORE, now + 0.8, [face]);
         this.coreAt = 0;
         // 약점도 열린 면 한가운데로
-        const c = Math.floor(TILE_N / 2);
-        this.weak = { face, i: c, j: c };
+        const c = Math.floor(VN / 2);
+        const w = this.body.outermost(face, c, c);
+        if (w >= 0) this.weak = w;
         this.weakUntil = a.start + CORE_TOTAL;
         this.broadcast({ type: 'weak', w: this.weak });
         this.nextActionAt = a.start + CORE_TOTAL + 2;
@@ -716,6 +855,10 @@ export class Arena extends DurableObject<Env> {
       case ACTION.SWARM:
         a = this.pushAction(kind, start, this.swarmData(alive.length, raging));
         break;
+      case ACTION.SLAM:
+        // 아래쪽이 부서져 나갔으면 그만큼 더 내려와서 땅에 닿게
+        a = this.pushAction(kind, start, [+(-this.body.lowestY()).toFixed(3)]);
+        break;
       default:
         a = this.pushAction(kind, start);
     }
@@ -751,21 +894,15 @@ export class Arena extends DurableObject<Env> {
     return out;
   }
 
+  /** 몸에서 떼어낼 큐브들 (겉으로 드러난 것, 아랫면 쪽 제외) */
   private swarmData(people: number, raging: boolean): number[] {
     const n = Math.min(MINION.max - this.minions.count, 4 + Math.min(6, people) + (raging ? 3 : 0));
-    const out = [n];
-    for (let i = 0; i < n; i++) {
-      // 바닥면 빼고 아무 면에서나
-      const faces = [0, 1, 2, 4, 5];
-      const f = faces[Math.floor(Math.random() * faces.length)];
-      const ax = faceAxis(f);
-      const l: V3 = [0, 0, 0];
-      l[ax] = faceSign(f) * CUBE_HALF;
-      l[(ax + 1) % 3] = (Math.random() * 2 - 1) * CUBE_HALF * 0.75;
-      l[(ax + 2) % 3] = (Math.random() * 2 - 1) * CUBE_HALF * 0.75;
-      out.push(+l[0].toFixed(2), +l[1].toFixed(2), +l[2].toFixed(2));
+    const pick = new Set<number>();
+    for (let i = 0; i < n * 2 && pick.size < n; i++) {
+      const idx = this.randomSurfaceVoxel(1, pick);
+      if (idx >= 0 && !this.away.has(idx)) pick.add(idx);
     }
-    return out;
+    return [...pick];
   }
 
   /** 열 면: 올라탄 사람이 많으면 윗면, 아니면 땅에 있는 사람들이 가장 많이 바라보는 옆면 */
@@ -855,9 +992,7 @@ export class Arena extends DurableObject<Env> {
         for (const b of surgeBands(a, now)) {
           for (const p of this.players.values()) {
             if (!p.alive || p.phys.mode !== MODE.CUBE) continue;
-            const ax = faceAxis(p.phys.face);
-            const hgt = p.phys.p[ax] * faceSign(p.phys.face) - CUBE_HALF;
-            if (hgt > SURGE.height) continue; // 점프해서 넘어요
+            if (gapBelow(this.body, p.phys.p, p.phys.face) > SURGE.height) continue; // 점프해서 넘어요
             if (Math.abs(p.phys.p[b.axis] - b.pos) > SURGE.halfWidth) continue;
             if (!this.hitOnce(`su${a.id}:${b.idx}:${p.id}`, now, 99)) continue;
             this.damagePlayer(p, BOSS_DMG.surge, '표면 전류', toWorld(pose, p.phys.p));
@@ -866,17 +1001,31 @@ export class Arena extends DurableObject<Env> {
       } else if (a.kind === ACTION.SWARM) {
         const at = a.start + SWARM.tele;
         if (at <= prev || at > now) continue;
-        const d = a.data ?? [0];
-        for (let i = 1; i + 2 < d.length; i += 3) {
-          const l: V3 = [d[i], d[i + 1], d[i + 2]];
-          let ax = 0;
-          for (let k = 1; k < 3; k++) if (Math.abs(l[k]) > Math.abs(l[ax])) ax = k;
-          const nl: V3 = [0, 0, 0];
-          nl[ax] = Math.sign(l[ax]);
-          const n = dirToWorld(pose, nl);
-          const w = madd3(toWorld(pose, l), n, 2.5);
-          this.minions.spawn(w, scale3(n, 22), now);
+        // 몸에서 큐브를 떼어내 큐블릿으로
+        const list: number[] = [];
+        for (const idx of a.data ?? []) {
+          if (!this.body.isSolid(idx) || this.away.has(idx)) continue;
+          const mask = this.body.openMask(idx);
+          if (!mask) continue;
+          const c = vCenter(idx);
+          let bf = -1;
+          let bs = -Infinity;
+          for (let f = 0; f < 6; f++) {
+            if (!(mask & (1 << f))) continue;
+            const sc = dot3(FACE_N[f], c);
+            if (sc > bs) {
+              bs = sc;
+              bf = f;
+            }
+          }
+          const n = dirToWorld(pose, FACE_N[bf]);
+          const id = this.minions.spawn(toWorld(pose, c), scale3(n, 22), now, idx);
+          if (id < 0) break;
+          this.body.set(idx, VSTATE.AWAY);
+          this.away.set(idx, id);
+          list.push(idx, id);
         }
+        if (list.length) this.broadcast({ type: 'vaway', list });
       }
     }
   }
@@ -900,8 +1049,31 @@ export class Arena extends DurableObject<Env> {
         this.damagePlayer(p, MINION.dmg, '큐블릿 자폭', m.p);
       }
       this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, bonus: 0, boom: true });
+      this.sendBack(m, now);
     }
-    for (const m of expired) this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, bonus: 0, boom: false });
+    for (const m of expired) {
+      this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, bonus: 0, boom: false });
+      this.sendBack(m, now);
+    }
+  }
+
+  /** 살아남은 큐블릿은 몸으로 날아가 다시 붙어요 */
+  private sendBack(m: Minion, now: number) {
+    if (m.vox < 0 || this.away.get(m.vox) !== m.id) return;
+    this.away.delete(m.vox);
+    if (this.body.st[m.vox] !== VSTATE.AWAY) return;
+    const at = now + SWARM.back;
+    this.returning.push({ idx: m.vox, at });
+    this.broadcast({ type: 'vback', i: m.vox, from: m.p, at });
+  }
+
+  private updateReturns(now: number) {
+    if (!this.returning.length) return;
+    this.returning = this.returning.filter((r) => {
+      if (now < r.at) return true;
+      if (this.body.st[r.idx] === VSTATE.AWAY) this.body.set(r.idx, this.vhp[r.idx] > 0.5 ? VSTATE.SOLID : VSTATE.DEAD);
+      return false;
+    });
   }
 
   private damageMinion(p: SP, m: Minion, dmg: number, at: V3) {
@@ -910,11 +1082,20 @@ export class Arena extends DurableObject<Env> {
     this.sendJson(p, { type: 'minionHit', id: m.id, dmg, p: at });
     if (m.hp > 0) return;
     this.minions.list.delete(m.id);
-    const bonus = MINION.killBonus;
-    this.pendingDamage += bonus;
-    p.damageDealt += bonus;
-    this.addEarn(p, EARN.minionKill + bonus / EARN.perDamage, bonus);
-    this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: p.id, bonus, boom: false });
+    // 큐블릿을 잡으면 그 큐브는 영영 부서져요: 남은 체력만큼 보스 피해
+    let bonus = 0;
+    if (m.vox >= 0 && this.away.get(m.vox) === m.id) {
+      this.away.delete(m.vox);
+      bonus = this.vhp[m.vox];
+      if (bonus > 0) {
+        this.pend.set(m.vox, (this.pend.get(m.vox) ?? 0) + bonus);
+        p.damageDealt += bonus;
+        this.addEarn(p, 0, bonus);
+      }
+      this.breakVoxel(m.vox, null, true);
+    }
+    this.addEarn(p, EARN.minionKill + 1, 0);
+    this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: p.id, bonus: Math.round(bonus), boom: false });
   }
 
   private updateBeam(now: number) {

@@ -1,7 +1,7 @@
-import { CUBE_HALF, TILE, TILE_N, faceOf, faceUV } from './constants';
 import { type Pose, dirToLocal, toLocal } from './boss';
 import type { V3 } from './math';
 import { BOXES } from './map';
+import { type Body, rayVox } from './body';
 
 export interface RayHit {
   t: number;
@@ -47,37 +47,16 @@ export function rayAABB(o: V3, d: V3, min: V3, max: V3, maxT: number): RayHit | 
 export interface CubeHit {
   t: number;
   local: V3;
+  /** 맞은 면 (바깥 법선, 큐브 로컬) */
   face: number;
-  i: number;
-  j: number;
+  /** 맞은 작은 큐브 번호 */
+  idx: number;
 }
 
-const H = CUBE_HALF;
-export function rayCube(pose: Pose, o: V3, d: V3, maxT: number): CubeHit | null {
-  const lo = toLocal(pose, o);
-  const ld = dirToLocal(pose, d);
-  const h = rayAABB(lo, ld, [-H, -H, -H], [H, H, H], maxT);
-  if (!h) return null;
-  const face = faceOf(h.axis, h.sign);
-  const [i, j] = tileIndex(face, h.point);
-  return { t: h.t, local: h.point, face, i, j };
-}
-
-export function tileIndex(face: number, local: V3): [number, number] {
-  const [u, v] = faceUV(face);
-  const i = Math.min(TILE_N - 1, Math.max(0, Math.floor((local[u] + H) / TILE)));
-  const j = Math.min(TILE_N - 1, Math.max(0, Math.floor((local[v] + H) / TILE)));
-  return [i, j];
-}
-
-/** 큐브 표면 위 점이 어느 면인지 (가장 큰 성분) */
-export function faceOfLocal(p: V3): number {
-  const ax = Math.abs(p[0]);
-  const ay = Math.abs(p[1]);
-  const az = Math.abs(p[2]);
-  if (ax >= ay && ax >= az) return faceOf(0, p[0]);
-  if (ay >= az) return faceOf(1, p[1]);
-  return faceOf(2, p[2]);
+/** 월드 광선 → 보스 몸에서 처음 맞는 작은 큐브 */
+export function rayCube(pose: Pose, body: Body, o: V3, d: V3, maxT: number): CubeHit | null {
+  const h = rayVox(body, toLocal(pose, o), dirToLocal(pose, d), maxT);
+  return h ? { t: h.t, local: h.local, face: h.face, idx: h.idx } : null;
 }
 
 export function rayBoxes(o: V3, d: V3, maxT: number): RayHit | null {
@@ -96,11 +75,5 @@ export function rayBoxes(o: V3, d: V3, maxT: number): RayHit | null {
   return best;
 }
 
-export interface WeakTile {
-  face: number;
-  i: number;
-  j: number;
-}
-export const isWeak = (w: WeakTile | null, face: number, i: number, j: number) =>
-  !!w && w.face === face && w.i === i && w.j === j;
-
+/** 약점 큐브 번호 (-1 = 없음) */
+export const isWeak = (weak: number, idx: number) => weak >= 0 && weak === idx;

@@ -102,7 +102,7 @@ test('큐블릿: 가까운 사람을 쫓아가고, 총알 판정은 조금 전 �
   // 현재 위치가 아니라 0.2초 전 위치를 쏴도 맞는다
   const hit = m2.rayHit([old[0], old[1], old[2] - 40], [0, 0, 1], 100, 0.3);
   assert.ok(hit, '지연 보정 판정');
-  assert.equal(MINION.killBonus > 0, true);
+  assert.ok(MINION.hp > 0);
 });
 
 test('스냅샷에 큐블릿이 실려 간다', () => {

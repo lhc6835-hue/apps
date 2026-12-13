@@ -343,3 +343,21 @@ body.touch #shop-btn kbd { display: none; }
   .card { width: 110px; height: 140px; }
   .card b { font-size: 14px; }
 }
+
+/* 조준한 작은 큐브 체력 */
+#vox-hp { position: fixed; left: 50%; top: calc(50% + 30px); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; opacity: 0; transition: opacity 0.15s; pointer-events: none; }
+#vox-hp.on { opacity: 1; }
+#vox-hp .bar { width: 64px; height: 4px; background: rgba(10, 18, 30, 0.6); border-radius: 2px; overflow: hidden; box-shadow: 0 0 0 1px rgba(160, 220, 255, 0.25); }
+#vox-hp .bar i { display: block; height: 100%; background: linear-gradient(90deg, #7fd8ff, #d8f4ff); transform-origin: left; }
+#vox-hp.low .bar i { background: linear-gradient(90deg, #ff5a2a, #ffb36b); }
+#vox-hp.weak .bar i { background: linear-gradient(90deg, #ffb52e, #ffe7a0); }
+#vox-hp span { font: 600 10px/1 'Pretendard', system-ui, sans-serif; color: rgba(225, 240, 255, 0.85); text-shadow: 0 1px 3px #000; letter-spacing: 0.04em; }
+#vox-hp.weak span { color: #ffd479; }
+#vox-break { position: fixed; left: 50%; top: calc(50% - 64px); transform: translateX(-50%); font: 800 18px/1 'Pretendard', system-ui, sans-serif; letter-spacing: 0.12em; color: #ffe2b0; text-shadow: 0 0 12px rgba(255, 120, 40, 0.9), 0 2px 4px #000; opacity: 0; pointer-events: none; }
+#vox-break.on { animation: voxbreak 1.1s ease-out; }
+@keyframes voxbreak {
+  0% { opacity: 0; transform: translateX(-50%) scale(1.6); }
+  12% { opacity: 1; transform: translateX(-50%) scale(1); }
+  70% { opacity: 1; transform: translateX(-50%) translateY(-6px); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(-14px); }
+}

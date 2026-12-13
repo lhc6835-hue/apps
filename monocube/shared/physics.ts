@@ -3,8 +3,9 @@
 //
 // 모드
 //  0 WORLD   : 일반 지형 위. 좌표는 월드 기준
-//  1 CUBE    : 보스 큐브 표면에 붙어 있음. 좌표/속도는 "큐브 로컬" 기준.
-//              붙은 면이 곧 바닥이고, 가장자리를 넘어가면 옆면으로 넘어가요.
+//  1 CUBE    : 보스 몸(작은 큐브 덩어리) 표면에 붙어 있음. 좌표/속도는 "큐브 로컬" 기준.
+//              face 방향이 곧 "위"예요. 가장자리를 넘어가면 옆면으로 돌아 내려가고,
+//              구멍에 빠지면 떨어지고, 벽으로 걸어 들어가면 그 벽을 타고 올라가요.
 //  2 GRAPPLE : 갈고리에 끌려가는 중. 좌표는 월드 기준
 
 import {
@@ -18,9 +19,11 @@ import {
   PLAYER,
   faceAxis,
   faceOf,
+  faceSign,
 } from './constants';
 import { type BossAction, type Pose, bossPose, dirToLocal, dirToWorld, toLocal, toWorld } from './boss';
-import { rayBoxes, rayCube, faceOfLocal } from './combat';
+import { rayBoxes, rayCube } from './combat';
+import { type Body, VN, VS, cellLo, cellOf } from './body';
 import {
   type V3,
   clampLen3,
@@ -73,6 +76,8 @@ export interface StepEvents {
   attached?: boolean;
   detached?: boolean;
   crushed?: boolean;
+  /** 벽을 타거나 모서리를 돌아서 "위"가 바뀜 */
+  turned?: boolean;
 }
 
 export function newPhys(spawn: V3): Phys {
@@ -122,25 +127,25 @@ function approach(v: V3, target: V3, k: number): V3 {
   return [v[0] + (target[0] - v[0]) * f, v[1] + (target[1] - v[1]) * f, v[2] + (target[2] - v[2]) * f];
 }
 
-export function step(s: Phys, inp: InputCmd, action: BossAction | null, ev: StepEvents = {}): void {
+export function step(s: Phys, inp: InputCmd, action: BossAction | null, body: Body, ev: StepEvents = {}): void {
   const pose = bossPose(inp.t, action);
   if (s.dashCd > 0) s.dashCd = Math.max(0, s.dashCd - DT);
   if (s.gCd > 0) s.gCd = Math.max(0, s.gCd - DT);
 
   if (inp.btn & BTN.GRAPPLE && s.gCd <= 0 && s.mode !== MODE.GRAPPLE) {
-    tryGrapple(s, inp, pose, ev);
+    tryGrapple(s, inp, pose, body, ev);
   }
 
-  if (s.mode === MODE.WORLD) stepWorld(s, inp, pose, ev);
-  else if (s.mode === MODE.CUBE) stepCube(s, inp, pose, ev);
-  else stepGrapple(s, inp, pose, ev);
+  if (s.mode === MODE.WORLD) stepWorld(s, inp, pose, body, ev);
+  else if (s.mode === MODE.CUBE) stepCube(s, inp, pose, body, ev);
+  else stepGrapple(s, inp, pose, body, ev);
 }
 
 // ─────────────────────────────────────────── 갈고리
-function tryGrapple(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
+function tryGrapple(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEvents) {
   const eye = eyeWorld(s, pose);
   const look = norm3(inp.look);
-  const ch = rayCube(pose, eye, look, PLAYER.grappleRange);
+  const ch = rayCube(pose, body, eye, look, PLAYER.grappleRange);
   const bh = rayBoxes(eye, look, PLAYER.grappleRange);
   const useCube = ch && (!bh || ch.t <= bh.t);
   if (!useCube && !(bh && bh.point[1] > 0.5)) {
@@ -153,6 +158,7 @@ function tryGrapple(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
   if (useCube) {
     s.gp = ch!.local;
     s.gk = 0;
+    s.face = ch!.face; // 붙을 면을 기억해 둬요
   } else {
     s.gp = bh!.point;
     s.gk = 1;
@@ -164,7 +170,7 @@ function tryGrapple(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
   ev.grappleFired = true;
 }
 
-function stepGrapple(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
+function stepGrapple(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEvents) {
   s.gT += DT;
   const target = s.gk === 0 ? toWorld(pose, s.gp) : s.gp;
   const center: V3 = [s.p[0], s.p[1] + 0.9, s.p[2]];
@@ -183,15 +189,15 @@ function stepGrapple(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
 
   if (dist < 1.9 || s.gT > PLAYER.grappleMaxTime) {
     if (s.gk === 0 && s.gT <= PLAYER.grappleMaxTime) {
-      // 큐브 표면에 착지 → 그 면이 바닥이 돼요
-      const face = faceOfLocal(s.gp);
+      // 큐브 표면에 착지 → 맞은 면이 바닥이 돼요
+      const face = s.face;
       const a = faceAxis(face);
       const lp = copy3(s.gp);
-      lp[a] = FACE_N[face][a] * H;
       for (let i = 0; i < 3; i++) if (i !== a) lp[i] = Math.max(-H + 0.5, Math.min(H - 0.5, lp[i]));
       s.mode = MODE.CUBE;
-      s.face = face;
       s.p = lp;
+      // 벽에 바짝 붙은 자리면 살짝 안쪽으로
+      unstick(s, body);
       s.v = [0, 0, 0];
       s.ground = true;
       s.jumps = 0;
@@ -212,7 +218,7 @@ function stepGrapple(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
 }
 
 // ─────────────────────────────────────────── 월드 모드
-function stepWorld(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
+function stepWorld(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEvents) {
   const wasGround = s.ground;
   const prevY = s.p[1];
   let wish: V3 = clampLen3([inp.wish[0], 0, inp.wish[2]], 1);
@@ -254,7 +260,7 @@ function stepWorld(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
   s.ground = false;
 
   collideWorldStatic(s, prevY);
-  collideCube(s, pose, ev);
+  collideCube(s, pose, body, ev);
 
   if (s.mode === MODE.WORLD) {
     if (s.ground) {
@@ -334,27 +340,42 @@ function collideWorldStatic(s: Phys, prevY: number | null) {
   }
 }
 
-function collideCube(s: Phys, pose: Pose, ev: StepEvents) {
+function collideCube(s: Phys, pose: Pose, body: Body, ev: StepEvents) {
   const center: V3 = [s.p[0], s.p[1] + 0.9, s.p[2]];
   const lc = toLocal(pose, center);
-  const cl: V3 = [
-    Math.max(-H, Math.min(H, lc[0])),
-    Math.max(-H, Math.min(H, lc[1])),
-    Math.max(-H, Math.min(H, lc[2])),
-  ];
-  const d = sub3(lc, cl);
-  const dist = len3(d);
-  if (dist >= BODY_R) return;
+  if (Math.abs(lc[0]) > H + BODY_R || Math.abs(lc[1]) > H + BODY_R || Math.abs(lc[2]) > H + BODY_R) return;
 
-  let n: V3;
-  if (dist > 1e-6) {
-    n = scale3(d, 1 / dist);
-    const push = BODY_R - dist;
-    lc[0] += n[0] * push;
-    lc[1] += n[1] * push;
-    lc[2] += n[2] * push;
-  } else {
-    // 큐브가 플레이어를 덮침 (내려찍기 등) → 옆으로 튕겨냄
+  // 몸(구)과 겹치는 작은 큐브들에서 밀려나요
+  let n: V3 | null = null;
+  let inside = false;
+  const c0 = [cellOf(lc[0] - BODY_R), cellOf(lc[1] - BODY_R), cellOf(lc[2] - BODY_R)];
+  const c1 = [cellOf(lc[0] + BODY_R), cellOf(lc[1] + BODY_R), cellOf(lc[2] + BODY_R)];
+  for (let k = c0[2]; k <= c1[2]; k++)
+    for (let j = c0[1]; j <= c1[1]; j++)
+      for (let i = c0[0]; i <= c1[0]; i++) {
+        if (!body.solid(i, j, k)) continue;
+        const lo: V3 = [cellLo(i), cellLo(j), cellLo(k)];
+        const cl: V3 = [
+          Math.max(lo[0], Math.min(lo[0] + VS, lc[0])),
+          Math.max(lo[1], Math.min(lo[1] + VS, lc[1])),
+          Math.max(lo[2], Math.min(lo[2] + VS, lc[2])),
+        ];
+        const d = sub3(lc, cl);
+        const dist = len3(d);
+        if (dist >= BODY_R) continue;
+        if (dist < 1e-6) {
+          inside = true;
+          continue;
+        }
+        const nn = scale3(d, 1 / dist);
+        lc[0] += nn[0] * (BODY_R - dist);
+        lc[1] += nn[1] * (BODY_R - dist);
+        lc[2] += nn[2] * (BODY_R - dist);
+        if (!n || nn[1] > n[1]) n = nn;
+      }
+
+  if (inside) {
+    // 큐브가 플레이어를 덮침 (내려찍기 등) → 덩어리 바깥으로 튕겨냄
     const ax = H - Math.abs(lc[0]);
     const az = H - Math.abs(lc[2]);
     const ay = lc[1] > 0 ? H - lc[1] : Infinity;
@@ -370,6 +391,7 @@ function collideCube(s: Phys, pose: Pose, ev: StepEvents) {
     }
     if (n[1] === 0) ev.crushed = true;
   }
+  if (!n) return;
 
   const wc = toWorld(pose, lc);
   s.p = [wc[0], wc[1] - 0.9, wc[2]];
@@ -378,23 +400,141 @@ function collideCube(s: Phys, pose: Pose, ev: StepEvents) {
   const vn = dot3(s.v, nw);
   if (vn < 0) s.v = madd3(s.v, nw, -vn);
 
-  // 윗면에 내려앉으면 큐브에 올라탐
-  if (n[1] > 0.7 && s.v[1] <= 0.5 && Math.abs(lc[0]) < H && Math.abs(lc[2]) < H) {
+  // 위를 향한 면에 내려앉으면 큐브에 올라탐
+  let a = 0;
+  for (let k = 1; k < 3; k++) if (Math.abs(n[k]) > Math.abs(n[a])) a = k;
+  const face = faceOf(a, n[a]);
+  const upW = dirToWorld(pose, FACE_N[face]);
+  if (!inside && upW[1] > 0.7 && s.v[1] <= 0.5) {
+    // 발 = 몸 중심에서 "위" 반대로 내려간 표면 위 점
+    const feet = madd3(lc, FACE_N[face], -BODY_R);
     s.mode = MODE.CUBE;
-    s.face = FACE_TOP;
-    s.p = [lc[0], H, lc[2]];
+    s.face = face;
+    s.p = feet;
     const lv = dirToLocal(pose, s.v);
-    lv[1] = 0;
+    lv[a] = 0;
     s.v = lv;
     s.ground = true;
     s.jumps = 0;
+    unstick(s, body);
     ev.attached = true;
   }
 }
 
 // ─────────────────────────────────────────── 큐브 모드 (로컬 좌표)
-function stepCube(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
+const R = PLAYER.radius;
+const HT = PLAYER.height;
+
+/** 큐브 모드 몸통 상자: 발에서 "위"로 키만큼, 옆으로 반지름만큼 */
+function boxOf(p: V3, face: number): [V3, V3] {
+  const a = faceAxis(face);
+  const sg = faceSign(face);
+  const min: V3 = [p[0] - R, p[1] - R, p[2] - R];
+  const max: V3 = [p[0] + R, p[1] + R, p[2] + R];
+  if (sg > 0) {
+    min[a] = p[a];
+    max[a] = p[a] + HT;
+  } else {
+    min[a] = p[a] - HT;
+    max[a] = p[a];
+  }
+  return [min, max];
+}
+
+/** 한 축으로만 움직이고, 큐브에 막히면 경계에 딱 붙여요. 막혔으면 true */
+function moveAxis(s: Phys, body: Body, k: number, delta: number): boolean {
+  if (delta === 0) return false;
+  s.p[k] += delta;
+  const [min, max] = boxOf(s.p, s.face);
+  if (!body.overlaps(min, max)) return false;
+  if (delta > 0) {
+    const wall = cellLo(cellOf(max[k] - 1e-7));
+    s.p[k] += wall - max[k] - 1e-4;
+  } else {
+    const wall = cellLo(cellOf(min[k]) + 1);
+    s.p[k] += wall - min[k] + 1e-4;
+  }
+  return true;
+}
+
+/** 큐브가 몸속으로 들어와 있으면(돌아온 큐블릿 등) "위"로 밀어 올려요 */
+function unstick(s: Phys, body: Body): boolean {
+  const a = faceAxis(s.face);
+  const sg = faceSign(s.face);
+  for (let i = 0; i < 4; i++) {
+    const [min, max] = boxOf(s.p, s.face);
+    if (!body.overlaps(min, max)) return true;
+    // 발이 걸친 칸의 윗면으로
+    const c = cellOf(s.p[a] + sg * 1e-4);
+    s.p[a] = sg > 0 ? cellLo(c + 1) + 1e-4 : cellLo(c) - 1e-4;
+  }
+  const [min, max] = boxOf(s.p, s.face);
+  return !body.overlaps(min, max);
+}
+
+/** 발밑(위 반대 방향)으로 가장 가까운 큐브 표면까지 거리. 아무것도 없으면 Infinity */
+export function gapBelow(body: Body, p: V3, face: number): number {
+  const a = faceAxis(face);
+  const sg = faceSign(face);
+  const u = (a + 1) % 3;
+  const v = (a + 2) % 3;
+  const u0 = cellOf(p[u] - R + 1e-4), u1 = cellOf(p[u] + R - 1e-4);
+  const v0 = cellOf(p[v] - R + 1e-4), v1 = cellOf(p[v] + R - 1e-4);
+  let c = cellOf(p[a] - sg * 1e-4);
+  if (sg > 0) c = Math.min(c, VN - 1);
+  else c = Math.max(c, 0);
+  const cc: [number, number, number] = [0, 0, 0];
+  for (; c >= 0 && c < VN; c -= sg) {
+    cc[a] = c;
+    for (let x = u0; x <= u1; x++) {
+      cc[u] = x;
+      for (let y = v0; y <= v1; y++) {
+        cc[v] = y;
+        if (body.solid(cc[0], cc[1], cc[2])) {
+          const surf = sg > 0 ? cellLo(c + 1) : cellLo(c);
+          return (p[a] - surf) * sg;
+        }
+      }
+    }
+  }
+  return Infinity;
+}
+
+/** 발밑을 받치던 큐브를 찾아요 (직전 위치 기준) */
+function supportCell(body: Body, p: V3, face: number): [number, number, number] | null {
+  const a = faceAxis(face);
+  const sg = faceSign(face);
+  const u = (a + 1) % 3;
+  const v = (a + 2) % 3;
+  const c: [number, number, number] = [0, 0, 0];
+  c[a] = cellOf(p[a] - sg * 0.05);
+  let best: [number, number, number] | null = null;
+  let bd = Infinity;
+  for (const du of [-R, 0, R]) {
+    for (const dv of [-R, 0, R]) {
+      c[u] = cellOf(p[u] + du);
+      c[v] = cellOf(p[v] + dv);
+      if (!body.solid(c[0], c[1], c[2])) continue;
+      // 발 중심에서 가장 가까운 칸
+      const d = Math.abs(cellLo(c[u]) + VS / 2 - p[u]) + Math.abs(cellLo(c[v]) + VS / 2 - p[v]);
+      if (d < bd) {
+        bd = d;
+        best = [c[0], c[1], c[2]];
+      }
+    }
+  }
+  return best;
+}
+
+function stepCube(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEvents) {
+  if (!unstick(s, body)) {
+    detach(s, pose, 3);
+    ev.detached = true;
+    return;
+  }
   const n = FACE_N[s.face];
+  const a = faceAxis(s.face);
+  const sg = faceSign(s.face);
   const wasGround = s.ground;
   let wish = inp.wish;
   wish = clampLen3(madd3(wish, n, -dot3(wish, n)), 1);
@@ -419,24 +559,37 @@ function stepCube(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
   else if (s.ground) vt = approach(vt, scale3(wish, PLAYER.speed), PLAYER.groundAccel);
   else if (len3(wish) > 0.05) vt = approach(vt, scale3(wish, PLAYER.speed), PLAYER.airAccel);
 
+  let jumped = false;
   if (inp.btn & BTN.JUMP && (s.ground || s.jumps < PLAYER.maxJumps)) {
     vn = PLAYER.jumpV;
     s.jumps = s.ground ? 1 : s.jumps + 1;
     s.ground = false;
+    jumped = true;
     ev.jumped = true;
   }
-  if (s.dashT <= 0) vn -= PLAYER.gravity * DT;
+  if (s.dashT <= 0) vn = Math.max(-PLAYER.maxFall, vn - PLAYER.gravity * DT);
   const fallSpeed = -vn;
 
   s.v = madd3(vt, n, vn);
-  s.p = madd3(s.p, s.v, DT);
+  const prevP = copy3(s.p);
+  const vBefore = copy3(s.v);
 
-  let hgt = dot3(s.p, n) - H;
-  if (hgt <= 0) {
-    s.p = madd3(s.p, n, -hgt);
-    hgt = 0;
-    const vnn = dot3(s.v, n);
-    if (vnn < 0) s.v = madd3(s.v, n, -vnn);
+  // 옆 방향 먼저, 그다음 위아래
+  let wallK = -1;
+  for (let k = 0; k < 3; k++) {
+    if (k === a) continue;
+    if (moveAxis(s, body, k, s.v[k] * DT)) {
+      wallK = k;
+      s.v[k] = 0;
+    }
+  }
+  let grounded = false;
+  if (moveAxis(s, body, a, s.v[a] * DT)) {
+    if (s.v[a] * sg < 0) grounded = true;
+    s.v[a] = 0;
+  }
+
+  if (grounded) {
     if (!wasGround && fallSpeed > 4) ev.landed = fallSpeed;
     s.ground = true;
     s.jumps = 0;
@@ -445,36 +598,58 @@ function stepCube(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
     s.ground = false;
   }
 
-  // 가장자리 넘기
-  const a = faceAxis(s.face);
-  for (let k = 0; k < 3; k++) {
-    if (k === a) continue;
-    const pk = s.p[k];
-    if (Math.abs(pk) <= H) continue;
-    if (hgt < 0.8) {
-      const m: V3 = [0, 0, 0];
-      m[k] = Math.sign(pk);
-      const axis = norm3(cross3(n, m));
-      const edge = madd3(scale3(n, H), m, H);
-      s.p = madd3(edge, rot90(axis, sub3(s.p, edge)), 1);
-      s.v = rot90(axis, s.v);
-      s.face = faceOf(k, m[k]);
-      break; // 한 틱에 한 번만
-    } else {
+  // 벽으로 걸어 들어가면 그 벽을 타고 올라가요 (벽이 새 바닥)
+  if (wallK >= 0) {
+    const m = -Math.sign(vBefore[wallK]); // 벽 → 나 방향
+    const into = -wish[wallK] * m; // 벽 쪽으로 미는 정도
+    if (into > 0.5) {
+      const np = copy3(s.p);
+      np[wallK] = s.p[wallK] - m * R;
+      np[a] = s.p[a] + sg * (R + 0.02);
+      const nf = faceOf(wallK, m);
+      const [min, max] = boxOf(np, nf);
+      if (!body.overlaps(min, max)) {
+        const speed = Math.max(Math.abs(vBefore[wallK]), 3);
+        const nv: V3 = [0, 0, 0];
+        const other = 3 - a - wallK;
+        nv[other] = s.v[other];
+        nv[a] = sg * speed;
+        s.face = nf;
+        s.p = np;
+        s.v = nv;
+        s.ground = true;
+        s.jumps = 0;
+        ev.turned = true;
+      }
+    }
+  }
+
+  if (!s.ground && s.face === faceOf(a, sg)) {
+    const gap = gapBelow(body, s.p, s.face);
+    if (gap === Infinity) {
+      // 발밑에 아무것도 없음: 막 걸어 나간 거면 모서리를 돌아 옆면으로, 아니면 떨어져 나가요
+      const sup = wasGround && !jumped ? supportCell(body, prevP, s.face) : null;
+      if (!sup || !wrapEdge(s, body, sup, n, a, sg)) {
+        detach(s, pose, 0);
+        ev.detached = true;
+        return;
+      }
+      ev.turned = true;
+    } else if (gap > 12) {
       detach(s, pose, 0);
       ev.detached = true;
       return;
     }
   }
 
-  if (inp.btn & BTN.RELEASE || hgt > 10) {
+  if (inp.btn & BTN.RELEASE) {
     detach(s, pose, 5);
     ev.detached = true;
     return;
   }
 
   // 아랫면에 매달려 있는데 큐브가 땅에 내려앉으면 깔려요
-  if (s.face === FACE_BOTTOM && pose.pos[1] - H < 2.3) {
+  if (s.face === FACE_BOTTOM && toWorld(pose, s.p)[1] < 2.3) {
     detach(s, pose, 0);
     const r = Math.hypot(s.p[0], s.p[2]) || 1;
     const out: V3 = [(s.p[0] / r) * (H + 1.5), 0, (s.p[2] / r) * (H + 1.5)];
@@ -483,6 +658,45 @@ function stepCube(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
     ev.crushed = true;
     ev.detached = true;
   }
+}
+
+/** 받치던 큐브 sup 의 모서리를 돌아 옆면으로 넘어가요 */
+function wrapEdge(s: Phys, body: Body, sup: [number, number, number], n: V3, a: number, sg: number): boolean {
+  let k = -1;
+  let mk = 0;
+  let over = 0;
+  for (let q = 0; q < 3; q++) {
+    if (q === a) continue;
+    const lo = cellLo(sup[q]);
+    const hi = lo + VS;
+    if (s.p[q] - hi > over) {
+      over = s.p[q] - hi;
+      k = q;
+      mk = 1;
+    }
+    if (lo - s.p[q] > over) {
+      over = lo - s.p[q];
+      k = q;
+      mk = -1;
+    }
+  }
+  if (k < 0) return false;
+  const m: V3 = [0, 0, 0];
+  m[k] = mk;
+  const edge = copy3(s.p);
+  edge[a] = sg > 0 ? cellLo(sup[a] + 1) : cellLo(sup[a]);
+  edge[k] = mk > 0 ? cellLo(sup[k] + 1) : cellLo(sup[k]);
+  const axis = norm3(cross3(n, m));
+  const np = madd3(edge, rot90(axis, sub3(s.p, edge)), 1);
+  // 중력 때문에 살짝 가라앉은 높이가 옆면 안쪽으로 들어가지 않게
+  np[k] = edge[k] + mk * Math.max(1e-4, (np[k] - edge[k]) * mk);
+  const nf = faceOf(k, mk);
+  const [min, max] = boxOf(np, nf);
+  if (body.overlaps(min, max)) return false;
+  s.p = np;
+  s.v = rot90(axis, s.v);
+  s.face = nf;
+  return true;
 }
 
 function detach(s: Phys, pose: Pose, push: number) {

@@ -35,11 +35,18 @@ npx wrangler dev --port 8787 --var DEV_FIRST_RAGE:5 --var DEV_PATTERNS:6,4 --var
 ```
 패턴 번호: 1 내려찍기, 2 조준 광선, 3 타일 폭격, 4 회전 레이저, 5 표면 전류, 6 큐블릿
 
+큐브가 부서지는 모습을 빨리 보고 싶으면 보스 체력을 확 낮춰요 (큐브 하나 체력이 십여 정도가 돼요).
+`--persist-to`로 새 폴더를 주면 이전에 저장된 보스 상태 없이 새로 시작해요.
+
+```bash
+npx wrangler dev --port 8787 --persist-to .wrangler/test-state --var SEASON1_HP:300000 --var DEV_GOD:1
+```
+
 ## 구조
 
 | 폴더 | 내용 |
 |---|---|
-| `shared/` | 클라이언트와 서버가 같이 쓰는 코드: 물리, 보스 움직임, 명중 판정, 통신 형식 |
+| `shared/` | 클라이언트와 서버가 같이 쓰는 코드: 물리, 보스 움직임, 보스 몸(작은 큐브 13,824개), 명중 판정, 통신 형식 |
 | `server/` | Cloudflare Worker와 Durable Object (`Arena` 경기장, `BossCore` 전 세계 체력·시즌) |
 | `client/` | Three.js 게임 화면, HUD, 사운드 |
 | `scripts/` | 개발 서버 실행, 네트워크 봇 테스트 |
