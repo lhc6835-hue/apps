@@ -151,6 +151,13 @@ export interface HitRec {
   melee: boolean;
 }
 
+/** 큐블릿(잡몹) */
+export interface MinionRec {
+  id: number;
+  pos: V3;
+  hp: number;
+}
+
 export interface GlobalState {
   hp: number;
   maxHp: number;
@@ -169,11 +176,12 @@ export interface Snapshot {
   global: GlobalState;
   players: RemotePlayer[];
   hits: HitRec[];
+  minions: MinionRec[];
 }
 
 /** 모두에게 똑같이 가는 부분 (한 번만 인코딩) */
-export function encodeSnapshotShared(g: GlobalState, players: RemotePlayer[], hits: HitRec[]): Uint8Array<ArrayBuffer> {
-  const w = new Writer(64 + players.length * 16 + hits.length * 12);
+export function encodeSnapshotShared(g: GlobalState, players: RemotePlayer[], hits: HitRec[], minions: MinionRec[] = []): Uint8Array<ArrayBuffer> {
+  const w = new Writer(64 + players.length * 16 + hits.length * 12 + minions.length * 9);
   w.f64(g.hp);
   w.f64(g.maxHp);
   w.f32(g.dps);
@@ -203,6 +211,16 @@ export function encodeSnapshotShared(g: GlobalState, players: RemotePlayer[], hi
     w.i16(Math.round(h.local[2] * LOCAL_SCALE));
     w.u16(Math.min(65535, h.dmg));
     w.u8((h.crit ? 1 : 0) | (h.melee ? 2 : 0));
+  }
+  const nm = Math.min(255, minions.length);
+  w.u8(nm);
+  for (let i = 0; i < nm; i++) {
+    const m = minions[i];
+    w.u16(m.id);
+    w.i16(qpos(m.pos[0]));
+    w.i16(qpos(m.pos[1]));
+    w.i16(qpos(m.pos[2]));
+    w.u8(Math.max(0, Math.min(255, Math.ceil(m.hp))));
   }
   return w.done();
 }
@@ -277,7 +295,14 @@ export function decodeSnapshot(r: Reader): Snapshot {
     const f = r.u8();
     hits.push({ by, local, dmg, crit: !!(f & 1), melee: !!(f & 2) });
   }
-  return { t, ack, self, selfHp, selfAlive: !!(fl & 2), global, players, hits };
+  const nm = r.u8();
+  const minions: MinionRec[] = [];
+  for (let i = 0; i < nm; i++) {
+    const id = r.u16();
+    const pos: V3 = [r.i16() / POS_SCALE, r.i16() / POS_SCALE, r.i16() / POS_SCALE];
+    minions.push({ id, pos, hp: r.u8() });
+  }
+  return { t, ack, self, selfHp, selfAlive: !!(fl & 2), global, players, hits, minions };
 }
 
 export function readMessage(buf: ArrayBuffer | Uint8Array): { type: number; r: Reader } {
@@ -297,6 +322,10 @@ export type ServerEvent =
   | { type: 'feed'; text: string; kind: string }
   | { type: 'respawn' }
   | { type: 'pong'; c: number; s: number }
-  | { type: 'season'; season: number; maxHp: number; state: number };
+  | { type: 'season'; season: number; maxHp: number; state: number }
+  /** 큐블릿이 죽음 (by: 처치한 사람, 0이면 스스로 터짐 / boom: 사람 근처에서 자폭) */
+  | { type: 'minionDie'; id: number; p: V3; by: number; bonus: number; boom: boolean }
+  /** 내 공격이 큐블릿에 맞음 (서버 확인) */
+  | { type: 'minionHit'; id: number; dmg: number; p: V3 };
 
 export type ClientEvent = { type: 'ping'; c: number } | { type: 'slot'; slot: number };

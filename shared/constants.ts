@@ -102,6 +102,9 @@ export const BOSS_DMG = {
   shockwave: 30,
   beam: 38,
   crush: 45,
+  rain: 28,
+  sweep: 22,
+  surge: 24,
 };
 
 export const MAX_PLAYERS_PER_ARENA = 30;

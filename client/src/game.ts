@@ -1,17 +1,44 @@
 // 게임 본체: 입력 → 내 캐릭터 예측 → 서버 보정, 다른 플레이어 보간, 연출.
 import * as THREE from 'three';
-import { ACTION, BEAM, type BossAction, type Pose, activeAction, bossPose, dirToLocal, dirToWorld, slamImpactAt, toWorld, SLAM } from '../../shared/boss';
-import { BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, WEAPONS, serverClock } from '../../shared/constants';
+import {
+  ACTION,
+  BEAM,
+  CORE,
+  MINION,
+  RAGE,
+  SLAM,
+  SURGE,
+  SWARM,
+  SWEEP,
+  type BossAction,
+  type Pose,
+  activeAction,
+  bossPose,
+  coreOpen,
+  dirToLocal,
+  dirToWorld,
+  rageAmount,
+  rainImpacts,
+  runningActions,
+  slamImpactAt,
+  surgeBands,
+  sweepAngle,
+  sweepPhase,
+  toLocal,
+  toWorld,
+} from '../../shared/boss';
+import { BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, WEAPONS, faceAxis, faceSign, serverClock } from '../../shared/constants';
 import { type WeakTile, bladeDamage, isWeak, nextCombo, rayBoxes, rayCube, rifleDamage, tileIndex } from '../../shared/combat';
 import { type V3, dist3, norm3 } from '../../shared/math';
 import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, newPhys, step, upWorld } from '../../shared/physics';
-import { MSG, PF, type RemotePlayer, type ServerEvent, type Snapshot, WEAPON_ID, decodeSnapshot, encodeAttack, encodeInputs, quantizeInput, readMessage } from '../../shared/protocol';
+import { MSG, PF, type MinionRec, type RemotePlayer, type ServerEvent, type Snapshot, WEAPON_ID, decodeSnapshot, encodeAttack, encodeInputs, quantizeInput, readMessage } from '../../shared/protocol';
 import { sfx } from './audio';
 import { Hud } from './hud';
 import { Net } from './net';
 import { Avatars } from './render/avatars';
 import { BossView } from './render/boss';
 import { Effects } from './render/effects';
+import { MinionView, RainFx, type RainView, SweepFx } from './render/patterns';
 import { PALETTE, Stage } from './render/stage';
 import { SWING_TIMING, ViewModel } from './render/viewmodel';
 import { spring } from './render/spring';
@@ -21,10 +48,12 @@ const v = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
 const arr = (x: THREE.Vector3): V3 => [x.x, x.y, x.z];
 const Y = new THREE.Vector3(0, 1, 0);
 const IDQ = new THREE.Quaternion();
+const RainFx_meteor = (r: RainView, t: number) => RainFx.meteorPos(r, t);
 
 interface SnapBuf {
   t: number;
   players: Map<number, RemotePlayer>;
+  minions: Map<number, MinionRec>;
 }
 
 export class Game {
@@ -101,6 +130,16 @@ export class Game {
 
   // ── 연출 상태
   private seenActions = new Set<string>();
+  private rainFx: RainFx;
+  private sweepFx: SweepFx;
+  private minionView: MinionView;
+  private rainViews = new Map<string, RainView>();
+  /** 큐블릿이 맞아서 번쩍이는 정도 */
+  private minionFlash = new Map<number, number>();
+  private deadMinions = new Set<number>();
+  /** 지금 화면에 그린 큐블릿 위치 (내 총알 판정용) */
+  private minionDraw: { id: number; p: V3 }[] = [];
+  private sweepCueAt = 0;
   private lastBeamDir: V3 = [0, 0, 1];
   private time = 0;
   private titleT = 0;
@@ -114,6 +153,9 @@ export class Game {
     this.stage = new Stage(canvas);
     this.boss = new BossView(this.stage.scene);
     this.fx = new Effects(this.stage.scene, document.getElementById('dmg-layer')!);
+    this.rainFx = new RainFx(this.stage.scene);
+    this.sweepFx = new SweepFx(this.stage.scene);
+    this.minionView = new MinionView(this.stage.scene);
     this.vm = new ViewModel(this.stage.viewScene);
     this.vm.root.visible = false;
     this.avatars = new Avatars(this.stage.scene, document.getElementById('tag-layer')!);
@@ -341,7 +383,9 @@ export class Game {
     // 1) 다른 플레이어 보간용 버퍼
     const map = new Map<number, RemotePlayer>();
     for (const p of s.players) map.set(p.id, p);
-    this.snaps.push({ t: s.t, players: map });
+    const mm = new Map<number, MinionRec>();
+    for (const m of s.minions) mm.set(m.id, m);
+    this.snaps.push({ t: s.t, players: map, minions: mm });
     this.trackLateness(s.t);
     while (this.snaps.length > 2 && this.snaps[1].t < s.t - 1.0) this.snaps.shift();
 
@@ -426,8 +470,30 @@ export class Game {
         break;
       case 'action':
         this.actions.push(m.a);
-        if (this.actions.length > 8) this.actions.shift();
+        if (this.actions.length > 16) this.actions.shift();
         break;
+      case 'minionHit': {
+        this.minionFlash.set(m.id, 1);
+        this.fx.numbers.spawn(m.p, m.dmg, false, false, true);
+        this.fx.minionSpark(m.p);
+        break;
+      }
+      case 'minionDie': {
+        this.deadMinions.add(m.id);
+        if (this.deadMinions.size > 300) this.deadMinions.clear();
+        this.fx.minionPop(m.p, m.boom);
+        const d = dist3(m.p, arr(this.stage.camera.position));
+        sfx.play(m.boom ? 'slam_rubble' : 'hit_heavy', { pos: m.p, ref: 25, vol: m.boom ? 1 : 0.8, rate: m.boom ? 1.3 : 1.5 });
+        if (m.boom) this.trauma = Math.min(1, this.trauma + Math.max(0, 0.5 - d / 40));
+        if (m.by === this.myId) {
+          this.fx.numbers.spawn([m.p[0], m.p[1] + 1.5, m.p[2]], m.bonus, true, true, true);
+          this.hud.hitMarker(true);
+          sfx.play('crit', { vol: 0.7 });
+          this.addMyDamage(m.bonus);
+          haptic(20);
+        }
+        break;
+      }
       case 'beamLock': {
         const a = this.actions.find((x) => x.id === m.id);
         if (a) a.dir = m.dir;
@@ -492,10 +558,18 @@ export class Game {
       const ch = rayCube(pose, eye, dir, WEAPONS.rifle.range);
       const bh = rayBoxes(eye, dir, WEAPONS.rifle.range);
       const muzzle = this.muzzleWorld();
-      if (ch && (!bh || ch.t < bh.t)) {
+      const mh = this.rayMinion(eye, dir, WEAPONS.rifle.range);
+      if (mh && (!ch || mh.t < ch.t) && (!bh || mh.t < bh.t)) {
+        // 큐블릿 명중 (숫자는 서버 확인 후)
+        this.fx.tracers.fire(muzzle, mh.p, PALETTE.hot.clone().multiplyScalar(3), 0.05);
+        this.fx.minionSpark(mh.p);
+        this.minionFlash.set(mh.id, 0.6);
+        this.hud.hitMarker(false);
+        sfx.hitCube(false, false, 0, mh.p);
+      } else if (ch && (!bh || ch.t < bh.t)) {
         const wp = toWorld(pose, ch.local);
         const crit = isWeak(this.weak, ch.face, ch.i, ch.j);
-        const dmg = rifleDamage(crit);
+        const dmg = rifleDamage(crit) * this.coreMul(ch.face, now);
         this.fx.tracers.fire(muzzle, wp, PALETTE.seam.clone().multiplyScalar(3), 0.05);
         this.fx.cubeHit(wp, dirToWorld(pose, FACE_N[ch.face]), crit, false, false);
         this.boss.addHit(ch.local, 0.3, this.time);
@@ -546,11 +620,22 @@ export class Game {
       face = this.phys.face;
     }
     this.net.send(encodeAttack({ weapon: WEAPON_ID.BLADE, combo, t: now, origin: eye, dir: look }));
+    // 앞에 있는 큐블릿 베기 (반응만 먼저, 피해는 서버 확인)
+    for (const m of this.minionDraw) {
+      const d: V3 = [m.p[0] - eye[0], m.p[1] - eye[1], m.p[2] - eye[2]];
+      const l = Math.hypot(d[0], d[1], d[2]);
+      if (l > WEAPONS.blade.range + MINION.radius + 0.6) continue;
+      if (l > 1.5 && (d[0] * look[0] + d[1] * look[1] + d[2] * look[2]) / l < 0.45) continue;
+      this.fx.minionSpark(m.p);
+      this.minionFlash.set(m.id, 0.8);
+      this.hitstop = Math.max(this.hitstop, 0.045);
+      sfx.hitCube(false, true, combo, m.p);
+    }
     if (!local) return;
     haptic(heavy ? 25 : 12);
     const [i, j] = tileIndex(face, local);
     const crit = isWeak(this.weak, face, i, j);
-    const dmg = bladeDamage(combo, crit);
+    const dmg = bladeDamage(combo, crit) * this.coreMul(face, now);
     const wp = toWorld(pose, local);
     this.fx.cubeHit(wp, dirToWorld(pose, FACE_N[face]), crit, true, heavy);
     this.boss.addHit(local, heavy ? 1.0 : 0.6, this.time);
@@ -681,9 +766,25 @@ export class Game {
       }
     }
 
+    // ── 새 패턴들
+    const rage = rageAmount(this.actions, sn);
+    this.hud.setRage(rage);
+    const surge: { axis: number; pos: number }[] = [];
+    for (const a of runningActions(this.actions, sn, ACTION.SURGE)) {
+      for (const b of surgeBands(a, sn)) {
+        surge.push(b);
+        // 내가 올라타 있고 띠가 다가오면 화면 가장자리가 붉게
+        if (this.phys.mode === MODE.CUBE && Math.abs(this.phys.p[b.axis] - b.pos) < 16) danger = Math.max(danger, 1);
+      }
+    }
+    const open = act && act.kind === ACTION.CORE ? { face: act.data?.[0] ?? 0, k: coreOpen(act, sn) } : null;
+    this.updateSweep(sn, pose);
+    this.updateRain(sn, pose);
+    this.updateMinions(sn);
+
     this.boss.setPose(pose);
     const dmgRatio = 1 - this.global.hp / Math.max(1, this.global.maxHp);
-    this.boss.update(this.time, vdt, { charge, beamDir: beamDirLocal, beamAmt, weak: this.weak, damage: dmgRatio, dead: this.global.state === 1 });
+    this.boss.update(this.time, vdt, { charge, beamDir: beamDirLocal, beamAmt, weak: this.weak, damage: dmgRatio, dead: this.global.state === 1, surge, open, rage });
 
     // ── 다른 플레이어 (100ms 과거로 보간)
     // 보간 지연은 시간이 튀지 않게 아주 천천히 따라가요 (초당 최대 5% 빠르거나 느리게)
@@ -730,7 +831,7 @@ export class Game {
 
     // ── 무대, 이펙트, 무기
     st.cubeLight.position.set(...pose.pos);
-    st.cubeLight.color.copy(PALETTE.seam).lerp(PALETTE.hot, Math.max(charge, beamAmt * 0.7));
+    st.cubeLight.color.copy(PALETTE.seam).lerp(PALETTE.hot, Math.max(charge, beamAmt * 0.7, rage * 0.8)).lerp(PALETTE.gold, open ? open.k * 0.7 : 0);
     st.cubeLight.intensity = (120 + this.boss.pulse * 60 + charge * 400 + beamAmt * 250) * 22;
     st.floorU.uCubePos.value.set(...pose.pos);
     // 큐브가 땅에 가까울수록 바닥 빛 웅덩이가 진해져요
@@ -799,10 +900,11 @@ export class Game {
     };
     const myPos = this.stage.camera.position;
     const dist = Math.hypot(myPos.x - pose.pos[0], myPos.z - pose.pos[2]);
+    const riding = this.phys.mode === MODE.CUBE;
     if (a.kind === ACTION.SLAM) {
       fire('start', a.start, () => {
         sfx.slamCharge(pose.pos);
-        if (this.phys.mode === MODE.WORLD) this.hud.warn('충격파가 와요! 점프!', 2200);
+        if (!riding) this.hud.banner('내려찍기', '큐브 밑에서 벗어나고, 충격파는 점프로 넘으세요');
       });
       fire('impact', slamImpactAt(a), () => {
         this.fx.slamImpact(pose.pos[0], pose.pos[2]);
@@ -816,15 +918,182 @@ export class Game {
     } else if (a.kind === ACTION.BEAM) {
       fire('start', a.start, () => {
         sfx.beamCharge(a.target === this.myId, pose.pos);
-        if (a.target === this.myId) this.hud.warn('조준당했어요! 피하세요!', 2000);
+        if (a.target === this.myId) this.hud.banner('조준 광선', '나를 노려요! 빛이 고정되면 옆으로 피하세요');
       });
       fire('fire', a.start + BEAM.track + BEAM.lock, () => {
         sfx.beamFire(pose.pos);
         this.trauma = Math.min(1, this.trauma + (a.target === this.myId ? 0.6 : 0.25));
         this.boss.impact(0.25);
       });
+    } else if (a.kind === ACTION.RAIN) {
+      fire('start', a.start, () => {
+        sfx.play('slam_charge', { pos: pose.pos, ref: 140, rate: 1.4, vol: 0.7, vary: 0 });
+        if (!riding) this.hud.banner('타일 폭격', '바닥의 붉은 원 밖으로 피하세요');
+      });
+    } else if (a.kind === ACTION.SWEEP) {
+      fire('start', a.start, () => {
+        sfx.beamCharge(false, [pose.pos[0], 5, pose.pos[2]]);
+        if (!riding) this.hud.banner('회전 레이저', '바닥을 도는 레이저가 오면 점프!');
+      });
+      fire('fire', a.start + SWEEP.tele, () => {
+        sfx.beamFire([pose.pos[0], 5, pose.pos[2]]);
+        this.boss.impact(0.3);
+      });
+    } else if (a.kind === ACTION.SURGE) {
+      fire('start', a.start, () => {
+        sfx.play('beam_zap', { pos: pose.pos, ref: 140, rate: 0.6, vol: 1, vary: 0 });
+        if (riding) this.hud.banner('표면 전류', '빛나는 띠가 지나갈 때 점프하세요');
+      });
+      for (let b = 0; b < 2; b++) {
+        fire(`band${b}`, a.start + SURGE.tele + b * SURGE.gap, () => sfx.play('beam_zap', { pos: pose.pos, ref: 140, rate: 0.8, vol: 0.9, vary: 0 }));
+      }
+    } else if (a.kind === ACTION.SWARM) {
+      fire('start', a.start, () => {
+        sfx.weakAppear(pose.pos);
+        this.hud.banner('큐블릿 출현', `쫓아와서 터져요. 처치하면 보스에 +${MINION.killBonus}`, 'info');
+        const d = a.data ?? [];
+        for (let i = 1; i + 2 < d.length; i += 3) this.boss.addHit([d[i], d[i + 1], d[i + 2]], 1.6, this.time);
+      });
+      fire('spawn', a.start + SWARM.tele, () => sfx.play('grapple', { pos: pose.pos, ref: 140, rate: 0.7, vol: 1, vary: 0 }));
+    } else if (a.kind === ACTION.RAGE) {
+      fire('start', a.start, () => {
+        sfx.play('slam_charge', { pos: pose.pos, ref: 300, rate: 0.45, vol: 1.2, vary: 0 });
+        this.hud.banner('폭주', '패턴이 몰아쳐요. 버텨내면 코어가 열려요', 'danger', 3200);
+        this.trauma = Math.min(1, this.trauma + 0.5);
+        this.ca = Math.max(this.ca, 1);
+      });
+    } else if (a.kind === ACTION.CORE) {
+      fire('start', a.start, () => {
+        sfx.play('slam_charge', { pos: pose.pos, ref: 300, rate: 0.5, vol: 1.1, vary: 0 });
+        sfx.uiConfirm();
+        this.hud.banner('코어 노출!', `열린 면을 때리면 피해 ×${CORE.mul}`, 'gold', 3200);
+        this.boss.impact(0.6);
+      });
     }
-    if (this.seenActions.size > 200) this.seenActions.clear();
+    if (this.seenActions.size > 400) this.seenActions.clear();
+  }
+
+  // ─────────────────────────────────────────── 새 패턴 연출
+  private updateSweep(sn: number, pose: Pose) {
+    const list = runningActions(this.actions, sn, ACTION.SWEEP);
+    const a = list[list.length - 1];
+    if (!a) {
+      this.sweepFx.set(-1, 0, 0, 0, 0, 0, sn);
+      return;
+    }
+    const ph = sweepPhase(a, sn);
+    const el = sn - a.start;
+    const k = ph < 0 ? 0 : Math.min(1, el / 0.4, (SWEEP.tele + SWEEP.active + 0.5 - el) / 0.5);
+    const ang = sweepAngle(a, sn);
+    this.sweepFx.set(ph < 0 ? (k > 0 ? 1 : -1) : ph, ang, pose.pos[0], pose.pos[2], pose.pos[1] - CUBE_HALF, Math.max(0, k), sn);
+    // 레이저가 나한테 오기 직전에 "삑" 소리로 점프 타이밍을 알려줘요
+    if (ph === 1 && this.phys.mode !== MODE.CUBE) {
+      const f = feetWorld(this.phys, pose);
+      const r = Math.hypot(f[0] - pose.pos[0], f[2] - pose.pos[2]);
+      const th = Math.atan2(f[2] - pose.pos[2], f[0] - pose.pos[0]);
+      const dir = a.data?.[1] ?? 1;
+      let soon = Infinity;
+      for (let i = 0; i < SWEEP.arms; i++) {
+        const armA = ang + (i * Math.PI * 2) / SWEEP.arms;
+        let d = (th - armA) * dir;
+        d = ((d % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        soon = Math.min(soon, d / SWEEP.omega);
+      }
+      if (r > 4 && soon < 0.38 && sn - this.sweepCueAt > 0.8) {
+        this.sweepCueAt = sn;
+        sfx.beep();
+      }
+    }
+  }
+
+  private updateRain(sn: number, pose: Pose) {
+    const views: RainView[] = [];
+    for (const a of runningActions(this.actions, sn, ACTION.RAIN)) {
+      const list = rainImpacts(a);
+      for (let i = 0; i < list.length; i++) {
+        const im = list[i];
+        const key = `${a.id}:${i}`;
+        let rv = this.rainViews.get(key);
+        if (!rv && sn >= im.warnAt) {
+          // 큐브 표면에서 착탄점 쪽으로 가장 가까운 곳에서 타일이 떨어져 나와요
+          const l = toLocal(pose, [im.x, 0, im.z]);
+          const m = Math.max(Math.abs(l[0]), Math.abs(l[1]), Math.abs(l[2])) || 1;
+          const sl: V3 = [(l[0] / m) * CUBE_HALF, (l[1] / m) * CUBE_HALF, (l[2] / m) * CUBE_HALF];
+          rv = { key, x: im.x, z: im.z, warnAt: im.warnAt, at: im.at, from: toWorld(pose, sl) };
+          this.rainViews.set(key, rv);
+          this.boss.addHit(sl, 0.8, this.time);
+        }
+        if (!rv) continue;
+        views.push(rv);
+        const mp = RainFx_meteor(rv, sn);
+        if (mp && Math.random() < 0.7) this.fx.trail(mp);
+        if (sn >= im.at && !this.seenActions.has(`rain:${key}`)) {
+          this.seenActions.add(`rain:${key}`);
+          this.fx.rainImpact([im.x, 0.5, im.z]);
+          const d = Math.hypot(this.stage.camera.position.x - im.x, this.stage.camera.position.z - im.z);
+          sfx.play('slam_rubble', { pos: [im.x, 1, im.z], ref: 30, vol: 0.9, rate: 1.1 });
+          this.trauma = Math.min(1, this.trauma + Math.max(0, 0.45 - d / 60));
+        }
+      }
+    }
+    this.rainFx.update(views, sn);
+    if (this.rainViews.size > 200) {
+      for (const [k, v] of this.rainViews) if (sn - v.at > 5) this.rainViews.delete(k);
+    }
+  }
+
+  private updateMinions(sn: number) {
+    const t = sn - this.interpDelay;
+    const S = this.snaps;
+    const draw: { id: number; p: V3; hp: number; flash: number }[] = [];
+    if (S.length) {
+      let a = S[0];
+      let b = S[S.length - 1];
+      for (let i = 0; i < S.length - 1; i++) {
+        if (S[i].t <= t && S[i + 1].t >= t) {
+          a = S[i];
+          b = S[i + 1];
+          break;
+        }
+      }
+      const k = b.t > a.t ? Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t))) : 1;
+      for (const [id, mb] of b.minions) {
+        if (this.deadMinions.has(id)) continue;
+        const ma = a.minions.get(id);
+        const p: V3 = ma ? [ma.pos[0] + (mb.pos[0] - ma.pos[0]) * k, ma.pos[1] + (mb.pos[1] - ma.pos[1]) * k, ma.pos[2] + (mb.pos[2] - ma.pos[2]) * k] : mb.pos;
+        const fl = this.minionFlash.get(id) ?? 0;
+        draw.push({ id, p, hp: mb.hp, flash: fl });
+      }
+    }
+    for (const [id, f] of this.minionFlash) {
+      const nf = f * 0.82;
+      if (nf < 0.02) this.minionFlash.delete(id);
+      else this.minionFlash.set(id, nf);
+    }
+    this.minionDraw = draw;
+    this.minionView.set(draw, this.time);
+  }
+
+  /** 내 총알이 화면에 보이는 큐블릿에 맞는지 (서버가 최종 판정) */
+  private rayMinion(o: V3, d: V3, maxT: number): { id: number; t: number; p: V3 } | null {
+    let res: { id: number; t: number; p: V3 } | null = null;
+    const R = MINION.radius + 0.3;
+    for (const m of this.minionDraw) {
+      const oc: V3 = [m.p[0] - o[0], m.p[1] - o[1], m.p[2] - o[2]];
+      const tc = oc[0] * d[0] + oc[1] * d[1] + oc[2] * d[2];
+      if (tc < 0 || tc > maxT) continue;
+      const off2 = oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2] - tc * tc;
+      if (off2 > R * R) continue;
+      const th = tc - Math.sqrt(R * R - off2);
+      if (!res || th < res.t) res = { id: m.id, t: th, p: [o[0] + d[0] * th, o[1] + d[1] * th, o[2] + d[2] * th] };
+    }
+    return res;
+  }
+
+  /** 코어 노출 중 열린 면이면 피해 배율 */
+  private coreMul(face: number, t: number) {
+    const a = activeAction(this.actions, t);
+    return a && a.kind === ACTION.CORE && a.data?.[0] === face && coreOpen(a, t) > 0.5 ? CORE.mul : 1;
   }
 
   private targetPos(id: number, sn: number, pose: Pose): V3 | null {

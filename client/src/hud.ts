@@ -128,6 +128,27 @@ export class Hud {
     this.hurtTimer = 0.8;
   }
 
+  private bannerTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 패턴 이름을 화면 위쪽에 크게 (kind: danger 붉은색, gold 보상, info 파란색) */
+  banner(title: string, sub: string, kind: 'danger' | 'gold' | 'info' = 'danger', ms = 2400) {
+    const el = document.getElementById('banner')!;
+    el.querySelector('h3')!.textContent = title;
+    el.querySelector('p')!.textContent = sub;
+    el.className = `on ${kind}`;
+    void el.offsetWidth;
+    if (this.bannerTimer) clearTimeout(this.bannerTimer);
+    this.bannerTimer = setTimeout(() => (el.className = kind), ms);
+  }
+
+  private rageOn = false;
+  setRage(k: number) {
+    const on = k > 0.02;
+    if (on === this.rageOn) return;
+    this.rageOn = on;
+    document.getElementById('boss')!.classList.toggle('rage', on);
+    document.querySelector('#boss .name')!.textContent = on ? 'MONOCUBE · 폭주' : 'MONOCUBE';
+  }
+
   warn(text: string, ms = 1500) {
     this.el.warn.textContent = text;
     this.el.warn.classList.add('on');

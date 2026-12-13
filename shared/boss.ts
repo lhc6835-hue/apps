@@ -1,7 +1,7 @@
 // 보스 큐브의 움직임은 "서버 시각"만 알면 누구나 같은 자세를 계산할 수 있어요.
 // 그래서 서버는 패턴 이름과 시작 시각만 보내고, 실제 움직임은 각 클라이언트가 계산해요.
 
-import { BOSS_HOVER_Y, BOSS_SCALE, CUBE_HALF } from './constants';
+import { ARENA_RADIUS, BOSS_HOVER_Y, BOSS_SCALE, CUBE_HALF } from './constants';
 import {
   type Q4,
   type V3,
@@ -17,7 +17,20 @@ import {
   sub3,
 } from './math';
 
-export const ACTION = { IDLE: 0, SLAM: 1, BEAM: 2 } as const;
+export const ACTION = {
+  IDLE: 0,
+  SLAM: 1, // 내려찍기 + 충격파 (땅)
+  BEAM: 2, // 조준 광선 (땅, 한 명)
+  RAIN: 3, // 타일 폭격: 붉은 원에 타일이 떨어짐 (땅)
+  SWEEP: 4, // 회전 레이저: 바닥을 도는 레이저 줄넘기 (땅)
+  SURGE: 5, // 표면 전류: 큐브 표면을 훑는 전류 띠 (올라탄 사람)
+  SWARM: 6, // 큐블릿 소환: 쫓아와서 자폭하는 작은 큐브들
+  CORE: 7, // 코어 노출: 한 면이 열리고 그 면 피해 ×4
+  RAGE: 8, // 폭주: 붉어지며 패턴이 겹쳐서 빠르게
+} as const;
+
+/** 큐브 자세(위치/회전)를 바꾸는 패턴. 동시에 하나만 진행돼요 */
+export const POSE_KINDS: readonly number[] = [ACTION.SLAM, ACTION.BEAM, ACTION.CORE];
 
 export interface BossAction {
   id: number;
@@ -25,6 +38,8 @@ export interface BossAction {
   start: number; // 서버 시각
   target: number; // BEAM: 대상 플레이어 id
   dir: V3 | null; // BEAM: 고정된 발사 방향 (lock 이후)
+  /** 패턴별 추가 정보 (RAIN: [x,z,지연]..., SWEEP: [시작각, 방향], SURGE: [축,부호,축,부호], SWARM: [마리수], CORE: [면]) */
+  data?: number[];
 }
 
 // 거대한 질량이라 천천히 떠올랐다가, 떨어질 땐 순식간에
@@ -49,15 +64,138 @@ export const BEAM = {
 };
 export const BEAM_TOTAL = BEAM.track + BEAM.lock + BEAM.fire;
 
-export const actionDuration = (a: BossAction) =>
-  a.kind === ACTION.SLAM ? SLAM_TOTAL : a.kind === ACTION.BEAM ? BEAM_TOTAL : 0;
+// ── 타일 폭격: 지연 시간마다 하나씩, 경고 원이 뜨고 tele초 뒤 떨어져요
+export const RAIN = { tele: 1.7, radius: 8, count: 14, spread: 2.4 };
+export interface RainImpact {
+  x: number;
+  z: number;
+  /** 경고가 뜨는 시각 (= 타일이 큐브에서 날아오르는 시각) */
+  warnAt: number;
+  /** 떨어지는 시각 */
+  at: number;
+}
+export function rainImpacts(a: BossAction): RainImpact[] {
+  const d = a.data ?? [];
+  const out: RainImpact[] = [];
+  for (let i = 0; i + 2 < d.length; i += 3) {
+    const warnAt = a.start + d[i + 2];
+    out.push({ x: d[i], z: d[i + 1], warnAt, at: warnAt + RAIN.tele });
+  }
+  return out;
+}
+const rainDuration = (a: BossAction) => {
+  const d = a.data ?? [];
+  let m = 0;
+  for (let i = 2; i < d.length; i += 3) m = Math.max(m, d[i]);
+  return m + RAIN.tele + 0.8;
+};
 
+// ── 회전 레이저: 큐브 아래에서 바닥을 따라 뻗은 팔 3개가 돌아요. 점프로 넘어요
+export const SWEEP = { tele: 1.8, active: 8.5, arms: 3, omega: 0.55, length: ARENA_RADIUS + 20, height: 1.0, halfWidth: 0.8 };
+export const SWEEP_TOTAL = SWEEP.tele + SWEEP.active + 0.5;
+/** 팔 0번의 각도 (나머지는 120°씩). 발사 전엔 시작각 그대로 */
+export function sweepAngle(a: BossAction, t: number): number {
+  const d = a.data ?? [0, 1];
+  const el = Math.max(0, Math.min(SWEEP.active, t - a.start - SWEEP.tele));
+  return d[0] + d[1] * SWEEP.omega * el;
+}
+/** 0: 예고 중, 1: 발사 중, -1: 끝 */
+export function sweepPhase(a: BossAction, t: number): number {
+  const el = t - a.start;
+  if (el < 0 || el > SWEEP.tele + SWEEP.active) return -1;
+  return el < SWEEP.tele ? 0 : 1;
+}
+
+// ── 표면 전류: 큐브 표면을 한쪽 끝에서 반대쪽 끝까지 훑는 띠 2개 (올라탄 사람용)
+export const SURGE = { tele: 1.0, gap: 2.4, sweep: 3.8, halfWidth: 3.2, height: 1.1 };
+export const SURGE_TOTAL = SURGE.tele + SURGE.gap + SURGE.sweep + 0.3;
+export interface SurgeBand {
+  /** 몇 번째 띠인지 (0, 1) */
+  idx: number;
+  axis: number;
+  pos: number;
+  /** 0~1: 띠가 지나가는 중 */
+  live: boolean;
+}
+export function surgeBands(a: BossAction, t: number): SurgeBand[] {
+  const d = a.data ?? [0, 1, 2, -1];
+  const out: SurgeBand[] = [];
+  for (let b = 0; b < 2; b++) {
+    const t0 = a.start + SURGE.tele + b * SURGE.gap;
+    const k = (t - t0) / SURGE.sweep;
+    if (k < 0 || k > 1) continue;
+    const ext = CUBE_HALF + SURGE.halfWidth + 1;
+    out.push({ idx: b, axis: d[b * 2], pos: d[b * 2 + 1] * (-ext + 2 * ext * k), live: true });
+  }
+  return out;
+}
+
+// ── 큐블릿 소환
+export const SWARM = { tele: 1.4, total: 2.2 };
+export const MINION = { hp: 60, speed: 19, radius: 2.0, explodeRange: 3.6, blast: 6, dmg: 18, life: 28, max: 24, killBonus: 400 };
+
+// ── 코어 노출: 한 면이 열리고 큐브가 조금 내려와요
+export const CORE = { open: 1.4, hold: 11, close: 1.4, drop: 22, mul: 4 };
+export const CORE_TOTAL = CORE.open + CORE.hold + CORE.close;
+/** 열린 정도 0~1 */
+export function coreOpen(a: BossAction, t: number): number {
+  const el = t - a.start;
+  if (el < 0 || el > CORE_TOTAL) return 0;
+  if (el < CORE.open) return easeInOut(el / CORE.open);
+  if (el < CORE.open + CORE.hold) return 1;
+  return 1 - easeInOut((el - CORE.open - CORE.hold) / CORE.close);
+}
+
+// ── 폭주
+export const RAGE = { total: 30, ramp: 1.5 };
+/** 첫 폭주까지(초), 그 다음부터 폭주 사이 간격(초, +0~60 무작위) */
+export const ARENA_PATTERN = { firstRage: 75, rageEvery: 140 };
+export function rageAmount(list: readonly BossAction[], t: number): number {
+  let m = 0;
+  for (const a of list) {
+    if (a.kind !== ACTION.RAGE) continue;
+    const el = t - a.start;
+    if (el < 0 || el > RAGE.total) continue;
+    m = Math.max(m, Math.min(1, el / RAGE.ramp, (RAGE.total - el) / RAGE.ramp));
+  }
+  return m;
+}
+
+export function actionDuration(a: BossAction): number {
+  switch (a.kind) {
+    case ACTION.SLAM:
+      return SLAM_TOTAL;
+    case ACTION.BEAM:
+      return BEAM_TOTAL;
+    case ACTION.RAIN:
+      return rainDuration(a);
+    case ACTION.SWEEP:
+      return SWEEP_TOTAL;
+    case ACTION.SURGE:
+      return SURGE_TOTAL;
+    case ACTION.SWARM:
+      return SWARM.total;
+    case ACTION.CORE:
+      return CORE_TOTAL;
+    case ACTION.RAGE:
+      return RAGE.total;
+    default:
+      return 0;
+  }
+}
+
+/** 큐브 자세를 정하는 패턴 (내려찍기/광선/코어 노출) 중 지금 진행 중인 것 */
 export function activeAction(list: readonly BossAction[], t: number): BossAction | null {
   for (let i = list.length - 1; i >= 0; i--) {
     const a = list[i];
-    if (t >= a.start && t < a.start + actionDuration(a)) return a;
+    if (POSE_KINDS.includes(a.kind) && t >= a.start && t < a.start + actionDuration(a)) return a;
   }
   return null;
+}
+
+/** 지금 진행 중인 패턴 전부 */
+export function runningActions(list: readonly BossAction[], t: number, kind?: number): BossAction[] {
+  return list.filter((a) => (kind === undefined || a.kind === kind) && t >= a.start && t < a.start + actionDuration(a));
 }
 
 export interface Pose {
@@ -98,6 +236,10 @@ export function bossPose(t: number, a: BossAction | null): Pose {
       y = lerp(ground, baseY(t), k);
       tiltAmt = k;
     }
+  } else if (a && a.kind === ACTION.CORE) {
+    const k = coreOpen(a, t);
+    y = baseY(t) - CORE.drop * k;
+    tiltAmt = 1 - k;
   } else if (a && a.kind === ACTION.BEAM && a.dir) {
     const el = t - a.start - BEAM.track - BEAM.lock;
     if (el > 0 && el < BEAM.fire + 0.4) {

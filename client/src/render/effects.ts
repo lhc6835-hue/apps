@@ -515,6 +515,30 @@ export class Effects {
     if (crit) this.particles.burst(p, 24, 10, PALETTE.gold.clone().multiplyScalar(3), { spread: n, cone: 3, life: 0.7, size: 0.14 });
   }
 
+  /** 타일 폭격 착탄 */
+  rainImpact(p: V3) {
+    const hot = PALETTE.hot.clone().multiplyScalar(3);
+    this.particles.burst(p, 70, 26, hot, { spread: [0, 1, 0], cone: 2.6, life: 0.9, size: 0.5, grav: 14 });
+    this.particles.burst(p, 12, 6, new THREE.Color(1.4, 1.3, 1.2), { life: 0.16, size: 1.6 });
+    this.debris.spawn(p, [0, 1, 0], 9, 16, 0.7);
+  }
+
+  /** 날아가는 타일 꼬리 */
+  trail(p: V3) {
+    this.particles.emit(p, [(Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2], 0.5, 1.1, PALETTE.hot.clone().multiplyScalar(2.2), 2, 0);
+  }
+
+  /** 큐블릿 맞음 / 터짐 */
+  minionSpark(p: V3) {
+    this.particles.burst(p, 12, 10, PALETTE.hot.clone().multiplyScalar(2.5), { life: 0.3, size: 0.18, grav: 6 });
+  }
+  minionPop(p: V3, boom: boolean) {
+    const c = boom ? PALETTE.hot.clone().multiplyScalar(3.2) : PALETTE.seam.clone().multiplyScalar(2.6);
+    this.particles.burst(p, boom ? 90 : 55, boom ? 22 : 16, c, { life: 0.7, size: 0.3, grav: 8 });
+    this.particles.burst(p, 8, 3, new THREE.Color(1.6, 1.6, 1.6), { life: 0.14, size: boom ? 2.4 : 1.4 });
+    this.debris.spawn(p, [0, 1, 0], boom ? 8 : 6, 12, 0.45);
+  }
+
   worldHit(p: V3) {
     this.particles.burst(p, 6, 6, new THREE.Color(1.5, 1.6, 2), { spread: [0, 1, 0], life: 0.25, size: 0.18, grav: 10 });
   }

@@ -3,6 +3,7 @@
 // 겉으로는 그냥 정육면체지만 숨쉬고, 맞으면 물결치고, 힘을 모으면 움츠러들어요.
 import * as THREE from 'three';
 import { BOSS_SCALE, CUBE_HALF, FACE_N, TILE, TILE_N, faceUV } from '../../../shared/constants';
+import { SURGE } from '../../../shared/boss';
 import type { Pose } from '../../../shared/boss';
 import type { V3 } from '../../../shared/math';
 import { PALETTE } from './stage';
@@ -21,6 +22,7 @@ export class BossView {
   inner = new THREE.Group();
   private tiles: THREE.InstancedMesh;
   private coreMat: THREE.MeshBasicMaterial;
+  private coreGrid = { value: 0 };
   private edgeMat: THREE.MeshBasicMaterial;
   private hitIdx = 0;
   private squash = 0;
@@ -38,6 +40,10 @@ export class BossView {
     uHeat: { value: 0 },
     uFlash: { value: 0 },
     uDead: { value: 0 },
+    /** 표면 전류 띠 2개: (축, 위치, 반폭, 세기) */
+    uSurge: { value: [new THREE.Vector4(0, 0, 1, 0), new THREE.Vector4(0, 0, 1, 0)] },
+    /** 코어 노출: (면, 열린 정도) */
+    uOpen: { value: new THREE.Vector2(0, 0) },
     uSeam: { value: PALETTE.seam.clone() },
     uHot: { value: PALETTE.hot.clone() },
     uGold: { value: PALETTE.gold.clone() },
@@ -85,7 +91,28 @@ export class BossView {
 
     // ── 안쪽 코어: 타일 틈 사이로 빛이 새어 나와요
     this.coreMat = new THREE.MeshBasicMaterial({ color: PALETTE.seam.clone().multiplyScalar(1.4) });
-    const core = new THREE.Mesh(new THREE.BoxGeometry(2 * H - T, 2 * H - T, 2 * H - T), this.coreMat);
+    // 코어가 드러나면 통째로 빛나면 눈이 멀어요. 어두운 금속 위에 빛의 격자가 맥박치며 퍼지게
+    this.coreMat.onBeforeCompile = (sh) => {
+      sh.uniforms.uGrid = this.coreGrid;
+      sh.uniforms.uTime = this.U.uTime;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCP;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCP = position;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCP;\nuniform float uGrid;\nuniform float uTime;')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          if (uGrid > 0.001) {
+            vec3 g = abs(fract(vCP / ${f(TILE)}) - 0.5);
+            float m = min(min(max(g.x, g.y), max(g.y, g.z)), max(g.x, g.z));
+            float line = smoothstep(0.43, 0.49, m);
+            float r = length(vCP) / ${f(H)};
+            float wave = pow(0.5 + 0.5 * sin(r * 9.0 - uTime * 4.0), 6.0);
+            diffuseColor.rgb *= mix(1.0, 0.28 + line * (1.4 + wave * 1.8) + wave * 0.25, uGrid);
+          }`,
+        );
+    };    const core = new THREE.Mesh(new THREE.BoxGeometry(2 * H - T, 2 * H - T, 2 * H - T), this.coreMat);
     this.inner.add(core);
 
     // ── 모서리 12개: 멀리서도 또렷한 실루엣
@@ -130,8 +157,10 @@ export class BossView {
           uniform vec4 uWeak;
           uniform vec4 uHits[${MAX_HITS}];
           uniform float uHitAmp[${MAX_HITS}];
+          uniform vec4 uSurge[2];
+          uniform vec2 uOpen;
           varying vec2 vTUv;
-          varying float vSide, vRipple, vWeak, vBeam, vRand;
+          varying float vSide, vRipple, vWeak, vBeam, vRand, vSurge, vOpen;
           varying vec3 vLocal;`,
         )
         .replace(
@@ -166,9 +195,35 @@ export class BossView {
             // 약점 타일
             float weak = uWeak.w * step(abs(aTile.x - uWeak.x), 0.5) * step(abs(aTile.y - uWeak.y), 0.5) * step(abs(aTile.z - uWeak.z), 0.5);
             disp += weak * ${f(T)} * (0.55 + 0.2 * sin(uTime * 7.0));
+            // 표면 전류: 띠가 지나가는 줄의 타일이 솟구치며 번쩍
+            float surge = 0.0;
+            for (int k = 0; k < 2; k++) {
+              if (uSurge[k].w <= 0.0) continue;
+              float c = tc[int(uSurge[k].x + 0.5)];
+              float dd = abs(c - uSurge[k].y);
+              surge += smoothstep(uSurge[k].z * 1.4, 0.0, dd) * uSurge[k].w;
+              surge += smoothstep(uSurge[k].z * 7.0, uSurge[k].z * 1.4, dd) * uSurge[k].w * 0.18;
+            }
+            disp += surge * ${f(T * 0.9)} * (0.7 + 0.3 * sin(uTime * 50.0 + rnd * 30.0));
+            // 코어 노출: 열린 면의 타일들이 꽃잎처럼 바깥으로 벌어져요
+            float open = 0.0;
+            if (uOpen.y > 0.0 && abs(aTile.x - uOpen.x) < 0.5) {
+              vec3 fc = vec3(0.0);
+              int fa = int(uOpen.x + 0.5) / 2;
+              fc[fa] = (mod(uOpen.x, 2.0) > 0.5 ? -1.0 : 1.0) * ${f(H)};
+              vec3 lo = transpose(mat3(instanceMatrix)) * (tc - fc);
+              float l = length(lo.xy);
+              vec2 dv = l > 0.01 ? lo.xy / l : vec2(0.0);
+              float k = uOpen.y;
+              transformed.xy += dv * k * (${f(TILE * 1.7)} + l * 0.2);
+              disp += k * ${f(TILE)} * (0.4 + 1.6 * (1.0 - l / ${f(H)}));
+              open = k;
+            }
             // 격파 상태: 타일이 흩어진 채 멈춤
             disp += uDead * ${f(S * 0.7)} * (1.0 + rnd * 4.0);
             transformed.z += disp;
+            vSurge = surge;
+            vOpen = open;
             vTUv = uv;
             vSide = 1.0 - step(0.5, normal.z);
             vRipple = rip;
@@ -185,7 +240,7 @@ export class BossView {
           uniform float uTime, uCharge, uBeamAmt, uPulse, uDamage, uHeat, uFlash, uDead;
           uniform vec3 uSeam, uHot, uGold;
           varying vec2 vTUv;
-          varying float vSide, vRipple, vWeak, vBeam, vRand;
+          varying float vSide, vRipple, vWeak, vBeam, vRand, vSurge, vOpen;
           varying vec3 vLocal;
           float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
           vec3 h33(vec3 p){ return fract(sin(vec3(dot(p, vec3(127.1,311.7,74.7)), dot(p, vec3(269.5,183.3,246.1)), dot(p, vec3(113.5,271.9,124.6)))) * 43758.5453); }
@@ -224,6 +279,10 @@ export class BossView {
             em += uGold * vWeak * (1.6 + 1.2 * sin(uTime * 7.0)) * (0.6 + seam * 4.0 + vSide * 2.0);
             em += uHot * vBeam * (1.5 + 3.5 * uBeamAmt) * (0.5 + seam * 2.5 + vSide * 1.5);
             em += uHot * uCharge * (seam * 3.5 + vSide * 2.5) * (0.6 + 0.4 * sin(uTime * 30.0));
+            // 표면 전류: 하얗게 지지직
+            em += mix(uSeam, vec3(1.0), 0.5) * vSurge * (1.2 + seam * 5.0 + vSide * 3.0) * (0.6 + 0.4 * sin(uTime * 60.0 + vRand * 40.0));
+            // 열린 면: 안쪽 옆면이 금빛으로
+            em += uGold * vOpen * (vSide * 1.1 + seam * 1.2);
             // 균열: 전 세계 체력이 줄어들수록 더 넓게 퍼져요
             if (uDamage > 0.001) {
               float cd = crackDist(ls * 0.16);
@@ -259,7 +318,21 @@ export class BossView {
     this.group.quaternion.set(p.rot[0], p.rot[1], p.rot[2], p.rot[3]);
   }
 
-  update(time: number, dt: number, opts: { charge: number; beamDir: V3 | null; beamAmt: number; weak: { face: number; i: number; j: number } | null; damage: number; dead: boolean }) {
+  update(
+    time: number,
+    dt: number,
+    opts: {
+      charge: number;
+      beamDir: V3 | null;
+      beamAmt: number;
+      weak: { face: number; i: number; j: number } | null;
+      damage: number;
+      dead: boolean;
+      surge?: { axis: number; pos: number }[];
+      open?: { face: number; k: number } | null;
+      rage?: number;
+    },
+  ) {
     const U = this.U;
     U.uTime.value = time;
     const pulse = Math.pow(0.5 + 0.5 * Math.sin(time * 1.4), 3);
@@ -270,12 +343,22 @@ export class BossView {
     if (opts.weak) U.uWeak.value.set(opts.weak.face, opts.weak.i, opts.weak.j, 1);
     else U.uWeak.value.w = 0;
     U.uDamage.value = opts.damage;
-    U.uHeat.value = Math.max(Math.min(1, Math.max(0, (opts.damage - 0.7) / 0.1)), opts.charge * 0.6);
+    U.uHeat.value = Math.max(Math.min(1, Math.max(0, (opts.damage - 0.7) / 0.1)), opts.charge * 0.6, (opts.rage ?? 0) * 0.85);
+    for (let k = 0; k < 2; k++) {
+      const b = opts.surge?.[k];
+      if (b) U.uSurge.value[k].set(b.axis, b.pos, SURGE.halfWidth, 1);
+      else U.uSurge.value[k].w = 0;
+    }
+    const op = opts.open;
+    if (op) U.uOpen.value.set(op.face, op.k);
+    else U.uOpen.value.y = 0;
     U.uFlash.value *= Math.exp(-dt * 8);
     U.uDead.value += ((opts.dead ? 1 : 0) - U.uDead.value) * Math.min(1, dt * 1.5);
 
     const seam = PALETTE.seam.clone().lerp(PALETTE.hot, U.uHeat.value);
-    this.coreMat.color.copy(seam).multiplyScalar((0.8 + pulse * 0.6) * (1 - U.uDead.value * 0.8));
+    const openK = op ? op.k : 0;
+    this.coreGrid.value = openK;
+    this.coreMat.color.copy(seam).lerp(PALETTE.gold, openK * 0.75).multiplyScalar((0.8 + pulse * 0.6 + openK * 0.5) * (1 - U.uDead.value * 0.8));
     this.edgeMat.color.copy(seam).multiplyScalar(1.8 + pulse * 0.8 + opts.charge * 2.5);
 
     // 스프링으로 찌그러졌다 돌아오기

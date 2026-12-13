@@ -11,4 +11,10 @@ export interface Env {
   SEASON1_HP: string;
   INTERMISSION_SEC: string;
   SEASON_TARGET_SEC: string;
+  /** 개발용(배포엔 없음): 첫 폭주까지 걸리는 초 */
+  DEV_FIRST_RAGE?: string;
+  /** 개발용(배포엔 없음): 이 순서대로 패턴을 강제 (예: "3,4,6") */
+  DEV_PATTERNS?: string;
+  /** 개발용(배포엔 없음): 플레이어가 피해를 받지 않음 */
+  DEV_GOD?: string;
 }
