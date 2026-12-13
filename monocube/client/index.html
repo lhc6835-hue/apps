@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#05070d" />
+    <title>MONOCUBE · 모노큐브</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <canvas id="gl"></canvas>
+    <div id="dmg-layer"></div>
+    <div id="tag-layer"></div>
+
+    <!-- 전투 HUD -->
+    <div id="hud" class="hidden">
+      <div id="boss">
+        <div class="boss-top"><span id="season">SEASON 1</span><span class="name">MONOCUBE</span><span id="pct">100.000000%</span></div>
+        <div id="boss-hp">1,000,000,000</div>
+        <div id="boss-bar"><i id="boss-fill"></i><b style="left:25%"></b><b style="left:50%"></b><b style="left:75%"></b></div>
+        <div class="boss-sub"><span>전 세계 초당 피해 <em id="dps">0</em></span><span>접속 <em id="online">0</em>명</span><span>내 누적 <em id="mine">0</em></span></div>
+      </div>
+
+      <div id="xhair"><i></i><i></i><i></i><i></i><s></s></div>
+      <div id="hitmark"></div>
+      <div id="hurtdir"></div>
+      <div id="warn"></div>
+      <div id="banner"><h3></h3><p></p></div>
+      <div id="feed"></div>
+
+      <div id="me">
+        <div class="hp-row"><span class="lbl">HP</span><div id="hp-bar"><i id="hp-fill"></i></div><span id="hp-num">100</span></div>
+        <div class="cd-row">
+          <div class="cd" id="cd-dash"><i></i><span>대시 <kbd>Shift</kbd></span></div>
+          <div class="cd" id="cd-grap"><i></i><span>갈고리 <kbd>E</kbd></span></div>
+        </div>
+      </div>
+
+      <div id="weapons">
+        <div class="slot" id="slot-0"><kbd>1</kbd><div><b>펄스 라이플</b><small>원거리 · 약점 ×3</small></div></div>
+        <div class="slot" id="slot-1"><kbd>2</kbd><div><b>에너지 블레이드</b><small>근접 · 3단 콤보</small></div></div>
+      </div>
+
+      <div id="riding" class="hidden">큐브에 올라탐 · <kbd>X</kbd> 내리기</div>
+      <div id="dead" class="hidden"><h2>쓰러졌어요</h2><p><span id="respawn-sec">5</span>초 뒤 다시 들어가요</p></div>
+      <div id="paused" class="hidden"><p>화면을 클릭하면 계속해요</p></div>
+      <div id="net" class="hidden"></div>
+      <div id="defeated" class="hidden"><h1>격파</h1><p>모두의 힘으로 모노큐브를 쓰러뜨렸어요. 다음 시즌을 기다려 주세요.</p></div>
+    </div>
+
+    <div id="rotate"><div>📱↻</div><p>화면을 가로로 돌려주세요</p></div>
+
+    <!-- 시작 화면 -->
+    <div id="title">
+      <div class="title-inner">
+        <h1>MONOCUBE</h1>
+        <p class="sub">모노큐브 · 전 세계가 함께 쓰러뜨리는 단 하나의 큐브</p>
+        <div id="title-hp"><span>남은 체력</span><b id="title-hp-num">—</b></div>
+        <form id="join">
+          <input id="nick" maxlength="12" placeholder="닉네임" autocomplete="off" />
+          <button type="submit">입장</button>
+        </form>
+        <p id="join-err"></p>
+        <div class="keys touch-keys">
+          <div><kbd>왼쪽</kbd> 끌어서 이동</div>
+          <div><kbd>오른쪽</kbd> 끌어서 시점</div>
+          <div><kbd>공격</kbd> 누른 채 끌면 조준</div>
+          <div><kbd>갈고리</kbd> 큐브에 올라타기</div>
+        </div>
+        <div class="keys pc-keys">
+          <div><kbd>WASD</kbd> 이동</div>
+          <div><kbd>Space</kbd> 점프 (2단)</div>
+          <div><kbd>Shift</kbd> 대시</div>
+          <div><kbd>E</kbd> 갈고리 → 큐브에 올라타기</div>
+          <div><kbd>X</kbd> 큐브에서 내리기</div>
+          <div><kbd>좌클릭</kbd> 공격 · <kbd>우클릭</kbd> 조준</div>
+          <div><kbd>1</kbd><kbd>2</kbd> / 휠 무기 교체</div>
+          <div><kbd>F3</kbd> 네트워크 정보</div>
+        </div>
+        <div class="opts">
+          <label>그래픽 <select id="quality"><option value="high">높음</option><option value="mid">중간</option><option value="low">낮음</option></select></label>
+          <label>음악 <input id="music-vol" type="range" min="0" max="1" step="0.05" value="0.45" /></label>
+          <label>감도 <input id="sens" type="range" min="0.3" max="3" step="0.05" value="1" /></label>
+        </div>
+        <p class="credit">효과음·음악: OpenGameArt CC0 에셋</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
