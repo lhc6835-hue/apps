@@ -1,0 +1,952 @@
+// 게임 본체: 입력 → 내 캐릭터 예측 → 서버 보정, 다른 플레이어 보간, 연출.
+import * as THREE from 'three';
+import { ACTION, BEAM, type BossAction, type Pose, activeAction, bossPose, dirToLocal, dirToWorld, slamImpactAt, toWorld, SLAM } from '../../shared/boss';
+import { BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, WEAPONS, serverClock } from '../../shared/constants';
+import { type WeakTile, bladeDamage, isWeak, nextCombo, rayBoxes, rayCube, rifleDamage, tileIndex } from '../../shared/combat';
+import { type V3, dist3, norm3 } from '../../shared/math';
+import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, newPhys, step, upWorld } from '../../shared/physics';
+import { MSG, PF, type RemotePlayer, type ServerEvent, type Snapshot, WEAPON_ID, decodeSnapshot, encodeAttack, encodeInputs, quantizeInput, readMessage } from '../../shared/protocol';
+import { sfx } from './audio';
+import { Hud } from './hud';
+import { Net } from './net';
+import { Avatars } from './render/avatars';
+import { BossView } from './render/boss';
+import { Effects } from './render/effects';
+import { PALETTE, Stage } from './render/stage';
+import { SWING_TIMING, ViewModel } from './render/viewmodel';
+import { spring } from './render/spring';
+
+const v = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
+const arr = (x: THREE.Vector3): V3 => [x.x, x.y, x.z];
+const Y = new THREE.Vector3(0, 1, 0);
+const IDQ = new THREE.Quaternion();
+
+interface SnapBuf {
+  t: number;
+  players: Map<number, RemotePlayer>;
+}
+
+export class Game {
+  stage: Stage;
+  boss: BossView;
+  fx: Effects;
+  vm: ViewModel;
+  avatars: Avatars;
+  hud = new Hud();
+  net = new Net();
+
+  joined = false;
+  myId = 0;
+  names = new Map<number, string>();
+
+  // ── 예측
+  phys: Phys = newPhys([0, 0, 80]);
+  prevPhys: Phys = clonePhys(this.phys);
+  pending: InputCmd[] = [];
+  outbox: InputCmd[] = [];
+  seq = 0;
+  simT = 0;
+  acc = 0;
+  alive = true;
+  hp = 100;
+  deadAt = 0;
+
+  // ── 서버에서 받은 것
+  actions: BossAction[] = [];
+  weak: WeakTile | null = null;
+  snaps: SnapBuf[] = [];
+  global = { hp: 0, maxHp: 1, dps: 0, online: 0, season: 1, state: 0 };
+  private localDmg: { amt: number; at: number }[] = [];
+  private lastGlobalHp = -1;
+  myDamage = 0;
+
+  // ── 카메라
+  bodyQ = new THREE.Quaternion();
+  pitch = 0;
+  visDelta = new THREE.Quaternion();
+  posDelta = new THREE.Vector3();
+  private trauma = 0;
+  private fovKick = 0;
+  private kickPitch = 0;
+  private landDip = 0;
+  private landDipV = 0;
+  private bobT = 0;
+  private hitstop = 0;
+  private ca = 0;
+  private dmgFlash = 0;
+  private flash = 0;
+  sens = 1;
+  baseFov = 85;
+
+  // ── 입력
+  keys = new Set<string>();
+  private btnQueue = 0;
+  mouseDown = false;
+  rightDown = false;
+  private mdx = 0;
+  private mdy = 0;
+  slot = 0;
+  private lastFire = 0;
+  private lastSwingT = -10;
+  private combo = 0;
+  private swingHitAt = 0;
+  private swingCombo = 0;
+  private nextSwingAt = 0;
+  locked = false;
+  bot = new URLSearchParams(location.search).has('bot');
+
+  // ── 연출 상태
+  private seenActions = new Set<string>();
+  private lastBeamDir: V3 = [0, 0, 1];
+  private time = 0;
+  private titleT = 0;
+  private corrections: number[] = [];
+  private snapCount = 0;
+  private snapRate = 0;
+  private lastRateAt = 0;
+  private showNet = false;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.stage = new Stage(canvas);
+    this.boss = new BossView(this.stage.scene);
+    this.fx = new Effects(this.stage.scene, document.getElementById('dmg-layer')!);
+    this.vm = new ViewModel(this.stage.viewScene);
+    this.vm.root.visible = false;
+    this.avatars = new Avatars(this.stage.scene, document.getElementById('tag-layer')!);
+    this.bindInput(canvas);
+    this.net.onBinary = (b) => this.onBinary(b);
+    this.net.onJson = (m) => this.onEvent(m);
+    this.net.onClose = () => {
+      if (this.joined) {
+        this.hud.feed('서버와 연결이 끊겼어요. 새로고침해 주세요.', 'death');
+        this.joined = false;
+      }
+    };
+    this.hud.setSlot(0);
+  }
+
+  // ─────────────────────────────────────────── 입장
+  async join(name: string) {
+    await this.net.connect(name);
+    // 시계가 맞을 때까지 잠깐 기다려요
+    for (let i = 0; i < 40 && !this.net.synced; i++) await new Promise((r) => setTimeout(r, 50));
+    this.joined = true;
+    this.vm.root.visible = true;
+    this.hud.show(true);
+    sfx.playMusic('battle');
+  }
+
+  // ─────────────────────────────────────────── 입력
+  private bindInput(canvas: HTMLCanvasElement) {
+    const press = (code: string) => {
+      if (code === 'Space') this.btnQueue |= BTN.JUMP;
+      if (code === 'ShiftLeft' || code === 'ShiftRight') this.btnQueue |= BTN.DASH;
+      if (code === 'KeyE') this.btnQueue |= BTN.GRAPPLE;
+      if (code === 'KeyX') this.btnQueue |= BTN.RELEASE;
+      if (code === 'Digit1') this.setSlot(0);
+      if (code === 'Digit2') this.setSlot(1);
+      if (code === 'KeyQ') this.setSlot(1 - this.slot);
+      if (code === 'F3') {
+        this.showNet = !this.showNet;
+        if (!this.showNet) this.hud.setNet(null);
+      }
+    };
+    window.addEventListener('keydown', (e) => {
+      if (!this.joined) return;
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (e.code === 'Space' || e.code === 'F3' || e.code.startsWith('Shift')) e.preventDefault();
+      if (!e.repeat) press(e.code);
+      this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.mouseDown = this.rightDown = false;
+    });
+    canvas.addEventListener('mousedown', (e) => {
+      if (!this.joined) return;
+      if (!this.locked && !this.bot) {
+        canvas.requestPointerLock();
+        return;
+      }
+      if (e.button === 0) this.mouseDown = true;
+      if (e.button === 2) this.rightDown = true;
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouseDown = false;
+      if (e.button === 2) this.rightDown = false;
+    });
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('wheel', () => this.joined && this.setSlot(1 - this.slot));
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === canvas;
+      if (this.joined) this.hud.setPaused(!this.locked && !this.bot);
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!this.locked) return;
+      this.look(e.movementX, e.movementY);
+    });
+    // 봇/테스트용 조종 손잡이
+    (window as unknown as { __game: Game }).__game = this;
+    this.pressCode = press;
+  }
+  pressCode: (code: string) => void = () => {};
+
+  look(dx: number, dy: number) {
+    const s = 0.0022 * this.sens * (this.rightDown && this.slot === 0 ? 0.55 : 1);
+    this.bodyQ.multiply(new THREE.Quaternion().setFromAxisAngle(Y, -dx * s));
+    this.pitch = Math.max(-1.53, Math.min(1.53, this.pitch - dy * s));
+    this.mdx += dx;
+    this.mdy += dy;
+  }
+
+  setSlot(s: number) {
+    if (s === this.slot) return;
+    this.slot = s;
+    this.vm.setSlot(s);
+    this.hud.setSlot(s);
+    this.net.sendJson({ type: 'slot', slot: s });
+    sfx.uiClick();
+  }
+
+  // ─────────────────────────────────────────── 좌표계 도우미
+  pose(t: number): Pose {
+    return bossPose(t, activeAction(this.actions, t));
+  }
+  private frameQ(s: Phys, pose: Pose) {
+    return s.mode === MODE.CUBE ? new THREE.Quaternion(pose.rot[0], pose.rot[1], pose.rot[2], pose.rot[3]) : new THREE.Quaternion();
+  }
+  private frameUp(s: Phys) {
+    return s.mode === MODE.CUBE ? v(FACE_N[s.face]) : Y.clone();
+  }
+  /** 시선 방향 (월드) */
+  lookWorld(pose: Pose): V3 {
+    const q = this.frameQ(this.phys, pose).multiply(this.bodyQ).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.pitch));
+    return arr(new THREE.Vector3(0, 0, -1).applyQuaternion(q));
+  }
+
+  /** 모드/면이 바뀌면 카메라 방향을 새 좌표계로 옮기고, 화면은 부드럽게 돌아가게 해요 */
+  private transition(a: Phys, b: Phys, pose: Pose) {
+    if (a.mode === b.mode && (a.mode !== MODE.CUBE || a.face === b.face)) return;
+    const oldWorld = this.frameQ(a, pose).multiply(this.bodyQ);
+    if (a.mode === MODE.CUBE && b.mode === MODE.CUBE) {
+      const R = new THREE.Quaternion().setFromUnitVectors(v(FACE_N[a.face]), v(FACE_N[b.face]));
+      this.bodyQ.premultiply(R);
+    } else {
+      const local = this.frameQ(b, pose).invert().multiply(oldWorld);
+      const up = Y.clone().applyQuaternion(local);
+      local.premultiply(new THREE.Quaternion().setFromUnitVectors(up, this.frameUp(b)));
+      this.bodyQ.copy(local);
+    }
+    this.bodyQ.normalize();
+    const newWorld = this.frameQ(b, pose).multiply(this.bodyQ);
+    this.visDelta.multiply(oldWorld.multiply(newWorld.invert())).normalize();
+  }
+
+  // ─────────────────────────────────────────── 물리 틱 (60Hz, 예측)
+  private physTick() {
+    const t = this.simT;
+    const pose = this.pose(t);
+    // 몸의 위 방향이 바닥 법선과 어긋나지 않게 계속 맞춰줘요
+    const up = Y.clone().applyQuaternion(this.bodyQ);
+    this.bodyQ.premultiply(new THREE.Quaternion().setFromUnitVectors(up, this.frameUp(this.phys))).normalize();
+
+    const f = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const r = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.bodyQ);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.bodyQ);
+    const wish = fwd.multiplyScalar(f).addScaledVector(right, r);
+    if (wish.lengthSq() > 1) wish.normalize();
+
+    const inp = quantizeInput({ seq: ++this.seq, t, wish: arr(wish), look: this.lookWorld(pose), btn: this.btnQueue });
+    this.btnQueue = 0;
+    this.prevPhys = clonePhys(this.phys);
+    const ev: StepEvents = {};
+    step(this.phys, inp, activeAction(this.actions, t), ev);
+    this.transition(this.prevPhys, this.phys, pose);
+    this.onStepEvents(ev);
+    this.pending.push(inp);
+    this.outbox.push(inp);
+    if (this.outbox.length >= INPUTS_PER_PACKET) {
+      this.net.send(encodeInputs(this.outbox));
+      this.outbox = [];
+    }
+    if (this.pending.length > 300) this.pending.shift();
+  }
+
+  private onStepEvents(ev: StepEvents) {
+    if (ev.dashed) {
+      sfx.dash();
+      this.fovKick = 1;
+    }
+    if (ev.jumped) sfx.jump();
+    if (ev.landed) {
+      sfx.land(ev.landed);
+      this.landDipV -= Math.min(1, ev.landed / 25) * 3;
+      this.vm.landing(ev.landed);
+      if (ev.landed > 14) this.trauma = Math.min(1, this.trauma + 0.15);
+    }
+    if (ev.grappleFired) {
+      sfx.grapple();
+      this.vm.grapple(true);
+    }
+    if (ev.attached) {
+      sfx.attach();
+      this.trauma = Math.min(1, this.trauma + 0.2);
+    }
+  }
+
+  // ─────────────────────────────────────────── 네트워크 수신
+  private onBinary(buf: ArrayBuffer) {
+    const { type, r } = readMessage(buf);
+    if (type !== MSG.SNAPSHOT) return;
+    const s = decodeSnapshot(r);
+    this.snapCount++;
+    this.applySnapshot(s);
+  }
+
+  /**
+   * 적응형 보간 지연: 스냅샷이 '서버가 보낸 시각'보다 얼마나 늦게 도착하는지 최근 2초를 보고,
+   * 거의 모든 스냅샷(상위 95%)이 도착한 뒤를 그리도록 지연을 천천히 조절해요.
+   * 지연이 고르면 짧게(반응 빠름), 흔들리면 길게(끊김 없음).
+   */
+  private late: number[] = [];
+  interpDelay = INTERP_DELAY;
+  private interpTarget = INTERP_DELAY;
+  private trackLateness(t: number) {
+    if (!this.net.synced) return;
+    this.late.push(this.net.serverNow() - t);
+    if (this.late.length > 40) this.late.shift();
+    if (this.late.length < 10) return;
+    const sorted = [...this.late].sort((a, b) => a - b);
+    const base = sorted[0];
+    const p95 = sorted[Math.floor(sorted.length * 0.95)];
+    // 서버 틱 간격(1/20초) + 흔들림 폭 + 여유
+    this.interpTarget = Math.min(0.35, Math.max(INTERP_DELAY, 1 / SERVER_TICK_HZ + (p95 - base) + Math.max(0, base) + 0.015));
+  }
+
+  private gotFirst = false;
+  private applySnapshot(s: Snapshot) {
+    if (!this.gotFirst) {
+      this.gotFirst = true;
+      this.phys = clonePhys(s.self);
+      this.prevPhys = clonePhys(s.self);
+      this.faceCube(s.self.p);
+    }
+    // 1) 다른 플레이어 보간용 버퍼
+    const map = new Map<number, RemotePlayer>();
+    for (const p of s.players) map.set(p.id, p);
+    this.snaps.push({ t: s.t, players: map });
+    this.trackLateness(s.t);
+    while (this.snaps.length > 2 && this.snaps[1].t < s.t - 1.0) this.snaps.shift();
+
+    // 2) 전 세계 체력
+    const g = s.global.maxHp > 1 ? s.global : this.global;
+    if (g.hp !== this.lastGlobalHp) {
+      if (this.lastGlobalHp >= 0 && g.hp < this.lastGlobalHp) this.hud.bump();
+      this.lastGlobalHp = g.hp;
+      const now = performance.now() / 1000;
+      this.localDmg = this.localDmg.filter((d) => now - d.at < 1.1);
+    }
+    this.global = g;
+    this.hud.setGlobal(this.displayHp(), g.maxHp, g.dps, g.online, g.season, g.state === 1);
+
+    // 3) 살았나 죽었나
+    if (this.alive && !s.selfAlive) {
+      this.alive = false;
+      this.deadAt = performance.now() / 1000;
+      sfx.death();
+      this.trauma = 1;
+    } else if (!this.alive && s.selfAlive) {
+      this.alive = true;
+      this.faceCube(s.self.p);
+    }
+    this.hp = s.selfHp;
+    this.hud.setHp(this.hp);
+
+    // 4) 내 위치 보정 (서버 상태 + 아직 확인 안 된 입력 다시 계산)
+    const pose = this.pose(this.simT);
+    const before = v(eyeWorld(this.phys, pose));
+    const beforeState = clonePhys(this.phys);
+    this.phys = s.self;
+    this.pending = this.pending.filter((p) => p.seq > s.ack);
+    for (const p of this.pending) step(this.phys, p, activeAction(this.actions, p.t));
+    this.transition(beforeState, this.phys, pose);
+    const after = v(eyeWorld(this.phys, pose));
+    const err = before.distanceTo(after);
+    this.corrections.push(err);
+    if (this.corrections.length > 60) this.corrections.shift();
+    if (err < 5) this.posDelta.add(before.sub(after));
+    else this.posDelta.set(0, 0, 0);
+    this.prevPhys = clonePhys(this.phys);
+
+    // 5) 다른 사람의 공격이 맞은 자리
+    const bp = this.pose(serverClockNow(this));
+    for (const h of s.hits) {
+      if (h.by === this.myId) continue;
+      const wp = toWorld(bp, h.local);
+      const n = dirToWorld(bp, faceNormalOf(h.local));
+      this.fx.cubeHit(wp, n, h.crit, h.melee, false);
+      this.boss.addHit(h.local, h.melee ? 0.7 : 0.18, this.time);
+      if (h.melee || h.crit) this.fx.numbers.spawn(wp, h.dmg, h.crit, h.melee, false);
+      if (h.melee) sfx.hitCube(h.crit, true, 0, wp);
+      const shooter = map.get(h.by);
+      if (shooter && !h.melee) {
+        const from = shooter.mode === MODE.CUBE ? toWorld(bp, shooter.pos) : shooter.pos;
+        this.fx.tracers.fire([from[0], from[1] + 1.4, from[2]], wp, PALETTE.seam.clone().multiplyScalar(2), 0.04, 0.07);
+      }
+    }
+  }
+
+  private displayHp() {
+    const pend = this.localDmg.reduce((a, d) => a + d.amt, 0);
+    return Math.max(0, this.global.hp - pend);
+  }
+
+  private onEvent(m: ServerEvent) {
+    switch (m.type) {
+      case 'welcome':
+        this.myId = m.id;
+        for (const [id, n] of Object.entries(m.names)) this.names.set(Number(id), n);
+        this.actions = m.actions;
+        this.weak = m.weak;
+        this.hud.feed(`${m.arena}에 입장했어요`);
+        break;
+      case 'join':
+        this.names.set(m.id, m.name);
+        break;
+      case 'leave':
+        this.names.delete(m.id);
+        this.avatars.remove(m.id);
+        break;
+      case 'action':
+        this.actions.push(m.a);
+        if (this.actions.length > 8) this.actions.shift();
+        break;
+      case 'beamLock': {
+        const a = this.actions.find((x) => x.id === m.id);
+        if (a) a.dir = m.dir;
+        break;
+      }
+      case 'weak':
+        this.weak = m.w;
+        if (m.w) {
+          const p = this.pose(serverClockNow(this));
+          sfx.weakAppear(arr(v(p.pos)));
+        }
+        break;
+      case 'hurt':
+        sfx.hurt();
+        this.trauma = Math.min(1, this.trauma + 0.45);
+        this.dmgFlash = 1;
+        this.ca = Math.max(this.ca, 0.6);
+        if (m.from) this.hud.hurt(this.screenAngle(m.from));
+        break;
+      case 'feed':
+        this.hud.feed(m.text, m.kind);
+        break;
+      case 'respawn':
+        this.pending = [];
+        break;
+      case 'season':
+        if (m.state === 1) this.hud.warn('모노큐브 격파!', 5000);
+        else this.hud.feed(`시즌 ${m.season} 시작! 체력 ${m.maxHp.toLocaleString()}`);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private faceCube(p: V3) {
+    const d = norm3([-p[0], 0, -p[2]]);
+    this.bodyQ.setFromAxisAngle(Y, Math.atan2(-d[0], -d[2]));
+    this.pitch = 0.25;
+    this.visDelta.identity();
+    this.posDelta.set(0, 0, 0);
+  }
+
+  private screenAngle(from: V3) {
+    const cam = this.stage.camera;
+    const d = new THREE.Vector3(...from).sub(cam.position).applyQuaternion(cam.quaternion.clone().invert());
+    return Math.atan2(d.x, -d.z);
+  }
+
+  // ─────────────────────────────────────────── 공격
+  private attack(now: number, pose: Pose) {
+    if (!this.alive || this.global.state === 1) return;
+    const eye = eyeWorld(this.phys, pose);
+    const look = this.lookWorld(pose);
+    const tnow = performance.now() / 1000;
+
+    if (this.slot === 0 && this.mouseDown && tnow - this.lastFire >= WEAPONS.rifle.interval) {
+      this.lastFire = tnow;
+      const moving = Math.hypot(this.phys.v[0], this.phys.v[1], this.phys.v[2]) > 2;
+      const spread = this.rightDown ? 0.0015 : moving ? 0.014 : 0.006;
+      const dir = norm3([look[0] + (Math.random() - 0.5) * spread * 2, look[1] + (Math.random() - 0.5) * spread * 2, look[2] + (Math.random() - 0.5) * spread * 2]);
+      const ch = rayCube(pose, eye, dir, WEAPONS.rifle.range);
+      const bh = rayBoxes(eye, dir, WEAPONS.rifle.range);
+      const muzzle = this.muzzleWorld();
+      if (ch && (!bh || ch.t < bh.t)) {
+        const wp = toWorld(pose, ch.local);
+        const crit = isWeak(this.weak, ch.face, ch.i, ch.j);
+        const dmg = rifleDamage(crit);
+        this.fx.tracers.fire(muzzle, wp, PALETTE.seam.clone().multiplyScalar(3), 0.05);
+        this.fx.cubeHit(wp, dirToWorld(pose, FACE_N[ch.face]), crit, false, false);
+        this.boss.addHit(ch.local, 0.3, this.time);
+        this.fx.numbers.spawn(wp, dmg, crit, false, true);
+        this.hud.hitMarker(crit);
+        sfx.hitCube(crit, false, 0, wp);
+        this.addMyDamage(dmg);
+      } else {
+        const end: V3 = bh ? bh.point : [eye[0] + dir[0] * 200, eye[1] + dir[1] * 200, eye[2] + dir[2] * 200];
+        this.fx.tracers.fire(muzzle, end, PALETTE.seam.clone().multiplyScalar(3), 0.05);
+        if (bh) this.fx.worldHit(bh.point);
+      }
+      this.net.send(encodeAttack({ weapon: WEAPON_ID.RIFLE, combo: 0, t: now, origin: eye, dir }));
+      this.vm.fire();
+      sfx.rifle();
+      this.kickPitch += this.rightDown ? 0.004 : 0.009;
+      this.trauma = Math.min(1, this.trauma + 0.03);
+      this.hud.setSpread(6);
+    }
+
+    if (this.slot === 1 && this.mouseDown && tnow >= this.nextSwingAt && this.swingHitAt === 0) {
+      const combo = nextCombo(this.combo, this.lastSwingT, now);
+      this.combo = combo;
+      this.lastSwingT = now;
+      const tm = SWING_TIMING[combo];
+      this.swingHitAt = tnow + tm.windup + tm.slash * 0.5;
+      this.swingCombo = combo;
+      this.nextSwingAt = tnow + tm.windup + tm.slash + (combo === 2 ? 0.26 : 0.13);
+      this.vm.swing(combo);
+      sfx.swing(combo);
+    }
+    if (this.swingHitAt && tnow >= this.swingHitAt) {
+      this.swingHitAt = 0;
+      this.meleeHit(now, pose, eye, look, this.swingCombo);
+    }
+  }
+
+  private meleeHit(now: number, pose: Pose, eye: V3, look: V3, combo: number) {
+    const heavy = combo === 2;
+    let local: V3 | null = null;
+    let face = 0;
+    const ch = rayCube(pose, eye, look, WEAPONS.blade.range);
+    if (ch) {
+      local = ch.local;
+      face = ch.face;
+    } else if (this.phys.mode === MODE.CUBE) {
+      local = [...this.phys.p] as V3;
+      face = this.phys.face;
+    }
+    this.net.send(encodeAttack({ weapon: WEAPON_ID.BLADE, combo, t: now, origin: eye, dir: look }));
+    if (!local) return;
+    const [i, j] = tileIndex(face, local);
+    const crit = isWeak(this.weak, face, i, j);
+    const dmg = bladeDamage(combo, crit);
+    const wp = toWorld(pose, local);
+    this.fx.cubeHit(wp, dirToWorld(pose, FACE_N[face]), crit, true, heavy);
+    this.boss.addHit(local, heavy ? 1.0 : 0.6, this.time);
+    this.boss.U.uFlash.value = heavy ? 0.5 : 0.2;
+    this.fx.numbers.spawn(wp, dmg, crit, true, true);
+    this.hud.hitMarker(crit);
+    sfx.hitCube(crit, true, combo, wp);
+    this.hitstop = heavy ? 0.11 : 0.055;
+    this.trauma = Math.min(1, this.trauma + (heavy ? 0.55 : 0.28));
+    this.ca = Math.max(this.ca, heavy ? 1 : 0.5);
+    this.addMyDamage(dmg);
+  }
+
+  private addMyDamage(dmg: number) {
+    this.myDamage += dmg;
+    this.localDmg.push({ amt: dmg, at: performance.now() / 1000 });
+    this.hud.setMine(this.myDamage);
+  }
+
+  private muzzleWorld(): V3 {
+    const ndc = this.vm.muzzleNDC(this.stage.viewCam);
+    const cam = this.stage.camera;
+    const p = new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(cam).sub(cam.position).normalize().multiplyScalar(1.0).add(cam.position);
+    return arr(p);
+  }
+
+  // ─────────────────────────────────────────── 매 프레임
+  frame(dtReal: number) {
+    const dt = Math.min(dtReal, 0.1);
+    this.time += dt;
+    // 히트스톱: 화면 연출만 아주 잠깐 멈춰요 (물리/서버 시간은 그대로)
+    let vdt = dt;
+    if (this.hitstop > 0) {
+      this.hitstop -= dt;
+      vdt = dt * 0.04;
+    }
+
+    if (this.joined && this.net.synced) {
+      const sn = this.net.serverNow();
+      if (this.simT === 0 || Math.abs(this.simT - sn) > 0.25) {
+        this.simT = sn;
+        this.acc = 0;
+      }
+      if (this.alive) {
+        this.acc += dt;
+        let n = 0;
+        while (this.acc >= DT && n++ < 10) {
+          this.physTick();
+          this.acc -= DT;
+          this.simT += DT;
+        }
+      } else {
+        this.simT = sn;
+        this.acc = 0;
+      }
+      this.attack(sn, this.pose(sn));
+      this.renderGame(dt, vdt, sn);
+    } else {
+      this.renderTitle(dt);
+    }
+    this.mdx = this.mdy = 0;
+  }
+
+  private renderTitle(dt: number) {
+    this.titleT += dt;
+    const t = serverClock();
+    const pose = bossPose(t, null);
+    this.boss.setPose(pose);
+    this.boss.update(this.time, dt, { charge: 0, beamDir: null, beamAmt: 0, weak: null, damage: 1 - this.global.hp / Math.max(1, this.global.maxHp || 1), dead: false });
+    const a = this.titleT * 0.06 + 0.6;
+    const cam = this.stage.camera;
+    cam.position.set(Math.cos(a) * 62, 12 + Math.sin(this.titleT * 0.13) * 4, Math.sin(a) * 62);
+    cam.lookAt(0, 24, 0);
+    cam.fov = 60;
+    cam.updateProjectionMatrix();
+    this.stage.cubeLight.position.set(...pose.pos);
+    this.stage.floorU.uCubePos.value.set(...pose.pos);
+    this.stage.floorU.uCubeGlow.value = 0.8 + this.boss.pulse * 0.4;
+    this.stage.update(this.time, dt);
+    this.fx.update(dt, cam, this.stage.floorU.uWaves.value);
+    sfx.update({ pos: arr(cam.position), fwd: arr(cam.getWorldDirection(new THREE.Vector3())), up: [0, 1, 0] }, pose.pos, 0, this.boss.pulse);
+    this.stage.final.uniforms.uTime.value = this.time;
+    this.stage.render();
+  }
+
+  private renderGame(dt: number, vdt: number, sn: number) {
+    const act = activeAction(this.actions, sn);
+    const pose = bossPose(sn, act);
+    const cam = this.stage.camera;
+    const st = this.stage;
+
+    // ── 보스 패턴 연출
+    let charge = 0;
+    let beamAmt = 0;
+    let beamDirLocal: V3 | null = null;
+    let warn = 0;
+    let danger = 0;
+    this.fx.beam.set(0, [0, 0, 0], [0, 0, 1], 0, this.time);
+    for (const a of this.actions) this.actionEdges(a, sn, pose);
+    if (act && act.kind === ACTION.SLAM) {
+      charge = pose.charge;
+      const el = sn - act.start;
+      if (el < SLAM.rise + SLAM.drop) warn = Math.min(1, el / 0.4);
+    } else if (act && act.kind === ACTION.BEAM) {
+      const el = sn - act.start;
+      const center = pose.pos;
+      let dir: V3;
+      if (el < BEAM.track || !act.dir) {
+        const tp = this.targetPos(act.target, sn, pose);
+        dir = tp ? norm3([tp[0] - center[0], tp[1] - center[1], tp[2] - center[2]]) : this.lastBeamDir;
+        this.lastBeamDir = dir;
+      } else dir = act.dir;
+      const from: V3 = [center[0] + dir[0] * (CUBE_HALF + 3), center[1] + dir[1] * (CUBE_HALF + 3), center[2] + dir[2] * (CUBE_HALF + 3)];
+      beamDirLocal = dirToLocal(pose, dir);
+      if (el < BEAM.track) {
+        beamAmt = el / BEAM.track;
+        this.fx.beam.set(1, from, dir, beamAmt, this.time);
+        if (act.target === this.myId) danger = 1;
+      } else if (el < BEAM.track + BEAM.lock) {
+        beamAmt = 1;
+        this.fx.beam.set(2, from, dir, 1, this.time);
+        if (act.target === this.myId) danger = 1;
+      } else {
+        const k = (el - BEAM.track - BEAM.lock) / BEAM.fire;
+        beamAmt = 1 - Math.max(0, k - 0.6);
+        if (k < 1) this.fx.beam.set(3, from, dir, k, this.time);
+      }
+    }
+
+    this.boss.setPose(pose);
+    const dmgRatio = 1 - this.global.hp / Math.max(1, this.global.maxHp);
+    this.boss.update(this.time, vdt, { charge, beamDir: beamDirLocal, beamAmt, weak: this.weak, damage: dmgRatio, dead: this.global.state === 1 });
+
+    // ── 다른 플레이어 (100ms 과거로 보간)
+    // 보간 지연은 시간이 튀지 않게 아주 천천히 따라가요 (초당 최대 5% 빠르거나 느리게)
+    const dd = this.interpTarget - this.interpDelay;
+    this.interpDelay += Math.max(-0.05 * dt, Math.min(0.05 * dt, dd));
+    this.renderRemotes(sn - this.interpDelay, dt);
+
+    // ── 카메라
+    const alpha = this.acc / DT;
+    const ep = v(eyeWorld(this.phys, pose));
+    if (this.prevPhys.mode === this.phys.mode && this.prevPhys.face === this.phys.face) {
+      ep.lerpVectors(v(eyeWorld(this.prevPhys, pose)), ep, alpha);
+    }
+    this.posDelta.multiplyScalar(Math.exp(-dt * 12));
+    this.visDelta.slerp(IDQ, 1 - Math.exp(-dt * 9));
+    ep.add(this.posDelta);
+
+    const upW = v(upWorld(this.phys, pose));
+    const hs = Math.hypot(this.phys.v[0], this.phys.v[1], this.phys.v[2]);
+    if (this.phys.ground) this.bobT += dt * (5 + hs * 0.7);
+    const bob = this.phys.ground ? Math.sin(this.bobT) * 0.045 * Math.min(1, hs / 9) : 0;
+    [this.landDip, this.landDipV] = spring(this.landDip, this.landDipV, 120, 14, dt);
+    ep.addScaledVector(upW, bob + this.landDip * 0.25);
+
+    this.trauma = Math.max(0, this.trauma - dt * 1.6);
+    const sh = this.trauma * this.trauma;
+    const tt = this.time * 30;
+    const shakeQ = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(Math.sin(tt * 1.3) * 0.05 * sh, Math.sin(tt * 1.7 + 2) * 0.05 * sh, Math.sin(tt * 1.1 + 4) * 0.07 * sh),
+    );
+    this.kickPitch *= Math.exp(-dt * 14);
+    const q = this.visDelta.clone()
+      .multiply(this.frameQ(this.phys, pose))
+      .multiply(this.bodyQ)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.pitch + this.kickPitch))
+      .multiply(shakeQ);
+    cam.position.copy(ep);
+    cam.quaternion.copy(q);
+    this.fovKick *= Math.exp(-dt * 5);
+    const ads = this.rightDown && this.slot === 0 ? 1 : 0;
+    const targetFov = this.baseFov - ads * 30 + this.fovKick * 12 + Math.min(10, hs * 0.25);
+    cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 12);
+    cam.updateProjectionMatrix();
+
+    // ── 무대, 이펙트, 무기
+    st.cubeLight.position.set(...pose.pos);
+    st.cubeLight.color.copy(PALETTE.seam).lerp(PALETTE.hot, Math.max(charge, beamAmt * 0.7));
+    st.cubeLight.intensity = 120 + this.boss.pulse * 60 + charge * 400 + beamAmt * 250;
+    st.floorU.uCubePos.value.set(...pose.pos);
+    st.floorU.uCubeGlow.value = (0.6 + this.boss.pulse * 0.4) * Math.min(1.8, 24 / Math.max(8, pose.pos[1] - CUBE_HALF + 6));
+    st.floorU.uWarn.value = warn;
+    st.update(this.time, dt);
+    this.fx.update(vdt, cam, st.floorU.uWaves.value);
+    this.avatars.updateTags(cam);
+    this.vm.update(vdt, {
+      mdx: this.mdx,
+      mdy: this.mdy,
+      speed: hs,
+      ground: this.phys.ground,
+      ads: this.rightDown,
+      time: this.time,
+      grappling: this.phys.mode === MODE.GRAPPLE,
+      tint: PALETTE.seam,
+    });
+    if (this.phys.mode === MODE.GRAPPLE) {
+      const target = this.phys.gk === 0 ? toWorld(pose, this.phys.gp) : this.phys.gp;
+      const hand = new THREE.Vector3(-0.35, -0.3, -0.6).applyQuaternion(cam.quaternion).add(cam.position);
+      this.fx.rope.set(true, arr(hand), target, this.time);
+    } else this.fx.rope.set(false);
+
+    // ── 화면 후처리 값
+    this.ca *= Math.exp(-dt * 5);
+    this.dmgFlash *= Math.exp(-dt * 3);
+    this.flash *= Math.exp(-dt * 6);
+    const fu = st.final.uniforms;
+    fu.uTime.value = this.time;
+    fu.uCA.value = this.ca + this.fovKick * 0.25;
+    fu.uDamage.value = Math.max(this.dmgFlash, this.hp <= 30 ? 0.35 + 0.15 * Math.sin(this.time * 5) : 0);
+    fu.uDanger.value += (danger - fu.uDanger.value) * Math.min(1, dt * 8);
+    fu.uFlash.value = this.flash;
+    fu.uDesat.value += ((this.alive ? 0 : 0.85) - fu.uDesat.value) * Math.min(1, dt * 3);
+
+    // ── HUD
+    this.hud.tick(dt);
+    this.hud.setGlobal(this.displayHp(), this.global.maxHp, this.global.dps, this.global.online, this.global.season, this.global.state === 1);
+    this.hud.setCooldowns(this.phys.dashCd / PLAYER.dashCd, this.phys.gCd / PLAYER.grappleCd);
+    this.hud.setRiding(this.phys.mode === MODE.CUBE);
+    this.hud.setSpread(Math.max(0, (hs > 2 ? 5 : 0) - (this.rightDown ? 4 : 0)));
+    this.hud.setDead(!this.alive, PLAYER.respawnSec - (performance.now() / 1000 - this.deadAt));
+    if (this.showNet) this.updateNetText();
+
+    // ── 소리
+    sfx.update(
+      { pos: arr(cam.position), fwd: arr(new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion)), up: arr(new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion)) },
+      pose.pos,
+      Math.max(charge, beamAmt * 0.6, dmgRatio > 0.75 ? 0.4 : 0),
+      this.boss.pulse,
+    );
+
+    st.render();
+  }
+
+  /** 패턴의 특정 순간(시작, 착지, 발사)에 한 번씩만 일어나는 연출 */
+  private actionEdges(a: BossAction, sn: number, pose: Pose) {
+    const fire = (key: string, at: number, fn: () => void) => {
+      const k = `${a.id}:${key}`;
+      if (sn >= at && sn < at + 1.5 && !this.seenActions.has(k)) {
+        this.seenActions.add(k);
+        fn();
+      }
+    };
+    const myPos = this.stage.camera.position;
+    const dist = Math.hypot(myPos.x - pose.pos[0], myPos.z - pose.pos[2]);
+    if (a.kind === ACTION.SLAM) {
+      fire('start', a.start, () => {
+        sfx.slamCharge(pose.pos);
+        if (this.phys.mode === MODE.WORLD) this.hud.warn('충격파가 와요! 점프!', 2200);
+      });
+      fire('impact', slamImpactAt(a), () => {
+        this.fx.slamImpact(pose.pos[0], pose.pos[2]);
+        this.boss.impact(1);
+        this.boss.U.uFlash.value = 1;
+        sfx.slamImpact(dist);
+        this.trauma = Math.min(1, this.trauma + Math.max(0.35, 1 - dist / 110));
+        this.ca = Math.max(this.ca, 0.8);
+        this.flash = 0.12;
+      });
+    } else if (a.kind === ACTION.BEAM) {
+      fire('start', a.start, () => {
+        sfx.beamCharge(a.target === this.myId, pose.pos);
+        if (a.target === this.myId) this.hud.warn('조준당했어요! 피하세요!', 2000);
+      });
+      fire('fire', a.start + BEAM.track + BEAM.lock, () => {
+        sfx.beamFire(pose.pos);
+        this.trauma = Math.min(1, this.trauma + (a.target === this.myId ? 0.6 : 0.25));
+        this.boss.impact(0.25);
+      });
+    }
+    if (this.seenActions.size > 200) this.seenActions.clear();
+  }
+
+  private targetPos(id: number, sn: number, pose: Pose): V3 | null {
+    if (id === this.myId) {
+      const f = feetWorld(this.phys, pose);
+      return [f[0], f[1] + 1, f[2]];
+    }
+    const r = this.remoteAt(id, sn - this.interpDelay);
+    if (!r) return null;
+    const f = r.mode === MODE.CUBE ? toWorld(pose, r.pos) : r.pos;
+    return [f[0], f[1] + 1, f[2]];
+  }
+
+  private remoteAt(id: number, t: number): RemotePlayer | null {
+    const S = this.snaps;
+    if (!S.length) return null;
+    let a = S[0];
+    let b = S[S.length - 1];
+    for (let i = 0; i < S.length - 1; i++) {
+      if (S[i].t <= t && S[i + 1].t >= t) {
+        a = S[i];
+        b = S[i + 1];
+        break;
+      }
+    }
+    const pb = b.players.get(id);
+    const pa = a.players.get(id);
+    if (!pb) return pa ?? null;
+    // 아직 다음 스냅샷이 안 왔으면 멈추지 말고 마지막 속도로 잠깐(최대 0.12초) 이어서 움직여요
+    if (t > b.t && S.length >= 2) {
+      const p0 = S[S.length - 2].players.get(id);
+      const t0 = S[S.length - 2].t;
+      if (p0 && p0.mode === pb.mode && p0.face === pb.face && b.t > t0) {
+        const k = Math.min(t - b.t, 0.12) / (b.t - t0);
+        return { ...pb, pos: [pb.pos[0] + (pb.pos[0] - p0.pos[0]) * k, pb.pos[1] + (pb.pos[1] - p0.pos[1]) * k, pb.pos[2] + (pb.pos[2] - p0.pos[2]) * k] };
+      }
+      return pb;
+    }
+    if (!pa || pa.mode !== pb.mode || pa.face !== pb.face || b.t === a.t) return pb;
+    const k = Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t)));
+    const lerp = (x: V3, y: V3): V3 => [x[0] + (y[0] - x[0]) * k, x[1] + (y[1] - x[1]) * k, x[2] + (y[2] - x[2]) * k];
+    return { ...pb, pos: lerp(pa.pos, pb.pos), look: norm3(lerp(pa.look, pb.look)) };
+  }
+
+  private renderRemotes(t: number, dt: number) {
+    const last = this.snaps[this.snaps.length - 1];
+    if (!last) return;
+    const pose = this.pose(t);
+    const seen = new Set<number>();
+    for (const id of last.players.keys()) {
+      if (id === this.myId) continue;
+      const r = this.remoteAt(id, t);
+      if (!r) continue;
+      seen.add(id);
+      this.avatars.ensure(id, this.names.get(id) ?? `#${id}`);
+      const feet = r.mode === MODE.CUBE ? toWorld(pose, r.pos) : r.pos;
+      const up = r.mode === MODE.CUBE ? dirToWorld(pose, FACE_N[r.face]) : ([0, 1, 0] as V3);
+      this.avatars.place(id, feet, up, r.look, { alive: !!(r.flags & PF.ALIVE), melee: !!(r.flags & PF.MELEE), attacked: !!(last.players.get(id)!.flags & PF.ATTACKED), hp: r.hp }, dt);
+    }
+    for (const id of this.avatars.ids()) if (!seen.has(id)) this.avatars.remove(id);
+  }
+
+  private updateNetText() {
+    const now = performance.now() / 1000;
+    if (now - this.lastRateAt >= 1) {
+      this.snapRate = this.snapCount / (now - this.lastRateAt || 1);
+      this.snapCount = 0;
+      this.lastRateAt = now;
+    }
+    const c = this.corrections;
+    const avg = c.length ? c.reduce((a, b) => a + b, 0) / c.length : 0;
+    const mx = c.length ? Math.max(...c) : 0;
+    this.hud.setNet(
+      [
+        `핑 ${(this.net.rtt * 1000).toFixed(0)}ms`,
+        `스냅샷 ${this.snapRate.toFixed(1)}/s`,
+        `확인 대기 입력 ${this.pending.length}`,
+        `보정 평균 ${(avg * 100).toFixed(1)}cm · 최대 ${(mx * 100).toFixed(1)}cm`,
+        `받음 ${(this.net.bytesIn / 1024).toFixed(0)}KB · 보냄 ${(this.net.bytesOut / 1024).toFixed(0)}KB`,
+        `모드 ${['지면', '큐브', '갈고리'][this.phys.mode]} 면 ${this.phys.face}`,
+      ].join('\n'),
+    );
+  }
+
+  /** 테스트/봇용: 월드의 한 점을 바라보기 */
+  aimAt(target: V3) {
+    const pose = this.pose(this.simT || serverClock());
+    const eye = v(eyeWorld(this.phys, pose));
+    const dirW = v(target).sub(eye).normalize();
+    const fq = this.frameQ(this.phys, pose);
+    const d = dirW.clone().applyQuaternion(fq.clone().invert());
+    const up = this.frameUp(this.phys);
+    const flat = d.clone().addScaledVector(up, -d.dot(up)).normalize();
+    // 위 방향을 맞춘 기본 자세에서 flat 방향을 바라보게
+    const base = new THREE.Quaternion().setFromUnitVectors(Y, up);
+    const fwd0 = new THREE.Vector3(0, 0, -1).applyQuaternion(base);
+    const ang = Math.atan2(fwd0.clone().cross(flat).dot(up), fwd0.dot(flat));
+    this.bodyQ.copy(new THREE.Quaternion().setFromAxisAngle(up, ang).multiply(base));
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, d.dot(up))));
+  }
+
+  /** 테스트용: 현재 상태 요약 */
+  debugState() {
+    const c = this.corrections;
+    return {
+      id: this.myId,
+      mode: this.phys.mode,
+      face: this.phys.face,
+      p: this.phys.p,
+      hp: this.hp,
+      alive: this.alive,
+      pending: this.pending.length,
+      rtt: this.net.rtt,
+      corrAvg: c.length ? c.reduce((a, b) => a + b, 0) / c.length : 0,
+      corrMax: c.length ? Math.max(...c) : 0,
+      remotes: this.avatars.ids().length,
+      globalHp: this.global.hp,
+      myDamage: this.myDamage,
+      dist: dist3(feetWorld(this.phys, this.pose(this.simT)), [0, 0, 0]),
+    };
+  }
+}
+
+function serverClockNow(g: Game) {
+  return g.net.synced ? g.net.serverNow() : serverClock();
+}
+
+function faceNormalOf(p: V3): V3 {
+  const ax = Math.abs(p[0]);
+  const ay = Math.abs(p[1]);
+  const az = Math.abs(p[2]);
+  if (ax >= ay && ax >= az) return [Math.sign(p[0]), 0, 0];
+  if (ay >= az) return [0, Math.sign(p[1]), 0];
+  return [0, 0, Math.sign(p[2])];
+}

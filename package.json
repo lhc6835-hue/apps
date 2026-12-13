@@ -1,0 +1,33 @@
+{
+  "name": "monocube",
+  "version": "1.0.0",
+  "description": "모노큐브 - 전 세계가 함께 잡는 거대 큐브 보스 1인칭 온라인 PvE 레이드",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:client": "vite",
+    "dev:server": "wrangler dev --port 8787",
+    "build": "vite build",
+    "preview": "vite build && wrangler dev --port 8787",
+    "typecheck": "tsc -p tsconfig.json && tsc -p server/tsconfig.json",
+    "test": "tsx --test tests/*.test.ts",
+    "test:net": "node scripts/bots.mjs",
+    "deploy": "vite build && wrangler deploy"
+  },
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "playwright": "^1.63.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
+  },
+  "private": true,
+  "type": "module"
+}

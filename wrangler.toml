@@ -1,0 +1,28 @@
+name = "monocube"
+main = "server/worker.ts"
+compatibility_date = "2025-09-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[durable_objects.bindings]]
+name = "ARENA"
+class_name = "Arena"
+
+[[durable_objects.bindings]]
+name = "CORE"
+class_name = "BossCore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Arena", "BossCore"]
+
+[vars]
+# 시즌 1 보스 체력
+SEASON1_HP = "1000000000"
+# 보스 격파 후 다음 시즌까지 쉬는 시간 (초)
+INTERMISSION_SEC = "86400"
+# 다음 시즌 체력 자동 조정의 목표 기간 (초) = 10일
+SEASON_TARGET_SEC = "864000"

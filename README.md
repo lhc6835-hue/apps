@@ -1,0 +1,49 @@
+# 모노큐브 (MONOCUBE)
+
+전 세계가 함께 잡는 거대 큐브 보스, 1인칭 온라인 PvE 레이드.
+기획은 [docs/기획서.md](docs/기획서.md)에 있어요.
+
+## 실행
+
+```bash
+npm install
+npm run dev        # 서버(wrangler, 8787) + 화면(vite, 5173) 같이 실행 → http://localhost:5173
+npm run preview    # 배포와 같은 형태로 빌드해서 실행 → http://localhost:8787
+```
+
+조작: WASD 이동 · Space 점프(2단) · Shift 대시 · E 갈고리(큐브에 올라타기) · X 큐브에서 내리기 · 1/2·휠·Q 무기 교체 · 좌클릭 공격 · 우클릭 조준 · F3 네트워크 정보
+
+## 테스트
+
+```bash
+npm run typecheck
+npm test                                                   # 물리·프로토콜 단위 테스트
+npm run test:net -- --bots 4 --lag 150 --jitter 40 --secs 20   # 서버 켠 상태에서 네트워크 테스트
+```
+
+네트워크 테스트는 헤드리스 브라우저 봇 여러 명을 붙이고 인위적인 지연·흔들림을 걸어서
+내 위치 보정 크기와 다른 플레이어 움직임이 튀는지를 숫자로 보여줘요.
+게임 주소에 `?lag=150&jitter=40`을 붙이면 직접 플레이하면서도 지연을 체험할 수 있어요.
+
+## 구조
+
+| 폴더 | 내용 |
+|---|---|
+| `shared/` | 클라이언트와 서버가 같이 쓰는 코드: 물리, 보스 움직임, 명중 판정, 통신 형식 |
+| `server/` | Cloudflare Worker와 Durable Object (`Arena` 경기장, `BossCore` 전 세계 체력·시즌) |
+| `client/` | Three.js 게임 화면, HUD, 사운드 |
+| `scripts/` | 개발 서버 실행, 네트워크 봇 테스트 |
+| `tests/` | 단위 테스트 |
+
+## 배포
+
+```bash
+npx wrangler login   # 또는 CLOUDFLARE_API_TOKEN 환경 변수
+npm run deploy
+```
+
+서버 설정(`wrangler.toml`의 vars): `SEASON1_HP` 시즌 1 체력, `INTERMISSION_SEC` 시즌 사이 쉬는 시간, `SEASON_TARGET_SEC` 시즌 목표 길이.
+
+## 사운드 출처
+
+모든 효과음과 음악은 OpenGameArt의 CC0(퍼블릭 도메인) 에셋이에요. 자세한 출처는 [client/public/audio/CREDITS.md](client/public/audio/CREDITS.md)에 있어요.
