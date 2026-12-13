@@ -45,7 +45,7 @@ export class BossView {
     // ── 타일
     const geo = new THREE.BoxGeometry(TILE * 0.955, TILE * 0.955, 1.6);
     geo.translate(0, 0, -0.8); // 윗면이 z=0
-    const mat = new THREE.MeshStandardMaterial({ color: 0xa3adbb, roughness: 0.34, metalness: 0.35 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xa3adbb, roughness: 0.5, metalness: 0.3 });
     this.patchTileMaterial(mat);
     const count = 6 * TILE_N * TILE_N;
     const mesh = new THREE.InstancedMesh(geo, mat, count);
@@ -85,6 +85,15 @@ export class BossView {
 
     // ── 모서리 12개: 멀리서도 또렷한 실루엣
     this.edgeMat = new THREE.MeshBasicMaterial({ color: PALETTE.seam.clone().multiplyScalar(3.5) });
+    // 멀리서는 또렷한 실루엣, 올라타서 바로 앞에 있을 땐 눈부시지 않게 어둡게
+    this.edgeMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vEdgeD;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvEdgeD = -mvPosition.z;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vEdgeD;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.12, 1.0, smoothstep(3.0, 40.0, vEdgeD));');
+    };
     const t = 0.22;
     for (let a = 0; a < 3; a++) {
       for (const s1 of [-1, 1]) {

@@ -115,7 +115,7 @@ export class ViewModel {
     B.add(hilt);
     B.add(box(0.14, 0.025, 0.05, metal2, 0, 0.07, 0));
     B.add(box(0.15, 0.008, 0.055, glow(2.2), 0, 0.084, 0));
-    const bladeCore = box(0.014, 0.95, 0.026, glow(2.2), 0, 0.56, 0);
+    const bladeCore = box(0.014, 0.95, 0.026, glow(1.5), 0, 0.56, 0);
     B.add(bladeCore);
     this.bladeGlow = new THREE.MeshBasicMaterial({ color: PALETTE.seam.clone().multiplyScalar(1.0), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false });
     B.add(box(0.034, 1.0, 0.05, this.bladeGlow, 0, 0.57, 0));
