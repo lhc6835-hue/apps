@@ -379,6 +379,8 @@ export class Arena extends DurableObject<Env> {
       for (const p of this.players.values()) {
         const key = `${a.id}:${p.id}`;
         if (!p.alive || this.beamHit.has(key)) continue;
+        // 큐브에 올라탄 사람은 광선이 안 닿아요 (광선은 표면에서 바깥으로 나가요)
+        if (p.phys.mode === MODE.CUBE) continue;
         const f = feetWorld(p.phys, pose);
         const c: V3 = [f[0], f[1] + 0.9, f[2]];
         const rel = sub3(c, pose.pos);

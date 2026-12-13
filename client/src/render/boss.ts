@@ -2,13 +2,18 @@
 // 큐브를 면당 8x8 = 384개의 타일(인스턴싱)로 쪼개서, 셰이더로 타일 하나하나를 움직여요.
 // 겉으로는 그냥 정육면체지만 숨쉬고, 맞으면 물결치고, 힘을 모으면 움츠러들어요.
 import * as THREE from 'three';
-import { CUBE_HALF, FACE_N, TILE, TILE_N, faceUV } from '../../../shared/constants';
+import { BOSS_SCALE, CUBE_HALF, FACE_N, TILE, TILE_N, faceUV } from '../../../shared/constants';
 import type { Pose } from '../../../shared/boss';
 import type { V3 } from '../../../shared/math';
 import { PALETTE } from './stage';
 import { spring } from './spring';
 
 const H = CUBE_HALF;
+/** 셰이더 숫자 → GLSL 실수 문자열 */
+const f = (x: number) => x.toFixed(4);
+/** 타일 한 장 크기 배율(처음 3m 기준)과 큐브 크기 배율 */
+const T = TILE / 3;
+const S = BOSS_SCALE;
 const MAX_HITS = 16;
 
 export class BossView {
@@ -43,8 +48,8 @@ export class BossView {
     this.group.add(this.inner);
 
     // ── 타일
-    const geo = new THREE.BoxGeometry(TILE * 0.955, TILE * 0.955, 1.6);
-    geo.translate(0, 0, -0.8); // 윗면이 z=0
+    const geo = new THREE.BoxGeometry(TILE * 0.955, TILE * 0.955, 1.6 * T);
+    geo.translate(0, 0, -0.8 * T); // 윗면이 z=0
     const mat = new THREE.MeshStandardMaterial({ color: 0xa3adbb, roughness: 0.5, metalness: 0.3 });
     this.patchTileMaterial(mat);
     const count = 6 * TILE_N * TILE_N;
@@ -80,7 +85,7 @@ export class BossView {
 
     // ── 안쪽 코어: 타일 틈 사이로 빛이 새어 나와요
     this.coreMat = new THREE.MeshBasicMaterial({ color: PALETTE.seam.clone().multiplyScalar(1.4) });
-    const core = new THREE.Mesh(new THREE.BoxGeometry(2 * H - 1.0, 2 * H - 1.0, 2 * H - 1.0), this.coreMat);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(2 * H - T, 2 * H - T, 2 * H - T), this.coreMat);
     this.inner.add(core);
 
     // ── 모서리 12개: 멀리서도 또렷한 실루엣
@@ -92,9 +97,9 @@ export class BossView {
         .replace('#include <project_vertex>', '#include <project_vertex>\nvEdgeD = -mvPosition.z;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vEdgeD;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.12, 1.0, smoothstep(3.0, 40.0, vEdgeD));');
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.12, 1.0, smoothstep(4.0, 160.0, vEdgeD));');
     };
-    const t = 0.22;
+    const t = 0.22 * T * 1.5;
     for (let a = 0; a < 3; a++) {
       for (const s1 of [-1, 1]) {
         for (const s2 of [-1, 1]) {
@@ -138,31 +143,31 @@ export class BossView {
             float disp = 0.0;
             // 숨쉬기: 면 중심에서 모서리로 퍼지는 느린 파동
             float lc = length(tc);
-            disp += (0.09 + 0.06 * uPulse) * sin(uTime * 1.4 - lc * 0.32);
+            disp += (0.09 + 0.06 * uPulse) * ${f(T)} * sin(uTime * 1.4 - lc * ${f(0.64 / S)});
             // 드문드문 타일이 툭 튀어나왔다 들어감 (살아 있는 느낌)
-            disp += 0.5 * pow(max(0.0, sin(uTime * 0.55 + rnd * 61.0)), 40.0);
+            disp += ${f(0.5 * T)} * pow(max(0.0, sin(uTime * 0.55 + rnd * 61.0)), 40.0);
             // 피격 물결
             float rip = 0.0;
             for (int k = 0; k < ${MAX_HITS}; k++) {
               float age = uTime - uHits[k].w;
               if (age < 0.0 || age > 2.5) continue;
               float d = distance(tc, uHits[k].xyz);
-              float w = exp(-pow((d - age * 26.0) / 2.4, 2.0)) * exp(-age * 2.0) * uHitAmp[k];
+              float w = exp(-pow((d - age * ${f(26 * S * 0.7)}) / ${f(2.4 * T * 1.5)}, 2.0)) * exp(-age * 2.0) * uHitAmp[k];
               rip += w;
-              disp += min(w * 0.5, 0.4);
-              disp -= min(uHitAmp[k], 1.0) * 0.35 * exp(-age * 9.0) * smoothstep(3.2, 0.0, d);
+              disp += min(w * ${f(0.5 * T)}, ${f(0.4 * T)});
+              disp -= min(uHitAmp[k], 1.0) * ${f(0.35 * T)} * exp(-age * 9.0) * smoothstep(${f(3.2 * T)}, 0.0, d);
             }
             // 내려찍기 힘 모으기: 움츠러들며 떨림
-            disp -= uCharge * 0.4;
-            disp += uCharge * 0.13 * sin(uTime * 63.0 + rnd * 20.0);
+            disp -= uCharge * ${f(0.4 * T)};
+            disp += uCharge * ${f(0.13 * T)} * sin(uTime * 63.0 + rnd * 20.0);
             // 레이저 포신
             float beam = smoothstep(0.935, 0.995, dot(normalize(tc), uBeamDir)) * uBeamAmt;
-            disp += beam * 3.4;
+            disp += beam * ${f(3.4 * T * 2)};
             // 약점 타일
             float weak = uWeak.w * step(abs(aTile.x - uWeak.x), 0.5) * step(abs(aTile.y - uWeak.y), 0.5) * step(abs(aTile.z - uWeak.z), 0.5);
-            disp += weak * (0.55 + 0.2 * sin(uTime * 7.0));
+            disp += weak * ${f(T)} * (0.55 + 0.2 * sin(uTime * 7.0));
             // 격파 상태: 타일이 흩어진 채 멈춤
-            disp += uDead * (1.0 + rnd * 4.0);
+            disp += uDead * ${f(S * 0.7)} * (1.0 + rnd * 4.0);
             transformed.z += disp;
             vTUv = uv;
             vSide = 1.0 - step(0.5, normal.z);
@@ -204,10 +209,13 @@ export class BossView {
             float e = min(min(vTUv.x, 1.0 - vTUv.x), min(vTUv.y, 1.0 - vTUv.y));
             float top = 1.0 - vSide;
             float seam = smoothstep(0.05, 0.0, e) * top;
-            float flow = 0.5 + 0.5 * sin(dot(vLocal, vec3(0.37, 0.29, 0.21)) * 0.9 - uTime * 2.4);
-            float flow2 = pow(0.5 + 0.5 * sin(dot(vLocal, vec3(-0.21, 0.33, 0.27)) * 0.45 + uTime * 1.3), 8.0);
+            vec3 ls = vLocal * ${f(2 / S)};
+            float flow = 0.5 + 0.5 * sin(dot(ls, vec3(0.37, 0.29, 0.21)) * 0.9 - uTime * 2.4);
+            float flow2 = pow(0.5 + 0.5 * sin(dot(ls, vec3(-0.21, 0.33, 0.27)) * 0.45 + uTime * 1.3), 8.0);
             vec3 seamCol = mix(uSeam, uHot, uHeat);
-            vec3 em = seamCol * seam * (0.3 + 0.8 * flow + 1.8 * flow2) * (0.7 + 0.6 * uPulse);
+            // 멀리서는 틈 빛을 낮춰서 격자가 아니라 묵직한 한 덩어리로 보이게
+            float far = smoothstep(60.0, 260.0, length(vViewPosition));
+            vec3 em = seamCol * seam * (0.3 + 0.8 * flow + 1.8 * flow2) * (0.7 + 0.6 * uPulse) * mix(1.0, 0.45, far);
             em += seamCol * vSide * (0.35 + 0.6 * flow);
             em += seamCol * vRipple * (seam * 3.0 + 0.08);
             // 눈앞(1~2m)에서는 발광을 줄여서 화면이 하얗게 덮이지 않게
@@ -218,8 +226,8 @@ export class BossView {
             em += uHot * uCharge * (seam * 3.5 + vSide * 2.5) * (0.6 + 0.4 * sin(uTime * 30.0));
             // 균열: 전 세계 체력이 줄어들수록 더 넓게 퍼져요
             if (uDamage > 0.001) {
-              float cd = crackDist(vLocal * 0.16);
-              float spread = h3(floor(vLocal * 0.05));
+              float cd = crackDist(ls * 0.16);
+              float spread = h3(floor(ls * 0.05));
               float mask = step(spread, uDamage * 1.15);
               em += uHot * smoothstep(0.07, 0.0, cd) * mask * top * (2.2 + 1.5 * flow);
             }

@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ARENA_RADIUS } from '../../../shared/constants';
+import { ARENA_RADIUS, BOSS_SCALE, CUBE_HALF } from '../../../shared/constants';
 import { BOXES } from '../../../shared/map';
 
 const NO_RENDER = new URLSearchParams(location.search).has('norender');
@@ -102,7 +102,7 @@ export class Stage {
     r.shadowMap.type = THREE.PCFShadowMap;
     this.renderer = r;
 
-    this.camera = new THREE.PerspectiveCamera(85, window.innerWidth / window.innerHeight, 0.05, 1500);
+    this.camera = new THREE.PerspectiveCamera(85, window.innerWidth / window.innerHeight, 0.05, 3200);
     this.viewCam = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.01, 10);
 
     const pmrem = new THREE.PMREMGenerator(r);
@@ -113,21 +113,21 @@ export class Stage {
     this.viewScene.environmentIntensity = 0.18;
 
     this.scene.background = PALETTE.bg.clone();
-    this.scene.fog = new THREE.FogExp2(0x070a12, 0.0048);
+    this.scene.fog = new THREE.FogExp2(0x070a12, 0.0017);
 
     // 조명
     this.scene.add(new THREE.HemisphereLight(0x3a5a99, 0x040506, 0.5));
     const sun = new THREE.DirectionalLight(0xb8c8ff, 1.1);
-    sun.position.set(-60, 120, 40);
+    sun.position.set(-260, 520, 170);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(4096, 4096);
     const sc = sun.shadow.camera;
-    sc.left = -110; sc.right = 110; sc.top = 110; sc.bottom = -110; sc.near = 10; sc.far = 300;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.4;
+    sc.left = -330; sc.right = 330; sc.top = 330; sc.bottom = -330; sc.near = 50; sc.far = 1200;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.8;
     this.scene.add(sun, sun.target);
     this.sun = sun;
-    this.cubeLight = new THREE.PointLight(PALETTE.seam, 150, 110, 2);
+    this.cubeLight = new THREE.PointLight(PALETTE.seam, 3000, 650, 2);
     this.scene.add(this.cubeLight);
 
     const vl = new THREE.DirectionalLight(0xffffff, 1.1);
@@ -180,7 +180,7 @@ export class Stage {
   }
 
   private buildSky() {
-    const geo = new THREE.SphereGeometry(1200, 48, 24);
+    const geo = new THREE.SphereGeometry(2800, 48, 24);
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -226,7 +226,7 @@ export class Stage {
       const th = Math.random() * Math.PI * 2;
       const y = Math.abs(u) * 0.95 + 0.05;
       const rr = Math.sqrt(1 - y * y);
-      pos.set([Math.cos(th) * rr * 1100, y * 1100, Math.sin(th) * rr * 1100], i * 3);
+      pos.set([Math.cos(th) * rr * 2600, y * 2600, Math.sin(th) * rr * 2600], i * 3);
     }
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -238,9 +238,9 @@ export class Stage {
   }
 
   private buildFloor() {
-    const geo = new THREE.CircleGeometry(220, 160);
+    const geo = new THREE.CircleGeometry(620, 220);
     geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x0c1018, roughness: 0.32, metalness: 0.6 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0x0c1018, roughness: 0.6, metalness: 0.35 });
     const U = this.floorU;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U);
@@ -263,22 +263,24 @@ export class Stage {
           {
             vec2 p = vWPos.xz;
             float r = length(p);
-            float fade = smoothstep(150.0, 30.0, r);
-            vec3 em = uSeam * (gridLine(p, 4.0) * 0.05 + gridLine(p, 20.0) * 0.18) * fade;
-            float rq = r / 16.0;
+            float fade = smoothstep(420.0, 60.0, r);
+            vec3 em = uSeam * (gridLine(p, 4.0) * 0.04 + gridLine(p, 24.0) * 0.14 + gridLine(p, 96.0) * 0.12) * fade;
+            float rq = r / 48.0;
             float ring = 1.0 - min(abs(fract(rq - 0.5) - 0.5) / fwidth(rq), 1.0);
             em += uSeam * ring * 0.06 * fade;
             // 경기장 경계선
             em += uHot * smoothstep(1.2, 0.0, abs(r - ${ARENA_RADIUS.toFixed(1)})) * 0.9;
             // 큐브 아래 빛 웅덩이
             float dc = length(p - uCubePos.xz);
-            em += uSeam * uCubeGlow * exp(-dc * dc / (2.0 * 16.0 * 16.0)) * 0.3;
+            em += uSeam * uCubeGlow * exp(-dc * dc / (2.0 * ${(CUBE_HALF * 1.1).toFixed(1)} * ${(CUBE_HALF * 1.1).toFixed(1)})) * 0.3;
             // 내려찍기 경고: 큐브 아래 붉은 원
-            em += uHot * uWarn * smoothstep(14.0, 11.0, dc) * (0.6 + 0.4 * sin(uTime * 20.0)) * 1.5;
+            em += uHot * uWarn * smoothstep(${(CUBE_HALF * 1.2 + 4).toFixed(1)}, ${(CUBE_HALF * 1.2).toFixed(1)}, dc) * (0.6 + 0.4 * sin(uTime * 20.0)) * 1.5;
+            // 경고 원 테두리
+            em += uHot * uWarn * smoothstep(3.0, 0.0, abs(dc - ${(CUBE_HALF * 1.2 + 2).toFixed(1)})) * 2.0;
             // 충격파가 바닥을 훑고 지나감
             for (int i = 0; i < 3; i++) {
               float w = uWaves[i].y;
-              if (w > 0.001) em += mix(uHot, vec3(1.0, 0.8, 0.6), 0.3) * w * exp(-pow((dc - uWaves[i].x) / 1.7, 2.0)) * 4.0;
+              if (w > 0.001) em += mix(uHot, vec3(1.0, 0.8, 0.6), 0.3) * w * exp(-pow((dc - uWaves[i].x) / 3.2, 2.0)) * 4.0;
             }
             totalEmissiveRadiance += em;
           }`,
@@ -322,13 +324,13 @@ export class Stage {
     const lineMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0.25, 0.45, 0.8).multiplyScalar(0.9), transparent: true, opacity: 0.55 });
     for (let i = 0; i < 26; i++) {
       const a = (i / 26) * Math.PI * 2 + Math.random() * 0.2;
-      const r = 320 + Math.random() * 260;
+      const r = 800 + Math.random() * 700;
       const floating = i % 3 === 0;
-      const s = floating ? 30 + Math.random() * 40 : 24 + Math.random() * 30;
-      const h = floating ? s : 60 + Math.random() * 220;
+      const s = (floating ? 30 + Math.random() * 40 : 24 + Math.random() * 30) * 2.5;
+      const h = floating ? s : (60 + Math.random() * 220) * 2.5;
       const g = new THREE.BoxGeometry(s, h, s);
       const m = new THREE.Mesh(g, mat);
-      m.position.set(Math.cos(a) * r, floating ? 60 + Math.random() * 120 : h / 2 - 10, Math.sin(a) * r);
+      m.position.set(Math.cos(a) * r, floating ? 200 + Math.random() * 400 : h / 2 - 25, Math.sin(a) * r);
       m.rotation.y = Math.random() * Math.PI;
       if (floating) m.rotation.set(Math.random(), Math.random(), Math.random());
       const e = new THREE.LineSegments(new THREE.EdgesGeometry(g), lineMat);
@@ -340,12 +342,12 @@ export class Stage {
   }
 
   private buildDust() {
-    const n = 1400;
+    const n = 4000;
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * 110;
-      pos.set([Math.cos(a) * r, Math.random() * 60, Math.sin(a) * r], i * 3);
+      const r = Math.sqrt(Math.random()) * 320;
+      pos.set([Math.cos(a) * r, Math.random() * 60 * BOSS_SCALE * 0.6, Math.sin(a) * r], i * 3);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));

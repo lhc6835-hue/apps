@@ -1,7 +1,7 @@
 // 보스 큐브의 움직임은 "서버 시각"만 알면 누구나 같은 자세를 계산할 수 있어요.
 // 그래서 서버는 패턴 이름과 시작 시각만 보내고, 실제 움직임은 각 클라이언트가 계산해요.
 
-import { BOSS_HOVER_Y, CUBE_HALF } from './constants';
+import { BOSS_HOVER_Y, BOSS_SCALE, CUBE_HALF } from './constants';
 import {
   type Q4,
   type V3,
@@ -27,15 +27,16 @@ export interface BossAction {
   dir: V3 | null; // BEAM: 고정된 발사 방향 (lock 이후)
 }
 
+// 거대한 질량이라 천천히 떠올랐다가, 떨어질 땐 순식간에
 export const SLAM = {
-  rise: 1.15, // 떠오르며 힘 모으기
-  drop: 0.3, // 떨어지기
-  rest: 2.4, // 바닥에 박혀 있는 시간 (근접 공격 기회)
-  recover: 1.5,
-  peakY: 34,
-  waveSpeed: 52,
-  waveLife: 1.4,
-  waveWidth: 2.2,
+  rise: 2.4, // 떠오르며 힘 모으기
+  drop: 0.42, // 떨어지기
+  rest: 2.6, // 바닥에 박혀 있는 시간 (근접 공격 기회)
+  recover: 2.6,
+  peakY: BOSS_HOVER_Y + 45,
+  waveSpeed: 110,
+  waveLife: 1.9,
+  waveWidth: 3.5,
 };
 export const slamImpactAt = (a: BossAction) => a.start + SLAM.rise + SLAM.drop;
 export const SLAM_TOTAL = SLAM.rise + SLAM.drop + SLAM.rest + SLAM.recover;
@@ -44,7 +45,7 @@ export const BEAM = {
   track: 1.7, // 조준 (대상을 따라감)
   lock: 0.38, // 방향 고정, 번쩍
   fire: 0.5, // 발사
-  radius: 1.5,
+  radius: 2.5,
 };
 export const BEAM_TOTAL = BEAM.track + BEAM.lock + BEAM.fire;
 
@@ -66,7 +67,7 @@ export interface Pose {
   charge: number;
 }
 
-const baseY = (t: number) => BOSS_HOVER_Y + Math.sin(t * 0.7) * 1.0;
+const baseY = (t: number) => BOSS_HOVER_Y + Math.sin(t * 0.5) * 0.5 * BOSS_SCALE;
 
 export function bossPose(t: number, a: BossAction | null): Pose {
   let y = baseY(t);
@@ -100,14 +101,14 @@ export function bossPose(t: number, a: BossAction | null): Pose {
   } else if (a && a.kind === ACTION.BEAM && a.dir) {
     const el = t - a.start - BEAM.track - BEAM.lock;
     if (el > 0 && el < BEAM.fire + 0.4) {
-      const k = Math.exp(-el * 6) * 0.9;
+      const k = Math.exp(-el * 6) * 0.5 * BOSS_SCALE;
       recoil = [-a.dir[0] * k, -a.dir[1] * k, -a.dir[2] * k];
     }
   }
 
   const yaw = (t * 0.05) % (Math.PI * 2);
-  const tx = Math.sin(t * 0.37) * 0.035 * tiltAmt + Math.sin(t * 43) * shake;
-  const tz = Math.sin(t * 0.29 + 1) * 0.035 * tiltAmt + Math.cos(t * 39) * shake;
+  const tx = Math.sin(t * 0.37) * 0.02 * tiltAmt + Math.sin(t * 43) * shake * 0.4;
+  const tz = Math.sin(t * 0.29 + 1) * 0.02 * tiltAmt + Math.cos(t * 39) * shake * 0.4;
   const rot = qMul(qMul(qAxisAngle([0, 1, 0], yaw), qAxisAngle([1, 0, 0], tx)), qAxisAngle([0, 0, 1], tz));
   let pos: V3 = [0, y, 0];
   if (recoil) pos = add3(pos, recoil);

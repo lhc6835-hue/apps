@@ -1,6 +1,8 @@
 // 이펙트: 불꽃 파티클, 튀는 파편 큐브, 총알 궤적, 충격파, 레이저, 갈고리 줄, 데미지 숫자
 import * as THREE from 'three';
 import type { V3 } from '../../../shared/math';
+import { CUBE_HALF } from '../../../shared/constants';
+import { BEAM, SLAM } from '../../../shared/boss';
 import { PALETTE } from './stage';
 
 const tmpV = new THREE.Vector3();
@@ -305,7 +307,7 @@ class Shockwaves {
       }
       const r = w.r0 + w.t * w.speed;
       w.m.position.set(w.cx, 0, w.cz);
-      w.m.scale.set(r, 2.6 * (1 - f * 0.6), r);
+      w.m.scale.set(r, 7 * (1 - f * 0.6), r);
       w.u.uK.value = (1 - f) * (1 - f);
       if (k < out.length) out[k++].set(r, (1 - f) * (1 - f));
       return true;
@@ -330,11 +332,11 @@ class Beam {
       return g;
     };
     this.sightMat = new THREE.MeshBasicMaterial({ color: PALETTE.hot.clone().multiplyScalar(3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-    this.sight = new THREE.Mesh(cyl(0.06), this.sightMat);
+    this.sight = new THREE.Mesh(cyl(0.12), this.sightMat);
     this.coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.9, 0.85).multiplyScalar(6), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
-    this.core = new THREE.Mesh(cyl(0.55), this.coreMat);
+    this.core = new THREE.Mesh(cyl(0.55 * BEAM.radius / 1.5), this.coreMat);
     this.outer = new THREE.Mesh(
-      cyl(1.7),
+      cyl(1.7 * BEAM.radius / 1.5),
       new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
@@ -367,7 +369,7 @@ class Beam {
     this.group.visible = true;
     this.group.position.set(...from);
     this.group.quaternion.setFromUnitVectors(Z, tmpV.set(...dir).normalize());
-    const len = 260;
+    const len = 560;
     this.sight.scale.set(1, 1, len);
     this.core.scale.set(1, 1, len);
     this.outer.scale.set(1, 1, len);
@@ -518,17 +520,22 @@ export class Effects {
   }
 
   slamImpact(cx: number, cz: number) {
-    this.waves.spawn(cx, cz, 12, 52, 1.4);
+    this.waves.spawn(cx, cz, CUBE_HALF, SLAM.waveSpeed, SLAM.waveLife);
     const hot = PALETTE.hot.clone().multiplyScalar(3);
-    for (let i = 0; i < 160; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 12 + Math.random() * 2;
-      const s = 18 + Math.random() * 25;
-      this.particles.emit([cx + Math.cos(a) * r, 0.3, cz + Math.sin(a) * r], [Math.cos(a) * s, 2 + Math.random() * 8, Math.sin(a) * s], 0.8 + Math.random() * 0.6, 0.6 + Math.random() * 0.6, i % 3 ? hot : new THREE.Color(1.5, 1.5, 1.6), 2.2, 6);
+    // 거대한 바닥면 둘레 전체에서 불꽃이 튀어요 (사각형 테두리를 따라)
+    for (let i = 0; i < 520; i++) {
+      const side = i % 4;
+      const u = (Math.random() * 2 - 1) * CUBE_HALF;
+      const lx = side === 0 ? CUBE_HALF : side === 1 ? -CUBE_HALF : u;
+      const lz = side === 2 ? CUBE_HALF : side === 3 ? -CUBE_HALF : u;
+      const a = Math.atan2(lz, lx) + (Math.random() - 0.5) * 0.6;
+      const s = 30 + Math.random() * 60;
+      this.particles.emit([cx + lx, 0.5, cz + lz], [Math.cos(a) * s, 4 + Math.random() * 22, Math.sin(a) * s], 1.2 + Math.random() * 0.8, 1.2 + Math.random() * 1.4, i % 3 ? hot : new THREE.Color(1.5, 1.5, 1.6), 2.2, 9);
     }
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2;
-      this.debris.spawn([cx + Math.cos(a) * 13, 0.5, cz + Math.sin(a) * 13], [Math.cos(a), 1.2, Math.sin(a)], 3, 14, 0.7);
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      const r = CUBE_HALF * (1.05 + Math.random() * 0.25);
+      this.debris.spawn([cx + Math.cos(a) * r, 1, cz + Math.sin(a) * r], [Math.cos(a), 1.4, Math.sin(a)], 3, 26, 1.8);
     }
   }
 

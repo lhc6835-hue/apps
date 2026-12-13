@@ -1,7 +1,7 @@
 // 게임 본체: 입력 → 내 캐릭터 예측 → 서버 보정, 다른 플레이어 보간, 연출.
 import * as THREE from 'three';
 import { ACTION, BEAM, type BossAction, type Pose, activeAction, bossPose, dirToLocal, dirToWorld, slamImpactAt, toWorld, SLAM } from '../../shared/boss';
-import { BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, WEAPONS, serverClock } from '../../shared/constants';
+import { BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, WEAPONS, serverClock } from '../../shared/constants';
 import { type WeakTile, bladeDamage, isWeak, nextCombo, rayBoxes, rayCube, rifleDamage, tileIndex } from '../../shared/combat';
 import { type V3, dist3, norm3 } from '../../shared/math';
 import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, newPhys, step, upWorld } from '../../shared/physics';
@@ -622,8 +622,9 @@ export class Game {
     this.boss.update(this.time, dt, { charge: 0, beamDir: null, beamAmt: 0, weak: null, damage: 1 - this.global.hp / Math.max(1, this.global.maxHp || 1), dead: false });
     const a = this.titleT * 0.06 + 0.6;
     const cam = this.stage.camera;
-    cam.position.set(Math.cos(a) * 62, 12 + Math.sin(this.titleT * 0.13) * 4, Math.sin(a) * 62);
-    cam.lookAt(0, 24, 0);
+    // 땅에서 올려다보는 구도: 큐브가 화면을 압도하게
+    cam.position.set(Math.cos(a) * 250, 6 + Math.sin(this.titleT * 0.13) * 3, Math.sin(a) * 250);
+    cam.lookAt(0, BOSS_HOVER_Y * 0.85, 0);
     cam.fov = 60;
     cam.updateProjectionMatrix();
     this.stage.cubeLight.position.set(...pose.pos);
@@ -730,9 +731,10 @@ export class Game {
     // ── 무대, 이펙트, 무기
     st.cubeLight.position.set(...pose.pos);
     st.cubeLight.color.copy(PALETTE.seam).lerp(PALETTE.hot, Math.max(charge, beamAmt * 0.7));
-    st.cubeLight.intensity = 120 + this.boss.pulse * 60 + charge * 400 + beamAmt * 250;
+    st.cubeLight.intensity = (120 + this.boss.pulse * 60 + charge * 400 + beamAmt * 250) * 22;
     st.floorU.uCubePos.value.set(...pose.pos);
-    st.floorU.uCubeGlow.value = (0.6 + this.boss.pulse * 0.4) * Math.min(1.8, 24 / Math.max(8, pose.pos[1] - CUBE_HALF + 6));
+    // 큐브가 땅에 가까울수록 바닥 빛 웅덩이가 진해져요
+    st.floorU.uCubeGlow.value = (0.6 + this.boss.pulse * 0.4) * Math.min(1.8, 0.55 + 1.25 * (1 - Math.min(1, (pose.pos[1] - CUBE_HALF) / 30)));
     st.floorU.uWarn.value = warn;
     st.update(this.time, dt);
     this.fx.update(vdt, cam, st.floorU.uWaves.value);
@@ -807,7 +809,7 @@ export class Game {
         this.boss.impact(1);
         this.boss.U.uFlash.value = 1;
         sfx.slamImpact(dist);
-        this.trauma = Math.min(1, this.trauma + Math.max(0.35, 1 - dist / 110));
+        this.trauma = Math.min(1, this.trauma + Math.max(0.35, 1 - dist / 420));
         this.ca = Math.max(this.ca, 0.8);
         this.flash = 0.12;
       });

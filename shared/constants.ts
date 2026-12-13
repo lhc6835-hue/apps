@@ -14,10 +14,13 @@ export const TIME_EPOCH = 1_780_000_000;
 export const serverClock = () => Date.now() / 1000 - TIME_EPOCH;
 
 // ── 보스 큐브 ──────────────────────────────
-export const CUBE_HALF = 12; // 한 변 24m
-export const TILE_N = 8; // 면당 8x8 타일
+export const CUBE_HALF = 72; // 한 변 144m: 올려다보면 하늘이 반쯤 가려지는 크기
+/** 처음 만든 큐브(한 변 24m) 대비 몇 배인지. 패턴/연출 크기를 이 값에 맞춰요 */
+export const BOSS_SCALE = CUBE_HALF / 12;
+export const TILE_N = 24; // 면당 24x24 타일 (타일 한 장 6m)
 export const TILE = (CUBE_HALF * 2) / TILE_N;
-export const BOSS_HOVER_Y = 20;
+/** 큐브 중심 높이: 바닥면이 땅에서 30m 떠 있어요 */
+export const BOSS_HOVER_Y = CUBE_HALF + 30;
 
 /** 면 번호: 0:+X 1:-X 2:+Y 3:-Y 4:+Z 5:-Z */
 export const FACE_N: V3[] = [
@@ -40,7 +43,7 @@ export const faceUV = (f: number): [number, number] => {
 };
 
 // ── 경기장 ──────────────────────────────
-export const ARENA_RADIUS = 95;
+export const ARENA_RADIUS = 300;
 
 // ── 플레이어 ──────────────────────────────
 export const PLAYER = {
@@ -51,15 +54,17 @@ export const PLAYER = {
   groundAccel: 14,
   airAccel: 2.6,
   gravity: 30,
+  /** 큐브 꼭대기(약 170m)에서 떨어져도 너무 빨라지지 않게 */
+  maxFall: 48,
   jumpV: 11,
   maxJumps: 2,
   dashSpeed: 27,
   dashTime: 0.17,
   dashCd: 0.85,
-  grappleSpeed: 50,
-  grappleRange: 80,
+  grappleSpeed: 85,
+  grappleRange: 260,
   grappleCd: 1.1,
-  grappleMaxTime: 2.4,
+  grappleMaxTime: 4.2,
   maxHp: 100,
   respawnSec: 5,
 };
@@ -78,7 +83,7 @@ export const WEAPONS = {
     damage: 12,
     interval: 0.115,
     serverMinInterval: 0.095,
-    range: 220,
+    range: 480,
     critMul: 3,
   },
   blade: {

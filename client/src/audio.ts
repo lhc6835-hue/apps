@@ -15,6 +15,8 @@ type Track = 'title' | 'battle';
 
 interface PlayOpts {
   pos?: V3;
+  /** 이 거리(m)까지는 줄지 않고 들려요. 거대한 큐브 소리는 크게 */
+  ref?: number;
   vol?: number;
   rate?: number;
   /** 음높이 무작위 폭 (0.06 = ±6%) */
@@ -80,12 +82,12 @@ export class Sfx {
     return this.loading;
   }
 
-  private dest(pos?: V3): AudioNode {
+  private dest(pos?: V3, ref = 14): AudioNode {
     if (!pos) return this.sfxBus;
     const p = this.ctx!.createPanner();
     p.panningModel = 'HRTF';
     p.distanceModel = 'inverse';
-    p.refDistance = 14;
+    p.refDistance = ref;
     p.rolloffFactor = 0.8;
     p.positionX.value = pos[0];
     p.positionY.value = pos[1];
@@ -104,7 +106,7 @@ export class Sfx {
     src.playbackRate.value = (o.rate ?? 1) * (1 + (Math.random() * 2 - 1) * vary);
     const g = ctx.createGain();
     g.gain.value = o.vol ?? 1;
-    src.connect(g).connect(this.dest(o.pos));
+    src.connect(g).connect(this.dest(o.pos, o.ref));
     src.start(ctx.currentTime + (o.delay ?? 0));
   }
 
@@ -164,8 +166,8 @@ export class Sfx {
     const panner = ctx.createPanner();
     panner.panningModel = 'equalpower';
     panner.distanceModel = 'linear';
-    panner.refDistance = 14;
-    panner.maxDistance = 240;
+    panner.refDistance = 90;
+    panner.maxDistance = 700;
     panner.rolloffFactor = 0.8;
     src.connect(filter).connect(gain).connect(panner).connect(this.sfxBus);
     src.start();
@@ -242,7 +244,7 @@ export class Sfx {
     this.play('death', { vol: 0.9, vary: 0 });
   }
   weakAppear(pos?: V3) {
-    this.play('weak', { pos, vol: 0.7, vary: 0 });
+    this.play('weak', { pos, ref: 80, vol: 0.7, vary: 0 });
   }
   beep() {
     this.play('lock_beep', { vol: 0.5, vary: 0 });
@@ -256,22 +258,22 @@ export class Sfx {
 
   // ───────── 보스
   slamCharge(pos: V3) {
-    this.play('slam_charge', { pos, vol: 1, rate: 0.7, vary: 0 });
+    this.play('slam_charge', { pos, ref: 140, vol: 1, rate: 0.6, vary: 0 });
   }
   slamImpact(dist: number) {
-    const k = Math.max(0.3, 1 - dist / 150);
+    const k = Math.max(0.35, 1 - dist / 500);
     this.play('slam_impact', { vol: 1.2 * k, rate: 0.75, vary: 0 });
     this.play('slam_rubble', { vol: 0.9 * k, rate: 0.7, delay: 0.05 });
     this.play('debris', { vol: 0.5 * k, delay: 0.35 });
     this.duck(0.35, 1.2);
   }
   beamCharge(onMe: boolean, pos: V3) {
-    this.play('beam_charge', { pos: onMe ? undefined : pos, vol: onMe ? 0.8 : 0.6, rate: 0.9, vary: 0 });
+    this.play('beam_charge', { pos: onMe ? undefined : pos, ref: 140, vol: onMe ? 0.8 : 0.6, rate: 0.9, vary: 0 });
     if (onMe) for (let i = 0; i < 6; i++) this.play('lock_beep', { vol: 0.45, vary: 0, rate: 1 + i * 0.06, delay: i * 0.26 });
   }
   beamFire(pos: V3) {
-    this.play('beam_fire', { pos, vol: 1.1, rate: 0.8, vary: 0 });
-    this.play('beam_zap', { pos, vol: 0.8, rate: 0.9, vary: 0 });
+    this.play('beam_fire', { pos, ref: 140, vol: 1.1, rate: 0.8, vary: 0 });
+    this.play('beam_zap', { pos, ref: 140, vol: 0.8, rate: 0.9, vary: 0 });
     this.duck(0.5, 0.6);
   }
 }

@@ -60,9 +60,9 @@ class Reader {
 
 const q8 = (x: number) => Math.max(-127, Math.min(127, Math.round(x * 127)));
 const q16u = (x: number) => Math.max(-32767, Math.min(32767, Math.round(x * 32767)));
-const POS_SCALE = 256; // 월드 좌표 1/256m 단위 (±128m)
+const POS_SCALE = 100; // 월드 좌표 1cm 단위 (±327m)
 const qpos = (x: number) => Math.max(-32767, Math.min(32767, Math.round(x * POS_SCALE)));
-const LOCAL_SCALE = 2000; // 큐브 로컬 좌표 (±16m)
+const LOCAL_SCALE = 400; // 큐브 로컬 좌표 2.5mm 단위 (±81m)
 
 // ───────────── 클라이언트 → 서버: 입력 묶음
 export function encodeInputs(list: InputCmd[]): Uint8Array<ArrayBuffer> {

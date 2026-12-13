@@ -64,7 +64,7 @@ test('큐브 윗면을 계속 걸어가면 옆면으로 넘어가고, 다시 돌
   let seq = 0;
   let wrapped = false;
   let after = 0;
-  for (let i = 0; i < 400 && after < 30; i++) {
+  for (let i = 0; i < 3000 && after < 30; i++) {
     const n = FACE_N[s.face];
     // 항상 "현재 면에서 +X 쪽 또는 아래(-Y)로" 걷기
     let wish: V3 = s.face === FACE_TOP ? [1, 0, 0] : [0, -1, 0];
@@ -78,7 +78,7 @@ test('큐브 윗면을 계속 걸어가면 옆면으로 넘어가고, 다시 돌
   assert.equal(s.face, 0);
   assert.ok(Math.abs(s.p[0] - CUBE_HALF) < 0.05, '+X 면 위');
   // 거꾸로 걸어서 윗면으로 복귀
-  for (let i = 0; i < 400 && (s.face as number) !== FACE_TOP; i++) {
+  for (let i = 0; i < 3000 && (s.face as number) !== FACE_TOP; i++) {
     const wish: V3 = s.face === 0 ? [0, 1, 0] : [-1, 0, 0];
     step(s, mk(++seq, wish), null);
   }

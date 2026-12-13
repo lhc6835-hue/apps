@@ -116,8 +116,8 @@ for (let i = 0; i < pages.length; i++) {
 }
 console.table(rows);
 
-// 다른 플레이어 움직임의 매끄러움: 보간된 위치의 속도가 게임에서 낼 수 있는 최고 속도(대시 27m/s)를
-// 크게 넘으면 '순간이동처럼 튄 것'으로 셉니다. 부활로 인한 이동은 빼요.
+// 다른 플레이어 움직임의 매끄러움: 보간된 위치의 속도가 게임에서 낼 수 있는 최고 속도(갈고리 85m/s)를
+// 크게 넘으면(100m/s 이상) '순간이동처럼 튄 것'으로 셉니다. 부활로 인한 이동은 빼요.
 const track = await pages[0].evaluate(() => window.__track);
 let jumps = 0;
 let maxSpeed = 0;
@@ -129,12 +129,12 @@ for (let i = 1; i < track.length; i++) {
   if (dt <= 0) continue;
   const v = Math.hypot(b[1] - a[1], b[2] - a[2], b[3] - a[3]) / dt;
   maxSpeed = Math.max(maxSpeed, v);
-  if (v > 60) {
+  if (v > 100) {
     jumps++;
     if (process.env.DEBUG && jumps < 15) console.log('튐', v.toFixed(0), JSON.stringify(a.slice(5)), JSON.stringify(b.slice(5)), (dt * 1000).toFixed(0) + 'ms');
   }
 }
 console.log(
-  `관찰 샘플 ${track.length}개 · 보간된 최고 속도 ${maxSpeed.toFixed(1)}m/s (갈고리 최고 50m/s) · 순간이동처럼 튄 횟수 ${jumps}`,
+  `관찰 샘플 ${track.length}개 · 보간된 최고 속도 ${maxSpeed.toFixed(1)}m/s (갈고리 최고 85m/s) · 순간이동처럼 튄 횟수 ${jumps}`,
 );
 await browser.close();

@@ -248,7 +248,7 @@ function stepWorld(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
     }
   }
 
-  if (s.dashT <= 0) s.v[1] -= PLAYER.gravity * DT;
+  if (s.dashT <= 0) s.v[1] = Math.max(-PLAYER.maxFall, s.v[1] - PLAYER.gravity * DT);
   const fallSpeed = -s.v[1];
   s.p = madd3(s.p, s.v, DT);
   s.ground = false;
@@ -479,7 +479,7 @@ function stepCube(s: Phys, inp: InputCmd, pose: Pose, ev: StepEvents) {
     const r = Math.hypot(s.p[0], s.p[2]) || 1;
     const out: V3 = [(s.p[0] / r) * (H + 1.5), 0, (s.p[2] / r) * (H + 1.5)];
     s.p = out;
-    s.v = [s.p[0] * 0.5, 6, s.p[2] * 0.5];
+    s.v = [(s.p[0] / r) * 14, 6, (s.p[2] / r) * 14];
     ev.crushed = true;
     ev.detached = true;
   }
