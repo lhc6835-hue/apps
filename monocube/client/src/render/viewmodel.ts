@@ -10,31 +10,25 @@ const box = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z
   return o;
 };
 import { spring } from './spring';
+import { PoseSpring, SwingClip, SwingTrail, styleOf } from './swing';
+export { SWING_TIMING } from './swing';
 
 type Pose = { p: [number, number, number]; r: [number, number, number] };
 
 const REST_RIFLE: Pose = { p: [0.27, -0.25, -0.5], r: [0, 0.04, 0] };
 const ADS_RIFLE: Pose = { p: [0, -0.155, -0.36], r: [0, 0, 0] };
-const REST_BLADE: Pose = { p: [0.3, -0.32, -0.55], r: [0.15, 0.1, -0.25] };
-
-// 콤보별 [준비자세, 끝자세]
-const SWINGS: [Pose, Pose][] = [
-  [{ p: [0.5, 0.0, -0.45], r: [0.35, 0.3, -1.25] }, { p: [-0.4, -0.38, -0.5], r: [-0.45, 0.45, 1.4] }],
-  [{ p: [-0.38, 0.02, -0.45], r: [0.25, -0.35, 1.3] }, { p: [0.5, -0.36, -0.5], r: [-0.35, -0.35, -1.5] }],
-  [{ p: [0.08, 0.38, -0.32], r: [1.25, 0, 0.1] }, { p: [0.04, -0.48, -0.62], r: [-1.45, 0, 0] }],
-];
-export const SWING_TIMING = [
-  { windup: 0.07, slash: 0.09, recover: 0.22 },
-  { windup: 0.07, slash: 0.09, recover: 0.22 },
-  { windup: 0.15, slash: 0.1, recover: 0.38 },
-];
-
 const lerpPose = (a: Pose, b: Pose, t: number): Pose => ({
   p: [a.p[0] + (b.p[0] - a.p[0]) * t, a.p[1] + (b.p[1] - a.p[1]) * t, a.p[2] + (b.p[2] - a.p[2]) * t],
   r: [a.r[0] + (b.r[0] - a.r[0]) * t, a.r[1] + (b.r[1] - a.r[1]) * t, a.r[2] + (b.r[2] - a.r[2]) * t],
 });
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
-const easeIn = (t: number) => t * t * t;
+
+const V0 = new THREE.Vector3();
+const TMP = new THREE.Vector3();
+const TA = new THREE.Vector3();
+const TB = new THREE.Vector3();
+const SWAYQ = new THREE.Quaternion();
+const SWAYE = new THREE.Euler(0, 0, 0, 'YXZ');
 
 export class ViewModel {
   root = new THREE.Group();
@@ -44,14 +38,19 @@ export class ViewModel {
   muzzle = new THREE.Object3D();
   private flash!: THREE.Mesh;
   private flashLight!: THREE.PointLight;
-  private slash: THREE.Mesh;
-  private slashU = { uK: { value: 0 }, uSweep: { value: 0 }, uColor: { value: PALETTE.seam.clone() } };
+  // 근접 무기: 휘두르기 시간표, 무게감 스프링, 칼끝 궤적
+  private meleeStyle = styleOf('blade');
+  private clip: SwingClip | null = null;
+  private meleeSpring = new PoseSpring();
+  private trail = new SwingTrail();
+  private idleT = 0;
+  /** 베는 방향으로 카메라가 살짝 기우는 정도 [롤, 피치] (게임이 카메라에 더해요) */
+  lean: [number, number] = [0, 0];
   private bladeGlow = new THREE.MeshBasicMaterial({ color: PALETTE.seam.clone(), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false });
   private cellMat!: THREE.MeshBasicMaterial;
   private slot = 0;
   private switchT = 1;
   private swingT = -1;
-  private combo = 0;
   private recoil = 0;
   private recoilV = 0;
   private swayX = 0;
@@ -139,31 +138,7 @@ export class ViewModel {
     Hd.scale.setScalar(0.75);
     Hd.visible = false;
 
-    // ── 베기 궤적
-    this.slash = new THREE.Mesh(
-      new THREE.RingGeometry(0.55, 1.05, 48, 1, 0, Math.PI * 1.1),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        uniforms: this.slashU,
-        vertexShader: `varying vec2 vUv; varying vec3 vP; void main(){ vUv = uv; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `uniform float uK, uSweep; uniform vec3 uColor; varying vec2 vUv; varying vec3 vP;
-          void main(){
-            float ang = atan(vP.y, vP.x) / 3.4558;
-            float r = length(vP.xy);
-            float band = smoothstep(0.78, 0.97, r) * smoothstep(1.05, 0.99, r);
-            float head = smoothstep(uSweep - 0.45, uSweep, ang) * step(ang, uSweep);
-            float a = band * head * head * uK;
-            gl_FragColor = vec4(mix(uColor, vec3(1.0), 0.25) * a * 0.9, 1.0);
-          }`,
-      }),
-    );
-    this.slash.position.set(0, -0.05, -1.1);
-    this.slash.visible = false;
-
-    this.root.add(this.hand, this.slash);
+    this.root.add(this.hand, this.trail.mesh);
     this.applySlot();
   }
 
@@ -198,7 +173,11 @@ export class ViewModel {
     this.root.add(this.rifle, this.blade);
     (this.flash.material as THREE.ShaderMaterial).uniforms.uColor.value = colorOf(r.color).multiplyScalar(0.8);
     this.flashLight.color = colorOf(r.color).multiplyScalar(0.6);
-    this.slashU.uColor.value = colorOf(m.color);
+    this.trail.setColor(colorOf(m.color).multiplyScalar(1.1));
+    this.meleeStyle = styleOf(m.model);
+    this.clip = null;
+    this.swingT = -1;
+    this.snapMelee();
     this.applySlot();
   }
 
@@ -461,6 +440,14 @@ export class ViewModel {
     this.slot = slot;
     this.switchT = 0;
     this.swingT = -1;
+    this.clip = null;
+    this.snapMelee();
+  }
+
+  /** 근접 무기를 기본 자세에 바로 놓아요 */
+  private snapMelee() {
+    const r = this.meleeStyle.rest;
+    this.meleeSpring.snap(new THREE.Vector3(...r.p), new THREE.Quaternion().setFromEuler(new THREE.Euler(r.r[0], r.r[1], r.r[2], 'YXZ')));
   }
 
   /** kick: 무기 반동 배율 (연사가 빠른 무기는 섬광을 약하게) */
@@ -472,8 +459,9 @@ export class ViewModel {
     this.flashLight.intensity = 6 * k;
   }
 
+  /** 휘두르기 시작: 지금 칼이 있는 자세에서 다음 준비 자세로 이어가요 (연속 베기가 끊기지 않게) */
   swing(combo: number) {
-    this.combo = combo;
+    this.clip = new SwingClip(this.meleeStyle, combo, this.meleeSpring.p, this.meleeSpring.q);
     this.swingT = 0;
   }
 
@@ -485,6 +473,34 @@ export class ViewModel {
       this.handKickV += 9;
       this.hookOut = true;
     }
+  }
+
+  /** 근접 무기 자세: 시간표 → 스프링 → 궤적 */
+  private updateMelee(dt: number) {
+    const tp = new THREE.Vector3();
+    const tq = new THREE.Quaternion();
+    if (this.clip && this.swingT >= 0) {
+      this.swingT += dt * this.swingSpeed;
+      if (this.swingT >= this.clip.duration) {
+        this.swingT = -1;
+        this.clip = null;
+      }
+    }
+    if (this.clip) {
+      // 스프링이 따라오는 만큼(약 0.02초) 미리 앞의 자세를 줘서, 타격 순간과 칼 위치를 맞춰요
+      this.clip.sample(this.swingT + 0.02, tp, tq);
+      this.lean = this.clip.lean(this.swingT);
+    } else {
+      // 가만히 있을 때: 숨 쉬듯 아주 조금 오르내리고 기울어요
+      this.idleT += dt;
+      const r = this.meleeStyle.rest;
+      tp.set(r.p[0] + Math.sin(this.idleT * 1.3) * 0.004, r.p[1] + Math.sin(this.idleT * 1.9) * 0.006, r.p[2]);
+      tq.setFromEuler(new THREE.Euler(r.r[0] + Math.sin(this.idleT * 1.6) * 0.015, r.r[1], r.r[2] + Math.sin(this.idleT * 1.1) * 0.02, 'YXZ'));
+      this.lean = [0, 0];
+    }
+    this.meleeSpring.update(dt, tp, tq);
+    const [a, b] = this.meleeStyle.trail;
+    this.trail.update(this.clip, this.swingT, TA.set(...a), TB.set(...b), this.blade.scale.x, 0);
   }
 
   /** 꽂힘: 줄이 팽팽해지며 팔이 앞으로 확 끌려가요 */
@@ -548,30 +564,25 @@ export class ViewModel {
       pose.p[2] += this.recoil * 0.06;
       pose.r[0] += this.recoil * 0.12;
     } else {
-      pose = REST_BLADE;
-      if (this.swingT >= 0) {
-        const tm = SWING_TIMING[this.combo];
-        this.swingT += dt * this.swingSpeed;
-        const [wind, end] = SWINGS[this.combo];
-        const t = this.swingT;
-        if (t < tm.windup) pose = lerpPose(REST_BLADE, wind, easeOut(t / tm.windup));
-        else if (t < tm.windup + tm.slash) pose = lerpPose(wind, end, easeIn(Math.min(1, (t - tm.windup) / tm.slash)) * 0.7 + ((t - tm.windup) / tm.slash) * 0.3);
-        else if (t < tm.windup + tm.slash + tm.recover) pose = lerpPose(end, REST_BLADE, easeOut((t - tm.windup - tm.slash) / tm.recover));
-        else this.swingT = -1;
-        // 베기 궤적
-        const st = (t - tm.windup) / (tm.slash + 0.12);
-        if (st > 0 && st < 1) {
-          this.slash.visible = true;
-          this.slashU.uK.value = 1 - st;
-          this.slashU.uSweep.value = Math.min(1.1, st * 2.2);
-          this.slash.rotation.set(this.combo === 2 ? 0 : -0.3, this.combo === 2 ? Math.PI / 2 : 0, this.combo === 0 ? Math.PI + 0.5 : this.combo === 1 ? -0.4 : 0);
-          if (this.combo === 1) this.slash.rotation.y = Math.PI;
-        } else this.slash.visible = false;
-      } else this.slash.visible = false;
+      pose = this.meleeStyle.rest;
+    }
+    if (this.slot === 1) this.updateMelee(dt);
+    else {
+      this.trail.update(null, 0, V0, V0, 1);
+      this.lean = [0, 0];
     }
     const g = this.slot === 0 ? this.rifle : this.blade;
-    g.position.set(pose.p[0] + this.swayX + bobX * (1 - this.ads), pose.p[1] + this.swayY + bobY * (1 - this.ads) - sw * 0.45 + this.land * 0.05, pose.p[2]);
-    g.rotation.set(pose.r[0] + this.swayY * 2, pose.r[1] + this.swayX * 2, pose.r[2]);
+    const offX = this.swayX + bobX * (1 - this.ads);
+    const offY = this.swayY + bobY * (1 - this.ads) - sw * 0.45 + this.land * 0.05;
+    if (this.slot === 0) {
+      g.position.set(pose.p[0] + offX, pose.p[1] + offY, pose.p[2]);
+      g.rotation.set(pose.r[0] + this.swayY * 2, pose.r[1] + this.swayX * 2, pose.r[2]);
+    } else {
+      // 휘두르는 동안은 마우스 흔들림을 줄여서 칼 궤적이 흐트러지지 않게
+      const k = this.clip ? 0.35 : 1;
+      g.position.copy(this.meleeSpring.p).add(TMP.set(offX * k, offY, 0));
+      g.quaternion.copy(this.meleeSpring.q).premultiply(SWAYQ.setFromEuler(SWAYE.set(this.swayY * 2 * k, this.swayX * 2 * k, 0, 'YXZ')));
+    }
 
     // 총구 섬광
     const fm = this.flash.material as THREE.ShaderMaterial;

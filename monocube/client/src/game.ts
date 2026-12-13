@@ -123,6 +123,7 @@ export class Game {
   private landDipV = 0;
   private bobT = 0;
   private hitstop = 0;
+  private hitstopMax = 0;
   private ca = 0;
   private dmgFlash = 0;
   private flash = 0;
@@ -790,7 +791,7 @@ export class Game {
       if (l > 1.5 && (d[0] * look[0] + d[1] * look[1] + d[2] * look[2]) / l < 0.45) continue;
       this.fx.minionSpark(m.p);
       this.minionFlash.set(m.id, 0.8);
-      this.hitstop = Math.max(this.hitstop, 0.045);
+      this.hitStop(0.05);
       sfx.hitCube(false, true, combo, m.p);
     }
     if (!local) return;
@@ -805,10 +806,16 @@ export class Game {
     this.fx.numbers.spawn(wp, dmg, crit, true, true);
     this.hud.hitMarker(crit);
     sfx.hitCube(crit, true, combo, wp);
-    this.hitstop = heavy ? 0.11 : 0.055;
-    this.trauma = Math.min(1, this.trauma + (heavy ? 0.55 : 0.28));
+    this.hitStop(heavy ? 0.11 : 0.065);
+    this.trauma = Math.min(1, this.trauma + (heavy ? 0.42 : 0.17));
     this.ca = Math.max(this.ca, heavy ? 1 : 0.5);
     this.addMyDamage(dmg);
+  }
+
+  private hitStop(d: number) {
+    if (d <= this.hitstop) return;
+    this.hitstop = d;
+    this.hitstopMax = d;
   }
 
   private addMyDamage(dmg: number) {
@@ -829,10 +836,13 @@ export class Game {
     const dt = Math.min(dtReal, 0.1);
     this.time += dt;
     // 히트스톱: 화면 연출만 아주 잠깐 멈춰요 (물리/서버 시간은 그대로)
+    // 맞는 순간 거의 멈췄다가, 뚝 끊기지 않게 점점 원래 속도로 풀려요
     let vdt = dt;
     if (this.hitstop > 0) {
+      const r = Math.max(0, this.hitstop / Math.max(this.hitstopMax, 1e-3));
+      const u = 1 - r;
+      vdt = dt * (0.05 + 0.95 * u * u * (3 - 2 * u));
       this.hitstop -= dt;
-      vdt = dt * 0.04;
     }
 
     if (this.joined && this.net.synced) {
@@ -987,8 +997,8 @@ export class Game {
     const q = this.visDelta.clone()
       .multiply(this.frameQ(this.phys, pose))
       .multiply(this.bodyQ)
-      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.pitch + this.kickPitch))
-      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), this.hookRoll))
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.pitch + this.kickPitch + this.vm.lean[1]))
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), this.hookRoll + this.vm.lean[0]))
       .multiply(shakeQ);
     cam.position.copy(ep);
     cam.quaternion.copy(q);
