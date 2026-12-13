@@ -1,4 +1,4 @@
-// 진입점: 정적 파일(게임 화면)은 assets가 주고, /ws 와 /api 만 여기서 처리해요.
+// 진입점: /ws 와 /api 를 처리하고, 나머지는 게임 화면 파일을 돌려줘요.
 import type { Env } from './env';
 
 export { Arena } from './arena';
@@ -23,6 +23,37 @@ export default {
       return Response.json(s, { headers: { 'cache-control': 'no-store' } });
     }
 
-    return env.ASSETS.fetch(req);
+    if (env.ASSETS) return env.ASSETS.fetch(req);
+    if (env.STATIC) return serveStatic(env.STATIC, url.pathname);
+    return new Response('not found', { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
+
+const TYPES: Record<string, string> = {
+  html: 'text/html; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  mp3: 'audio/mpeg',
+  ogg: 'audio/ogg',
+  png: 'image/png',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  json: 'application/json',
+  md: 'text/markdown; charset=utf-8',
+};
+
+async function serveStatic(kv: KVNamespace, path: string): Promise<Response> {
+  let key = decodeURIComponent(path.replace(/^\/+/, ''));
+  if (!key || key.endsWith('/')) key += 'index.html';
+  let body = await kv.get(key, { type: 'arrayBuffer', cacheTtl: 300 });
+  // 주소창에서 아무 경로로 들어와도 게임 화면이 뜨게 (확장자 없는 경로만)
+  if (!body && !/\.[a-z0-9]+$/i.test(key)) {
+    key = 'index.html';
+    body = await kv.get(key, { type: 'arrayBuffer', cacheTtl: 300 });
+  }
+  if (!body) return new Response('not found', { status: 404 });
+  const ext = key.split('.').pop()!.toLowerCase();
+  // assets/ 아래는 파일 이름에 해시가 붙어 있어서 오래 캐시해도 돼요
+  const cache = key.startsWith('assets/') ? 'public, max-age=31536000, immutable' : key === 'index.html' ? 'no-cache' : 'public, max-age=3600';
+  return new Response(body, { headers: { 'content-type': TYPES[ext] ?? 'application/octet-stream', 'cache-control': cache } });
+}

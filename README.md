@@ -38,9 +38,11 @@ npm run test:net -- --bots 4 --lag 150 --jitter 40 --secs 20   # 서버 켠 상�
 ## 배포
 
 ```bash
-npx wrangler login   # 또는 CLOUDFLARE_API_TOKEN 환경 변수
-npm run deploy
+npx wrangler login   # 또는 CLOUDFLARE_API_TOKEN 환경 변수 ("Edit Cloudflare Workers" 템플릿 토큰)
+npm run deploy       # 빌드 → 게임 화면 파일을 KV에 업로드 → Worker 배포
 ```
+
+현재 주소: https://monocube.celesta.workers.dev
 
 서버 설정(`wrangler.toml`의 vars): `SEASON1_HP` 시즌 1 체력, `INTERMISSION_SEC` 시즌 사이 쉬는 시간, `SEASON_TARGET_SEC` 시즌 목표 길이.
 
