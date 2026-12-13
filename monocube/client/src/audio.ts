@@ -205,6 +205,39 @@ export class Sfx {
   rifle() {
     this.play(Math.random() < 0.5 ? 'rifle1' : 'rifle2', { vol: 0.55, vary: 0.07 });
   }
+  /** 무기별 발사음 (같은 에셋을 음높이·겹치기로 다르게) */
+  weaponFire(kind: string) {
+    switch (kind) {
+      case 'heavy':
+        this.play('rifle1', { vol: 0.7, rate: 0.55, vary: 0.05 });
+        this.play('hit_heavy', { vol: 0.45, rate: 1.5, vary: 0.05 });
+        break;
+      case 'rail':
+        this.play('beam_fire', { vol: 0.55, rate: 1.9, vary: 0.03 });
+        this.play('rifle2', { vol: 0.6, rate: 0.5, vary: 0.03 });
+        break;
+      case 'beam':
+        this.play('beam_zap', { vol: 0.22, rate: 1.7, vary: 0.12 });
+        break;
+      case 'nova':
+        this.play('slam_impact', { vol: 0.4, rate: 2.2, vary: 0.05 });
+        this.play('rifle1', { vol: 0.6, rate: 0.45, vary: 0.04 });
+        break;
+      case 'star':
+        this.play(Math.random() < 0.5 ? 'rifle1' : 'rifle2', { vol: 0.5, rate: 1.35, vary: 0.06 });
+        this.play('weak', { vol: 0.12, rate: 2.2, vary: 0.1 });
+        break;
+      default:
+        this.rifle();
+    }
+  }
+  swingWith(kind: string, combo: number) {
+    if (kind === 'heavy') {
+      this.play((['swing1', 'swing2', 'swing3'] as const)[combo % 3], { vol: 1, rate: combo === 2 ? 0.6 : 0.7 });
+    } else if (kind === 'fast') {
+      this.play((['swing1', 'swing2', 'swing3'] as const)[combo % 3], { vol: 0.8, rate: combo === 2 ? 1.15 : 1.4 });
+    } else this.swing(combo);
+  }
   swing(combo: number) {
     this.play((['swing1', 'swing2', 'swing3'] as const)[combo % 3], { vol: 0.9, rate: combo === 2 ? 0.85 : 1.05 });
   }

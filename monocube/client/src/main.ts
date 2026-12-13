@@ -3,6 +3,8 @@ import { sfx } from './audio';
 import { Game } from './game';
 import type { Quality } from './render/stage';
 import { IS_TOUCH } from './touch';
+import { account } from './account';
+import { Shop } from './shop';
 
 if (IS_TOUCH) document.body.classList.add('touch');
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -15,6 +17,47 @@ const musicVol = document.getElementById('music-vol') as HTMLInputElement;
 const sens = document.getElementById('sens') as HTMLInputElement;
 const err = document.getElementById('join-err')!;
 const btn = document.querySelector('#join button') as HTMLButtonElement;
+const shop = new Shop();
+const titleShards = document.querySelector('#title-shards b') as HTMLElement;
+
+// ── 계정과 파편
+account.onChange((p) => {
+  titleShards.textContent = p.shards.toLocaleString();
+  game.hud.setShards(p.shards);
+});
+if (account.token) void account.refresh().catch(() => {});
+game.onShards = (total) => game.hud.setShards(total);
+shop.onEquip = () => {
+  if (game.joined) game.net.sendJson({ type: 'loadout' });
+};
+shop.onClose = () => {
+  if (game.joined && !IS_TOUCH && !game.bot) canvas.requestPointerLock();
+};
+const openShop = () => {
+  game.mouseDown = game.rightDown = false;
+  game.keys.clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+  shop.show();
+};
+document.getElementById('shop-btn')!.addEventListener('click', (e) => {
+  e.stopPropagation();
+  shop.open ? shop.close() : openShop();
+});
+window.addEventListener('keydown', (e) => {
+  if (!game.joined || e.code !== 'KeyB' || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+  shop.open ? shop.close() : openShop();
+});
+document.getElementById('title-shop')!.addEventListener('click', async () => {
+  unlock();
+  sfx.uiConfirm();
+  err.textContent = '';
+  try {
+    await account.ensure(nick.value.trim());
+    shop.show('gacha');
+  } catch {
+    err.textContent = '서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+  }
+});
 
 nick.value = localStorage.getItem('mc.nick') ?? '';
 // 휴대폰은 처음엔 가벼운 설정으로
@@ -74,7 +117,14 @@ document.getElementById('join')!.addEventListener('submit', async (e) => {
   btn.disabled = true;
   err.textContent = '';
   try {
-    await game.join(name);
+    // 봇(네트워크 테스트)은 계정 없이 들어가요
+    const token = game.bot ? null : (await account.ensure(name), account.token);
+    if (account.profile) {
+      localStorage.setItem('mc.nick', account.profile.nick);
+      game.hud.setShards(account.profile.shards);
+    }
+    shop.setSeason(game.global.season || 1);
+    await game.join(account.profile?.nick ?? name, token);
     document.getElementById('title')!.classList.add('hidden');
     if (IS_TOUCH) enterMobileFullscreen();
     else if (!game.bot) canvas.requestPointerLock();

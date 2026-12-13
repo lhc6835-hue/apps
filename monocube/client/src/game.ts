@@ -27,8 +27,9 @@ import {
   toLocal,
   toWorld,
 } from '../../shared/boss';
-import { BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, WEAPONS, faceAxis, faceSign, serverClock } from '../../shared/constants';
-import { type WeakTile, bladeDamage, isWeak, nextCombo, rayBoxes, rayCube, rifleDamage, tileIndex } from '../../shared/combat';
+import { BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, faceAxis, faceSign, serverClock } from '../../shared/constants';
+import { type WeakTile, isWeak, rayBoxes, rayCube, tileIndex } from '../../shared/combat';
+import { type MeleeDef, type RangedDef, meleeDamage, meleeDef, nextComboFor, rangedDamage, rangedDef } from '../../shared/weapons';
 import { type V3, dist3, norm3 } from '../../shared/math';
 import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, newPhys, step, upWorld } from '../../shared/physics';
 import { MSG, PF, type MinionRec, type RemotePlayer, type ServerEvent, type Snapshot, WEAPON_ID, decodeSnapshot, encodeAttack, encodeInputs, quantizeInput, readMessage } from '../../shared/protocol';
@@ -48,6 +49,15 @@ const v = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
 const arr = (x: THREE.Vector3): V3 => [x.x, x.y, x.z];
 const Y = new THREE.Vector3(0, 1, 0);
 const IDQ = new THREE.Quaternion();
+/** 산탄 퍼짐 (화면용, 서버도 같은 범위로 따로 계산) */
+function spreadDir(d: V3, spread: number): V3 {
+  const a = Math.random() * Math.PI * 2;
+  const r = Math.sqrt(Math.random()) * spread;
+  const up: V3 = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const s1 = norm3([d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]]);
+  const s2: V3 = [d[1] * s1[2] - d[2] * s1[1], d[2] * s1[0] - d[0] * s1[2], d[0] * s1[1] - d[1] * s1[0]];
+  return norm3([d[0] + (s1[0] * Math.cos(a) + s2[0] * Math.sin(a)) * r, d[1] + (s1[1] * Math.cos(a) + s2[1] * Math.sin(a)) * r, d[2] + (s1[2] * Math.cos(a) + s2[2] * Math.sin(a)) * r]);
+}
 const RainFx_meteor = (r: RainView, t: number) => RainFx.meteorPos(r, t);
 
 interface SnapBuf {
@@ -120,6 +130,18 @@ export class Game {
   private mdy = 0;
   slot = 0;
   private lastFire = 0;
+  /** 장착 무기 (서버가 확정해서 알려줘요) */
+  rangedW: RangedDef = rangedDef(null);
+  meleeW: MeleeDef = meleeDef(null);
+  rangedLv = 0;
+  meleeLv = 0;
+  private burstLeft = 0;
+  private burstAt = 0;
+  private beamSoundAt = 0;
+  /** 이번 판에 번 파편 */
+  earned = 0;
+  onEarn: ((n: number, why?: string) => void) | null = null;
+  onShards: ((total: number) => void) | null = null;
   private lastSwingT = -10;
   private combo = 0;
   private swingHitAt = 0;
@@ -172,8 +194,8 @@ export class Game {
   }
 
   // ─────────────────────────────────────────── 입장
-  async join(name: string) {
-    await this.net.connect(name);
+  async join(name: string, token: string | null = null) {
+    await this.net.connect(name, token);
     // 시계가 맞을 때까지 잠깐 기다려요
     for (let i = 0; i < 40 && !this.net.synced; i++) await new Promise((r) => setTimeout(r, 50));
     this.joined = true;
@@ -455,6 +477,7 @@ export class Game {
   private onEvent(m: ServerEvent) {
     switch (m.type) {
       case 'welcome':
+        this.setLoadout(m.loadout);
         this.myId = m.id;
         for (const [id, n] of Object.entries(m.names)) this.names.set(Number(id), n);
         this.actions = m.actions;
@@ -464,13 +487,26 @@ export class Game {
       case 'join':
         this.names.set(m.id, m.name);
         break;
+      case 'loadout':
+        this.setLoadout(m.loadout);
+        this.hud.feed(`무기를 바꿨어요: ${this.rangedW.name} / ${this.meleeW.name}`);
+        break;
+      case 'earn':
+        this.earned += m.n;
+        this.hud.earn(m.n, m.why);
+        this.onEarn?.(m.n, m.why);
+        if (m.why) sfx.uiConfirm();
+        break;
+      case 'shards':
+        this.onShards?.(m.total);
+        break;
       case 'leave':
         this.names.delete(m.id);
         this.avatars.remove(m.id);
         break;
       case 'action':
         this.actions.push(m.a);
-        if (this.actions.length > 16) this.actions.shift();
+        if (this.actions.length > 40) this.actions.shift();
         break;
       case 'minionHit': {
         this.minionFlash.set(m.id, 1);
@@ -550,56 +586,32 @@ export class Game {
     const look = this.lookWorld(pose);
     const tnow = performance.now() / 1000;
 
-    if (this.slot === 0 && this.mouseDown && tnow - this.lastFire >= WEAPONS.rifle.interval) {
+    const w = this.rangedW;
+    if (this.slot === 0 && this.mouseDown && tnow - this.lastFire >= w.interval && this.burstLeft === 0) {
       this.lastFire = tnow;
-      const moving = Math.hypot(this.phys.v[0], this.phys.v[1], this.phys.v[2]) > 2;
-      const spread = this.rightDown ? 0.0015 : moving ? 0.014 : 0.006;
-      const dir = norm3([look[0] + (Math.random() - 0.5) * spread * 2, look[1] + (Math.random() - 0.5) * spread * 2, look[2] + (Math.random() - 0.5) * spread * 2]);
-      const ch = rayCube(pose, eye, dir, WEAPONS.rifle.range);
-      const bh = rayBoxes(eye, dir, WEAPONS.rifle.range);
-      const muzzle = this.muzzleWorld();
-      const mh = this.rayMinion(eye, dir, WEAPONS.rifle.range);
-      if (mh && (!ch || mh.t < ch.t) && (!bh || mh.t < bh.t)) {
-        // 큐블릿 명중 (숫자는 서버 확인 후)
-        this.fx.tracers.fire(muzzle, mh.p, PALETTE.hot.clone().multiplyScalar(3), 0.05);
-        this.fx.minionSpark(mh.p);
-        this.minionFlash.set(mh.id, 0.6);
-        this.hud.hitMarker(false);
-        sfx.hitCube(false, false, 0, mh.p);
-      } else if (ch && (!bh || ch.t < bh.t)) {
-        const wp = toWorld(pose, ch.local);
-        const crit = isWeak(this.weak, ch.face, ch.i, ch.j);
-        const dmg = rifleDamage(crit) * this.coreMul(ch.face, now);
-        this.fx.tracers.fire(muzzle, wp, PALETTE.seam.clone().multiplyScalar(3), 0.05);
-        this.fx.cubeHit(wp, dirToWorld(pose, FACE_N[ch.face]), crit, false, false);
-        this.boss.addHit(ch.local, 0.3, this.time);
-        this.fx.numbers.spawn(wp, dmg, crit, false, true);
-        this.hud.hitMarker(crit);
-        sfx.hitCube(crit, false, 0, wp);
-        this.addMyDamage(dmg);
-      } else {
-        const end: V3 = bh ? bh.point : [eye[0] + dir[0] * 200, eye[1] + dir[1] * 200, eye[2] + dir[2] * 200];
-        this.fx.tracers.fire(muzzle, end, PALETTE.seam.clone().multiplyScalar(3), 0.05);
-        if (bh) this.fx.worldHit(bh.point);
-      }
-      this.net.send(encodeAttack({ weapon: WEAPON_ID.RIFLE, combo: 0, t: now, origin: eye, dir }));
-      this.vm.fire();
-      sfx.rifle();
-      this.kickPitch += this.rightDown ? 0.004 : 0.009;
-      this.trauma = Math.min(1, this.trauma + 0.03);
-      this.hud.setSpread(6);
+      this.burstLeft = w.burst ?? 1;
+      this.burstAt = tnow;
+    }
+    if (this.slot !== 0) this.burstLeft = 0;
+    while (this.burstLeft > 0 && tnow >= this.burstAt) {
+      this.burstLeft--;
+      this.burstAt += w.burstGap ?? 0;
+      this.fireShot(now, pose, eye, look);
     }
 
     if (this.slot === 1 && this.mouseDown && tnow >= this.nextSwingAt && this.swingHitAt === 0) {
-      const combo = nextCombo(this.combo, this.lastSwingT, now);
+      const mw = this.meleeW;
+      const combo = nextComboFor(mw, this.combo, this.lastSwingT, now);
       this.combo = combo;
       this.lastSwingT = now;
       const tm = SWING_TIMING[combo];
-      this.swingHitAt = tnow + tm.windup + tm.slash * 0.5;
+      const k = 1 / mw.speed;
+      this.swingHitAt = tnow + (tm.windup + tm.slash * 0.5) * k;
       this.swingCombo = combo;
-      this.nextSwingAt = tnow + tm.windup + tm.slash + (combo === 2 ? 0.26 : 0.13);
+      // 서버는 간격의 80%까지 허용해요
+      this.nextSwingAt = tnow + Math.max(mw.interval * 0.85, (tm.windup + tm.slash) * k + (combo === 2 ? mw.interval * 0.8 : mw.interval * 0.4));
       this.vm.swing(combo);
-      sfx.swing(combo);
+      sfx.swingWith(mw.sound, combo);
     }
     if (this.swingHitAt && tnow >= this.swingHitAt) {
       this.swingHitAt = 0;
@@ -607,11 +619,85 @@ export class Game {
     }
   }
 
+  /** 원거리 한 발 (산탄이면 여러 갈래). 화면 반응은 바로, 피해 확정은 서버 */
+  private fireShot(now: number, pose: Pose, eye: V3, look: V3) {
+    const w = this.rangedW;
+    const moving = Math.hypot(this.phys.v[0], this.phys.v[1], this.phys.v[2]) > 2;
+    const aimSpread = this.rightDown ? 0.0015 : moving ? 0.014 : 0.006;
+    const muzzle = this.muzzleWorld();
+    // 탄 궤적: 연사가 빠를수록 가늘고 어둡게 (화면이 번지지 않게)
+    const fast = w.interval < 0.1 ? 0.55 : 1;
+    const color = new THREE.Color(w.color[0], w.color[1], w.color[2]).multiplyScalar(1.7 * fast);
+    const width = 0.045 * w.tracer * fast;
+    const sendDir = norm3([look[0] + (Math.random() - 0.5) * aimSpread * 2, look[1] + (Math.random() - 0.5) * aimSpread * 2, look[2] + (Math.random() - 0.5) * aimSpread * 2]);
+    let total = 0;
+    let crit = false;
+    let firstHit: { wp: V3; local: V3; face: number } | null = null;
+    for (let k = 0; k < w.pellets; k++) {
+      const dir = w.spread > 0 ? spreadDir(sendDir, w.spread) : sendDir;
+      const ch = rayCube(pose, eye, dir, w.range);
+      const bh = rayBoxes(eye, dir, w.range);
+      const mh = this.rayMinion(eye, dir, w.range);
+      if (mh && (!ch || mh.t < ch.t) && (!bh || mh.t < bh.t)) {
+        this.fx.tracers.fire(muzzle, w.pierce && ch ? toWorld(pose, ch.local) : mh.p, color, width);
+        this.fx.minionSpark(mh.p);
+        this.minionFlash.set(mh.id, 0.6);
+        if (w.splash) this.fx.minionPop(mh.p, true);
+        this.hud.hitMarker(false);
+        if (k === 0) sfx.hitCube(false, false, 0, mh.p);
+        if (!w.pierce || !ch) continue;
+      }
+      if (ch && (!bh || ch.t < bh.t)) {
+        const wp = toWorld(pose, ch.local);
+        const c = isWeak(this.weak, ch.face, ch.i, ch.j);
+        crit ||= c;
+        total += rangedDamage(w, this.rangedLv, c) * this.coreMul(ch.face, now);
+        if (!firstHit) firstHit = { wp, local: ch.local, face: ch.face };
+        if (!(mh && w.pierce)) this.fx.tracers.fire(muzzle, wp, color, width);
+        if (k < 3) this.fx.cubeHit(wp, dirToWorld(pose, FACE_N[ch.face]), c, false, w.dmg > 60);
+        this.boss.addHit(ch.local, w.dmg > 60 ? 0.8 : 0.3, this.time);
+        if (w.splash) this.fx.minionPop(wp, true);
+      } else if (!mh) {
+        const end: V3 = bh ? bh.point : [eye[0] + dir[0] * 200, eye[1] + dir[1] * 200, eye[2] + dir[2] * 200];
+        this.fx.tracers.fire(muzzle, end, color, width);
+        if (bh) this.fx.worldHit(bh.point);
+      }
+    }
+    if (firstHit && total > 0) {
+      this.fx.numbers.spawn(firstHit.wp, total, crit, false, true);
+      this.hud.hitMarker(crit);
+      sfx.hitCube(crit, false, 0, firstHit.wp);
+      this.addMyDamage(total);
+    }
+    this.net.send(encodeAttack({ weapon: WEAPON_ID.RIFLE, combo: 0, t: now, origin: eye, dir: sendDir }));
+    this.vm.fire(w.kick);
+    // 프리즘 빔은 초당 20발이라 소리는 몇 발에 한 번만
+    const tn = performance.now() / 1000;
+    if (w.sound !== 'beam' || tn - this.beamSoundAt > 0.16) {
+      this.beamSoundAt = tn;
+      sfx.weaponFire(w.sound);
+    }
+    this.kickPitch += (this.rightDown ? 0.004 : 0.009) * w.kick;
+    this.trauma = Math.min(1, this.trauma + 0.03 * w.kick);
+    this.hud.setSpread(6 * Math.min(2.5, w.kick));
+  }
+
+  /** 장착 무기 적용: 손에 든 모델도 바꿔요 */
+  setLoadout(l: { ranged: string; rangedLv: number; melee: string; meleeLv: number }) {
+    this.rangedW = rangedDef(l.ranged);
+    this.meleeW = meleeDef(l.melee);
+    this.rangedLv = l.rangedLv;
+    this.meleeLv = l.meleeLv;
+    this.vm.setWeapons(this.rangedW, this.rangedLv, this.meleeW, this.meleeLv);
+    this.hud.setWeapons(this.rangedW, this.rangedLv, this.meleeW, this.meleeLv);
+  }
+
   private meleeHit(now: number, pose: Pose, eye: V3, look: V3, combo: number) {
     const heavy = combo === 2;
+    const mw = this.meleeW;
     let local: V3 | null = null;
     let face = 0;
-    const ch = rayCube(pose, eye, look, WEAPONS.blade.range);
+    const ch = rayCube(pose, eye, look, mw.range);
     if (ch) {
       local = ch.local;
       face = ch.face;
@@ -624,7 +710,7 @@ export class Game {
     for (const m of this.minionDraw) {
       const d: V3 = [m.p[0] - eye[0], m.p[1] - eye[1], m.p[2] - eye[2]];
       const l = Math.hypot(d[0], d[1], d[2]);
-      if (l > WEAPONS.blade.range + MINION.radius + 0.6) continue;
+      if (l > mw.range + MINION.radius + 0.6) continue;
       if (l > 1.5 && (d[0] * look[0] + d[1] * look[1] + d[2] * look[2]) / l < 0.45) continue;
       this.fx.minionSpark(m.p);
       this.minionFlash.set(m.id, 0.8);
@@ -635,8 +721,9 @@ export class Game {
     haptic(heavy ? 25 : 12);
     const [i, j] = tileIndex(face, local);
     const crit = isWeak(this.weak, face, i, j);
-    const dmg = bladeDamage(combo, crit) * this.coreMul(face, now);
+    const dmg = meleeDamage(mw, this.meleeLv, combo, crit) * this.coreMul(face, now);
     const wp = toWorld(pose, local);
+    if (heavy && mw.quake) this.fx.minionPop(wp, true);
     this.fx.cubeHit(wp, dirToWorld(pose, FACE_N[face]), crit, true, heavy);
     this.boss.addHit(local, heavy ? 1.0 : 0.6, this.time);
     this.boss.U.uFlash.value = heavy ? 0.5 : 0.2;

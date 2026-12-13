@@ -1,4 +1,4 @@
-import { CUBE_HALF, TILE, TILE_N, faceOf, faceUV, WEAPONS } from './constants';
+import { CUBE_HALF, TILE, TILE_N, faceOf, faceUV } from './constants';
 import { type Pose, dirToLocal, toLocal } from './boss';
 import type { V3 } from './math';
 import { BOXES } from './map';
@@ -104,14 +104,3 @@ export interface WeakTile {
 export const isWeak = (w: WeakTile | null, face: number, i: number, j: number) =>
   !!w && w.face === face && w.i === i && w.j === j;
 
-export function rifleDamage(crit: boolean) {
-  return Math.round(WEAPONS.rifle.damage * (crit ? WEAPONS.rifle.critMul : 1));
-}
-export function bladeDamage(combo: number, crit: boolean) {
-  return Math.round(WEAPONS.blade.damage[combo % 3] * (crit ? WEAPONS.blade.critMul : 1));
-}
-
-/** 근접 콤보 단계 계산: 서버와 클라이언트가 같은 규칙으로 계산 */
-export function nextCombo(prevCombo: number, lastSwingAt: number, now: number) {
-  return now - lastSwingAt < WEAPONS.blade.comboWindow ? (prevCombo + 1) % 3 : 0;
-}

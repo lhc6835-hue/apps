@@ -138,6 +138,32 @@ export class Minions {
     return res;
   }
 
+  /** 꿰뚫는 총알: 광선에 맞는 큐블릿 전부 (가까운 순) */
+  rayHitAll(o: V3, d: V3, maxT: number, t: number): { m: Minion; t: number; p: V3 }[] {
+    const out: { m: Minion; t: number; p: V3 }[] = [];
+    const R = MINION.radius + 0.35;
+    for (const m of this.list.values()) {
+      for (const c of this.positions(m, t)) {
+        const oc = sub3(c, o);
+        const tc = dot3(oc, d);
+        if (tc < 0 || tc > maxT) continue;
+        const off = len3(madd3(oc, d, -tc));
+        if (off > R) continue;
+        const th = tc - Math.sqrt(R * R - off * off);
+        out.push({ m, t: th, p: madd3(o, d, th) });
+        break;
+      }
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+
+  /** 폭발/충격: 한 점 주변 반경 안의 큐블릿 */
+  near(c: V3, radius: number): Minion[] {
+    const out: Minion[] = [];
+    for (const m of this.list.values()) if (len3(sub3(m.p, c)) < radius + MINION.radius) out.push(m);
+    return out;
+  }
+
   /** 칼: 앞쪽 부채꼴 안에 있는 큐블릿 전부 */
   meleeHits(eye: V3, look: V3, range: number, t: number): Minion[] {
     const out: Minion[] = [];

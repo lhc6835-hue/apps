@@ -40,21 +40,23 @@ import {
   PLAYER,
   SERVER_TICK_HZ,
   TILE_N,
-  WEAPONS,
   faceAxis,
   faceSign,
   serverClock,
 } from '../shared/constants';
 import { Minions, type Minion, type Target } from './minions';
+import { type WeakTile, isWeak, rayBoxes, rayCube, tileIndex } from '../shared/combat';
 import {
-  type WeakTile,
-  bladeDamage,
-  isWeak,
-  rayBoxes,
-  rayCube,
-  rifleDamage,
-  tileIndex,
-} from '../shared/combat';
+  EARN,
+  type MeleeDef,
+  type RangedDef,
+  meleeDamage,
+  meleeDef,
+  rangedDamage,
+  rangedDef,
+  shotsPerSec,
+} from '../shared/weapons';
+import { type Credit, type Loadout, normalizeToken } from './vault';
 import { spawnPoint } from '../shared/map';
 import { type V3, dist3, dot3, len3, madd3, norm3, scale3, sub3 } from '../shared/math';
 import { MODE, type InputCmd, type Phys, type StepEvents, eyeWorld, feetWorld, newPhys, step } from '../shared/physics';
@@ -63,6 +65,7 @@ import {
   type ClientEvent,
   type GlobalState,
   type HitRec,
+  type LoadoutInfo,
   MSG,
   PF,
   type RemotePlayer,
@@ -94,6 +97,22 @@ interface SP {
   slot: number;
   attacked: boolean;
   damageDealt: number;
+  /** 계정 (없으면 파편이 저장되지 않음) */
+  account: Loadout | null;
+  token: string | null;
+  ranged: RangedDef;
+  rangedLv: number;
+  melee: MeleeDef;
+  meleeLv: number;
+  /** 연사 검사: 남은 발사 수 */
+  ammo: number;
+  ammoAt: number;
+  /** 아직 저장 안 한 파편(소수 포함)과 피해 */
+  earn: number;
+  earnSent: number;
+  dmgUnsaved: number;
+  /** 이미 보너스를 받은 코어 노출 */
+  coreBonusId: number;
 }
 
 const TICK = 1 / SERVER_TICK_HZ;
@@ -107,6 +126,16 @@ function arcHit(th: number, a1: number, a2: number, margin: number) {
   const d = wrap(th - a1);
   if (sweep >= 0) return d >= -margin && d <= sweep + margin;
   return d <= margin && d >= sweep - margin;
+}
+
+/** 탄 퍼짐: dir 주변 원뿔 안에서 무작위 방향 */
+function jitterDir(d: V3, spread: number): V3 {
+  const a = Math.random() * Math.PI * 2;
+  const r = Math.sqrt(Math.random()) * spread;
+  const up: V3 = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const s1 = norm3([d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]]);
+  const s2: V3 = [d[1] * s1[2] - d[2] * s1[1], d[2] * s1[0] - d[0] * s1[2], d[0] * s1[1] - d[1] * s1[0]];
+  return norm3([d[0] + (s1[0] * Math.cos(a) + s2[0] * Math.sin(a)) * r, d[1] + (s1[1] * Math.cos(a) + s2[1] * Math.sin(a)) * r, d[2] + (s1[2] * Math.cos(a) + s2[2] * Math.sin(a)) * r]);
 }
 
 function cleanName(raw: string | null, id: number) {
@@ -140,18 +169,47 @@ export class Arena extends DurableObject<Env> {
   private lastKind = -1;
   /** 같은 패턴에 연달아 맞지 않게 (키 → 마지막으로 맞은 시각) */
   private hazardHit = new Map<string, number>();
+  private lastEarnNotice = 0;
+  private lastSave = 0;
+  private rageRewarded = new Set<number>();
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     this.arenaId = url.searchParams.get('arena') || this.arenaId || 'arena-x';
+    const token = normalizeToken(url.searchParams.get('token'));
+    let account: Loadout | null = null;
+    if (token) {
+      try {
+        account = await this.vault().loadout(token);
+      } catch (e) {
+        console.error('loadout failed', e);
+      }
+    }
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
-    this.onConnect(server, url.searchParams.get('name'));
+    this.onConnect(server, account ? account.nick : url.searchParams.get('name'), account, account ? token : null);
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  private onConnect(ws: WebSocket, rawName: string | null) {
+  private vault() {
+    return this.env.VAULT.get(this.env.VAULT.idFromName('global'));
+  }
+
+  private loadoutInfo(p: SP): LoadoutInfo {
+    return { ranged: p.ranged.id, rangedLv: p.rangedLv, melee: p.melee.id, meleeLv: p.meleeLv, saved: !!p.account };
+  }
+
+  private applyLoadout(p: SP, a: Loadout | null) {
+    p.account = a;
+    p.ranged = rangedDef(a?.ranged);
+    p.rangedLv = a && p.ranged.id === a.ranged ? a.rangedLv : 0;
+    p.melee = meleeDef(a?.melee);
+    p.meleeLv = a && p.melee.id === a.melee ? a.meleeLv : 0;
+    p.ammo = (p.ranged.burst ?? 1) + 1;
+  }
+
+  private onConnect(ws: WebSocket, rawName: string | null, account: Loadout | null, token: string | null) {
     const id = this.nextId++;
     if (this.nextId > 60000) this.nextId = 1;
     const p: SP = {
@@ -172,12 +230,25 @@ export class Arena extends DurableObject<Env> {
       slot: 0,
       attacked: false,
       damageDealt: 0,
+      account: null,
+      token,
+      ranged: rangedDef(null),
+      rangedLv: 0,
+      melee: meleeDef(null),
+      meleeLv: 0,
+      ammo: 2,
+      ammoAt: 0,
+      earn: 0,
+      earnSent: 0,
+      dmgUnsaved: 0,
+      coreBonusId: 0,
     };
+    this.applyLoadout(p, account);
     this.players.set(id, p);
 
     const names: Record<number, string> = {};
     for (const q of this.players.values()) names[q.id] = q.name;
-    this.sendJson(p, { type: 'welcome', id, arena: this.arenaId, names, actions: this.actions, weak: this.weak });
+    this.sendJson(p, { type: 'welcome', id, arena: this.arenaId, names, actions: this.actions, weak: this.weak, loadout: this.loadoutInfo(p) });
     this.broadcast({ type: 'join', id, name: p.name }, id);
     this.broadcast({ type: 'feed', text: `${p.name} 님이 들어왔어요`, kind: 'join' }, id);
 
@@ -202,6 +273,7 @@ export class Arena extends DurableObject<Env> {
   private onClose(p: SP) {
     if (!this.players.has(p.id)) return;
     this.players.delete(p.id);
+    void this.saveEarnings([p]);
     this.broadcast({ type: 'leave', id: p.id });
     if (this.players.size === 0 && this.timer) {
       clearInterval(this.timer);
@@ -210,6 +282,7 @@ export class Arena extends DurableObject<Env> {
       this.minions.clear();
       this.nextRageAt = 0;
       this.coreAt = 0;
+      this.rageRewarded.clear();
       void this.report(true);
     }
   }
@@ -219,6 +292,7 @@ export class Arena extends DurableObject<Env> {
       const m = JSON.parse(data) as ClientEvent;
       if (m.type === 'ping') this.sendJson(p, { type: 'pong', c: m.c, s: serverClock() });
       else if (m.type === 'slot') p.slot = m.slot ? 1 : 0;
+      else if (m.type === 'loadout' && p.token) void this.reloadLoadout(p);
       return;
     }
     const { type, r } = readMessage(data);
@@ -249,61 +323,178 @@ export class Arena extends DurableObject<Env> {
     const origin = dist3(a.origin, serverEye) < 4.5 ? a.origin : serverEye;
     const dir = norm3(a.dir);
     if (len3(dir) < 0.5) return;
+    if (a.weapon === WEAPON_ID.RIFLE) this.rangedAttack(p, origin, dir, t, now);
+    else this.meleeAttack(p, a.combo, origin, dir, t, now);
+  }
 
-    let local: V3 | null = null;
-    let face = 0;
-    let melee = false;
-    let combo = 0;
+  /** 원거리: 연사 속도는 '남은 발사 수'로 검사 (버스트도 자연스럽게 허용) */
+  private rangedAttack(p: SP, origin: V3, dir: V3, t: number, now: number) {
+    const w = p.ranged;
+    const rate = shotsPerSec(w) * 1.12;
+    const cap = (w.burst ?? 1) + 0.6;
+    p.ammo = Math.min(cap, p.ammo + (now - p.ammoAt) * rate);
+    p.ammoAt = now;
+    if (p.ammo < 1) return;
+    p.ammo -= 1;
+    p.lastFire = now;
+    p.attacked = true;
 
-    if (a.weapon === WEAPON_ID.RIFLE) {
-      if (now - p.lastFire < WEAPONS.rifle.serverMinInterval) return;
-      p.lastFire = now;
-      p.attacked = true;
-      const hit = rayCube(pose, origin, dir, WEAPONS.rifle.range);
-      const mh = this.minions.rayHit(origin, dir, WEAPONS.rifle.range, a.t);
-      const cubeT = hit ? hit.t : Infinity;
-      if (mh && mh.t < cubeT) {
-        const block = rayBoxes(origin, dir, mh.t);
-        if (!block || block.t >= mh.t - 0.01) this.damageMinion(p, mh.m, WEAPONS.rifle.damage, mh.p);
-        return;
+    const pose = bossPose(t, activeAction(this.actions, t));
+    let total = 0;
+    let anyCrit = false;
+    let first: { local: V3; face: number } | null = null;
+    for (let k = 0; k < w.pellets; k++) {
+      const d = w.spread > 0 ? jitterDir(dir, w.spread) : dir;
+      const hit = rayCube(pose, origin, d, w.range);
+      const cubeT = hit ? hit.t : w.range;
+      // 큐블릿 (꿰뚫는 무기는 길 위의 전부, 아니면 첫 번째)
+      const ms = w.pierce ? this.minions.rayHitAll(origin, d, cubeT, t) : [this.minions.rayHit(origin, d, cubeT, t)].filter((x) => !!x);
+      let stopped = false;
+      for (const mh of ms) {
+        const block = rayBoxes(origin, d, mh.t);
+        if (block && block.t < mh.t - 0.01) break;
+        this.damageMinion(p, mh.m, rangedDamage(w, p.rangedLv, false), mh.p);
+        if (w.splash) this.splash(p, mh.p, w.splash, rangedDamage(w, p.rangedLv, false), mh.m.id);
+        if (!w.pierce) {
+          stopped = true;
+          break;
+        }
       }
-      if (!hit) return;
-      const block = rayBoxes(origin, dir, hit.t);
-      if (block && block.t < hit.t - 0.01) return;
+      if (stopped || !hit) continue;
+      const block = rayBoxes(origin, d, hit.t);
+      if (block && block.t < hit.t - 0.01) continue;
+      const [i, j] = tileIndex(hit.face, hit.local);
+      const crit = isWeak(this.weak, hit.face, i, j);
+      anyCrit ||= crit;
+      total += rangedDamage(w, p.rangedLv, crit) * this.coreMul(hit.face, t);
+      if (!first) first = { local: hit.local, face: hit.face };
+      if (w.splash) this.splash(p, toWorld(pose, hit.local), w.splash, rangedDamage(w, p.rangedLv, false));
+    }
+    // 산탄은 한 번에 묶어서 기록 (스냅샷이 커지지 않게)
+    if (first && total > 0) this.dealBoss(p, first.local, first.face, total, anyCrit, false, t);
+  }
+
+  private meleeAttack(p: SP, rawCombo: number, origin: V3, dir: V3, t: number, now: number) {
+    const w = p.melee;
+    if (now - p.lastSwing < w.interval * 0.8) return;
+    const inWindow = now - p.lastSwing < w.comboWindow + 0.3;
+    const combo = rawCombo === 0 || (inWindow && rawCombo === (p.combo + 1) % 3) ? rawCombo % 3 : 0;
+    p.combo = combo;
+    p.lastSwing = now;
+    p.attacked = true;
+    // 앞에 있는 큐블릿을 한꺼번에 베어요
+    for (const m of this.minions.meleeHits(origin, dir, w.range, t)) this.damageMinion(p, m, meleeDamage(w, p.meleeLv, combo, false), m.p);
+
+    const pose = bossPose(t, activeAction(this.actions, t));
+    let local: V3;
+    let face: number;
+    const hit = rayCube(pose, origin, dir, w.range + 0.6);
+    if (hit) {
       local = hit.local;
       face = hit.face;
-    } else {
-      if (now - p.lastSwing < WEAPONS.blade.serverMinInterval) return;
-      const inWindow = now - p.lastSwing < WEAPONS.blade.comboWindow + 0.3;
-      combo = a.combo === 0 || (inWindow && a.combo === (p.combo + 1) % 3) ? a.combo : 0;
-      p.combo = combo;
-      p.lastSwing = now;
-      p.attacked = true;
-      melee = true;
-      // 칼은 앞에 있는 큐블릿을 한꺼번에 베어요
-      for (const m of this.minions.meleeHits(origin, dir, WEAPONS.blade.range, a.t)) {
-        this.damageMinion(p, m, bladeDamage(combo, false), m.p);
-      }
-      const hit = rayCube(pose, origin, dir, WEAPONS.blade.range + 0.6);
-      if (hit) {
-        local = hit.local;
-        face = hit.face;
-      } else if (p.phys.mode === MODE.CUBE) {
-        // 큐브 위에서 발밑을 베기
-        local = [p.phys.p[0], p.phys.p[1], p.phys.p[2]];
-        face = p.phys.face;
-      } else return;
-    }
-
+    } else if (p.phys.mode === MODE.CUBE) {
+      // 큐브 위에서 발밑을 베기
+      local = [p.phys.p[0], p.phys.p[1], p.phys.p[2]];
+      face = p.phys.face;
+    } else return;
+    // 3타째 충격: 주변 큐블릿까지
+    if (combo === 2 && w.quake) this.splash(p, toWorld(pose, local), w.quake, meleeDamage(w, p.meleeLv, 1, false));
     const [i, j] = tileIndex(face, local);
     const crit = isWeak(this.weak, face, i, j);
-    let dmg = melee ? bladeDamage(combo, crit) : rifleDamage(crit);
-    // 코어 노출 중 열린 면은 피해 ×4
+    this.dealBoss(p, local, face, meleeDamage(w, p.meleeLv, combo, crit) * this.coreMul(face, t), crit, true, t);
+  }
+
+  /** 코어 노출 중 열린 면은 피해 ×4 */
+  private coreMul(face: number, t: number) {
     const pa = activeAction(this.actions, t);
-    if (pa && pa.kind === ACTION.CORE && pa.data?.[0] === face && coreOpen(pa, t) > 0.5) dmg *= CORE.mul;
+    return pa && pa.kind === ACTION.CORE && pa.data?.[0] === face && coreOpen(pa, t) > 0.5 ? CORE.mul : 1;
+  }
+
+  private dealBoss(p: SP, local: V3, face: number, dmg: number, crit: boolean, melee: boolean, t: number) {
     this.pendingDamage += dmg;
     p.damageDealt += dmg;
     this.hits.push({ by: p.id, local, dmg, crit, melee });
+    this.addEarn(p, dmg / EARN.perDamage, dmg);
+    // 코어 노출 보너스: 열린 면을 한 번이라도 때리면
+    const pa = activeAction(this.actions, t);
+    if (pa && pa.kind === ACTION.CORE && pa.data?.[0] === face && p.coreBonusId !== pa.id) {
+      p.coreBonusId = pa.id;
+      this.addEarn(p, EARN.coreBonus, 0, '코어 공격 보너스');
+    }
+  }
+
+  private splash(p: SP, c: V3, radius: number, dmg: number, skip = -1) {
+    for (const m of this.minions.near(c, radius)) if (m.id !== skip) this.damageMinion(p, m, dmg, m.p);
+  }
+
+  // ─────────────────────────────────────────── 파편
+  private addEarn(p: SP, shards: number, dmg: number, why?: string) {
+    p.earn += shards;
+    p.dmgUnsaved += dmg;
+    if (why) {
+      const n = Math.floor(p.earn - p.earnSent);
+      if (n > 0) {
+        p.earnSent += n;
+        this.sendJson(p, { type: 'earn', n, why });
+      }
+    }
+  }
+
+  /** 2초마다 쌓인 파편을 알려줘요 */
+  private flushEarnNotices() {
+    for (const p of this.players.values()) {
+      const n = Math.floor(p.earn - p.earnSent);
+      if (n > 0) {
+        p.earnSent += n;
+        this.sendJson(p, { type: 'earn', n });
+      }
+    }
+  }
+
+  /** 계정에 저장 (15초마다, 나갈 때) */
+  private async saveEarnings(list: SP[]) {
+    const batch: Credit[] = [];
+    const who: { p: SP; shards: number; dmg: number }[] = [];
+    for (const p of list) {
+      if (!p.account) continue;
+      const shards = Math.floor(p.earn);
+      const dmg = Math.floor(p.dmgUnsaved);
+      if (!shards && !dmg) continue;
+      p.earn -= shards;
+      p.earnSent = Math.max(0, p.earnSent - shards);
+      p.dmgUnsaved -= dmg;
+      batch.push({ id: p.account.id, shards, damage: dmg });
+      who.push({ p, shards, dmg });
+    }
+    if (!batch.length) return;
+    try {
+      const totals = await this.vault().credit(this.global.season, batch);
+      for (const { p } of who) {
+        const total = totals[p.account!.id];
+        // 화면에는 이미 알려준 (아직 저장 전) 파편까지 더해서
+        if (total !== undefined && this.players.has(p.id)) this.sendJson(p, { type: 'shards', total: total + Math.floor(p.earnSent) });
+      }
+    } catch (e) {
+      // 실패하면 다음 저장 때 다시
+      for (const { p, shards, dmg } of who) {
+        p.earn += shards;
+        p.earnSent += shards;
+        p.dmgUnsaved += dmg;
+      }
+      console.error('credit failed', e);
+    }
+  }
+
+  private async reloadLoadout(p: SP) {
+    if (!p.token) return;
+    try {
+      const a = await this.vault().loadout(p.token);
+      if (!a || !this.players.has(p.id)) return;
+      this.applyLoadout(p, a);
+      this.sendJson(p, { type: 'loadout', loadout: this.loadoutInfo(p) });
+    } catch (e) {
+      console.error('reload loadout failed', e);
+    }
   }
 
   // ─────────────────────────────────────────── 메인 루프
@@ -369,6 +560,22 @@ export class Arena extends DurableObject<Env> {
 
     // 4) 전 세계 체력에 데미지 보고 (1초마다)
     if (now - this.lastReport >= 1) void this.report(false);
+
+    // 5) 파편: 2초마다 알림, 15초마다 계정에 저장, 폭주를 버텨내면 보너스
+    if (now - this.lastEarnNotice >= 2) {
+      this.lastEarnNotice = now;
+      this.flushEarnNotices();
+    }
+    if (now - this.lastSave >= 15) {
+      this.lastSave = now;
+      void this.saveEarnings([...this.players.values()]);
+    }
+    for (const a of this.actions) {
+      if (a.kind !== ACTION.RAGE || this.rageRewarded.has(a.id)) continue;
+      if (now < a.start + RAGE.total) continue;
+      this.rageRewarded.add(a.id);
+      for (const p of this.players.values()) if (p.alive) this.addEarn(p, EARN.rageSurvive, 0, '폭주를 버텨냈어요');
+    }
   }
 
   private async report(force: boolean) {
@@ -405,7 +612,7 @@ export class Arena extends DurableObject<Env> {
   private pushAction(kind: number, start: number, data?: number[], target = 0): BossAction {
     const a: BossAction = { id: ++this.actionSeq, kind, start, target, dir: null, data };
     this.actions.push(a);
-    if (this.actions.length > 16) this.actions.shift();
+    if (this.actions.length > 40) this.actions.shift();
     this.broadcast({ type: 'action', a });
     if (kind !== ACTION.RAGE && kind !== ACTION.CORE) this.lastKind = kind;
     return a;
@@ -706,6 +913,7 @@ export class Arena extends DurableObject<Env> {
     const bonus = MINION.killBonus;
     this.pendingDamage += bonus;
     p.damageDealt += bonus;
+    this.addEarn(p, EARN.minionKill + bonus / EARN.perDamage, bonus);
     this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: p.id, bonus, boom: false });
   }
 
@@ -776,7 +984,7 @@ export class Arena extends DurableObject<Env> {
 
   private damagePlayer(p: SP, amount: number, src: string, from: V3 | null) {
     if (!p.alive) return;
-    if (this.env.DEV_GOD) amount = 0; // 개발용 화면 확인 (배포엔 없음)
+    if (this.env.DEV_GOD) return; // 개발용 화면 확인 (배포엔 없음)
     p.hp = Math.max(0, p.hp - amount);
     this.sendJson(p, { type: 'hurt', amount, src, from });
     if (p.hp <= 0) {

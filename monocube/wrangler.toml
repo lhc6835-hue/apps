@@ -15,9 +15,17 @@ class_name = "Arena"
 name = "CORE"
 class_name = "BossCore"
 
+[[durable_objects.bindings]]
+name = "VAULT"
+class_name = "Vault"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Arena", "BossCore"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Vault"]
 
 [vars]
 # 시즌 1 보스 체력

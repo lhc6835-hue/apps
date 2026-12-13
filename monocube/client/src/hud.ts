@@ -1,4 +1,5 @@
 // 화면 UI 갱신
+import { type MeleeDef, RARITY_COLOR, RARITY_NAME, type RangedDef } from '../../shared/weapons';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export class Hud {
@@ -36,7 +37,40 @@ export class Hud {
     slot0: $('slot-0'),
     slot1: $('slot-1'),
     titleHp: $('title-hp-num'),
+    shards: $('shards-num'),
+    earnPop: $('earn-pop'),
   };
+  private shownShards = -1;
+  private targetShards = 0;
+
+  setShards(total: number) {
+    this.targetShards = total;
+    if (this.shownShards < 0) {
+      this.shownShards = total;
+      this.el.shards.textContent = total.toLocaleString();
+    }
+  }
+
+  /** 파편을 벌면: 숫자 옆에 +N이 떠오르고, 특별 보너스는 알림에도 */
+  earn(n: number, why?: string) {
+    const d = document.createElement('span');
+    d.textContent = `+${n}`;
+    if (why) d.className = 'big';
+    this.el.earnPop.append(d);
+    setTimeout(() => d.remove(), 1400);
+    this.targetShards += n;
+    if (why) this.feed(`${why} · 파편 +${n}`, 'gold');
+  }
+
+  setWeapons(r: RangedDef, rLv: number, m: MeleeDef, mLv: number) {
+    const fill = (el: HTMLElement, name: string, lv: number, rarity: number, sub: string) => {
+      el.querySelector('b')!.textContent = lv ? `${name} +${lv}` : name;
+      el.querySelector('small')!.textContent = `${RARITY_NAME[rarity]} · ${sub}`;
+      el.style.setProperty('--rar', RARITY_COLOR[rarity]);
+    };
+    fill(this.el.slot0, r.name, rLv, r.rarity, r.pellets > 1 ? '산탄' : r.burst ? `${r.burst}점사` : r.pierce ? '관통' : r.splash ? '폭발' : `약점 ×${r.critMul}`);
+    fill(this.el.slot1, m.name, mLv, m.rarity, m.quake ? '3타 충격' : '3단 콤보');
+  }
 
   show(on: boolean) {
     this.el.hud.classList.toggle('hidden', !on);
@@ -73,6 +107,11 @@ export class Hud {
       const r = Math.max(0, this.shownHp / this.maxHp);
       this.el.bossFill.style.width = `${(r * 100).toFixed(4)}%`;
       this.el.pct.textContent = `${(r * 100).toFixed(6)}%`;
+    }
+    if (this.shownShards >= 0 && this.shownShards !== this.targetShards) {
+      const d = this.targetShards - this.shownShards;
+      this.shownShards = Math.abs(d) < 1 ? this.targetShards : this.shownShards + d * Math.min(1, dt * 6);
+      this.el.shards.textContent = Math.round(this.shownShards).toLocaleString();
     }
     if (this.hitTimer > 0) this.hitTimer -= dt;
     if (this.hurtTimer > 0) {

@@ -33,6 +33,7 @@
       <div id="feed"></div>
 
       <div id="me">
+        <div id="shards"><i class="gem"></i><b id="shards-num">0</b><span>파편</span><em id="earn-pop"></em><button id="shop-btn" type="button">상점 <kbd>B</kbd></button></div>
         <div class="hp-row"><span class="lbl">HP</span><div id="hp-bar"><i id="hp-fill"></i></div><span id="hp-num">100</span></div>
         <div class="cd-row">
           <div class="cd" id="cd-dash"><i></i><span>대시 <kbd>Shift</kbd></span></div>
@@ -52,6 +53,27 @@
       <div id="defeated" class="hidden"><h1>격파</h1><p>모두의 힘으로 모노큐브를 쓰러뜨렸어요. 다음 시즌을 기다려 주세요.</p></div>
     </div>
 
+    <!-- 상점 -->
+    <div id="shop" class="hidden">
+      <div class="shop-win">
+        <header>
+          <h2>상점</h2>
+          <nav><button data-tab="gacha" class="on">무기 뽑기</button><button data-tab="inv">내 무기</button><button data-tab="acct">계정</button></nav>
+          <div class="shop-shards"><i class="gem"></i><b id="shop-shards">0</b></div>
+          <button id="shop-close" type="button" aria-label="닫기">✕</button>
+        </header>
+        <section id="tab-gacha" class="tab"></section>
+        <section id="tab-inv" class="tab hidden"></section>
+        <section id="tab-acct" class="tab hidden"></section>
+        <p id="shop-msg"></p>
+      </div>
+    </div>
+    <div id="reveal" class="hidden">
+      <div class="stage3d"><div class="lootcube"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="burst"></div></div>
+      <div class="cards"></div>
+      <p class="hint">눌러서 계속</p>
+    </div>
+
     <div id="rotate"><div>📱↻</div><p>화면을 가로로 돌려주세요</p></div>
 
     <!-- 시작 화면 -->
@@ -64,6 +86,7 @@
           <input id="nick" maxlength="12" placeholder="닉네임" autocomplete="off" />
           <button type="submit">입장</button>
         </form>
+        <div id="title-acct"><span id="title-shards"><i class="gem"></i><b>—</b> 파편</span><button id="title-shop" type="button">상점 · 무기 뽑기</button></div>
         <p id="join-err"></p>
         <div class="keys touch-keys">
           <div><kbd>왼쪽</kbd> 끌어서 이동</div>

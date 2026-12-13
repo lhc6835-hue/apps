@@ -31,9 +31,10 @@ export class Net {
     this.jitter = Number(q.get('jitter') || 0);
   }
 
-  connect(name: string): Promise<void> {
+  connect(name: string, token: string | null = null): Promise<void> {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/ws?name=${encodeURIComponent(name)}`);
+    const tk = token ? `&token=${encodeURIComponent(token)}` : '';
+    const ws = new WebSocket(`${proto}//${location.host}/ws?name=${encodeURIComponent(name)}${tk}`);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     return new Promise((resolve, reject) => {

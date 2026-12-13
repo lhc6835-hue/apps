@@ -312,7 +312,12 @@ export function readMessage(buf: ArrayBuffer | Uint8Array): { type: number; r: R
 
 // ───────────── JSON 이벤트
 export type ServerEvent =
-  | { type: 'welcome'; id: number; arena: string; names: Record<number, string>; actions: BossAction[]; weak: WeakTile | null }
+  | { type: 'welcome'; id: number; arena: string; names: Record<number, string>; actions: BossAction[]; weak: WeakTile | null; loadout: LoadoutInfo }
+  | { type: 'loadout'; loadout: LoadoutInfo }
+  /** 파편을 벌었어요 (why가 있으면 특별 보너스) */
+  | { type: 'earn'; n: number; why?: string }
+  /** 저장된 파편 잔액 */
+  | { type: 'shards'; total: number }
   | { type: 'join'; id: number; name: string }
   | { type: 'leave'; id: number }
   | { type: 'action'; a: BossAction }
@@ -328,4 +333,14 @@ export type ServerEvent =
   /** 내 공격이 큐블릿에 맞음 (서버 확인) */
   | { type: 'minionHit'; id: number; dmg: number; p: V3 };
 
-export type ClientEvent = { type: 'ping'; c: number } | { type: 'slot'; slot: number };
+export type ClientEvent = { type: 'ping'; c: number } | { type: 'slot'; slot: number } | { type: 'loadout' };
+
+/** 경기장에서 쓰는 무기 (서버가 계정에서 읽어 확정) */
+export interface LoadoutInfo {
+  ranged: string;
+  rangedLv: number;
+  melee: string;
+  meleeLv: number;
+  /** 계정이 있어 파편이 저장되는지 */
+  saved: boolean;
+}

@@ -76,26 +76,7 @@ export const BTN = {
   RELEASE: 8,
 };
 
-// ── 무기 (1단계: 기본 무기 2종) ──────────────────────────────
-export const WEAPONS = {
-  rifle: {
-    name: '펄스 라이플',
-    damage: 12,
-    interval: 0.115,
-    serverMinInterval: 0.095,
-    range: 480,
-    critMul: 3,
-  },
-  blade: {
-    name: '에너지 블레이드',
-    damage: [34, 34, 90],
-    interval: 0.32,
-    serverMinInterval: 0.26,
-    comboWindow: 0.9,
-    range: 4.4,
-    critMul: 2.5,
-  },
-};
+// 무기 성능은 shared/weapons.ts
 
 // ── 보스가 플레이어에게 주는 피해 ──────────────────────────────
 export const BOSS_DMG = {

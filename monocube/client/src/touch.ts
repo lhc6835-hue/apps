@@ -19,7 +19,7 @@ export function haptic(ms: number) {
 const LOOK_GAIN = 2.3; // 손가락 1px = 마우스 2.3px
 const STICK_R = 58;
 
-type BtnKey = 'fire' | 'jump' | 'dash' | 'grap' | 'aim' | 'swap' | 'drop';
+type BtnKey = 'fire' | 'jump' | 'dash' | 'grap' | 'aim' | 'swap' | 'drop' | 'shop';
 
 export class TouchControls {
   private root: HTMLDivElement;
@@ -42,7 +42,8 @@ export class TouchControls {
       <div class="tbtn grap" data-k="grap"><span>갈고리</span></div>
       <div class="tbtn aim" data-k="aim"><span>조준</span></div>
       <div class="tbtn swap" data-k="swap"><span>라이플</span></div>
-      <div class="tbtn drop hidden" data-k="drop"><span>내리기</span></div>`;
+      <div class="tbtn drop hidden" data-k="drop"><span>내리기</span></div>
+      <div class="tbtn shop" data-k="shop"><span>상점</span></div>`;
     document.getElementById('hud')!.appendChild(root);
     this.root = root;
     this.base = root.querySelector('.stick-base')!;
@@ -107,6 +108,10 @@ export class TouchControls {
     hold('dash', () => (game.btnQueue |= BTN.DASH));
     hold('grap', () => (game.btnQueue |= BTN.GRAPPLE));
     hold('drop', () => (game.btnQueue |= BTN.RELEASE));
+    hold('shop', () => {
+      game.mouseDown = false;
+      document.getElementById('shop-btn')?.click();
+    });
     hold('aim', () => (game.rightDown = !game.rightDown));
     hold('swap', () => {
       game.setSlot(1 - game.slot);

@@ -219,18 +219,28 @@ class Debris {
 
 // ─────────────────────────────────────────── 총알 궤적
 class Tracers {
-  private pool: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number; life: number }[] = [];
+  private pool: { m: THREE.Mesh; u: { uColor: { value: THREE.Color }; uK: { value: number }; uLen: { value: number } }; t: number; life: number }[] = [];
   private i = 0;
-  constructor(scene: THREE.Scene, n = 48) {
+  constructor(scene: THREE.Scene, n = 64) {
     const g = new THREE.BoxGeometry(1, 1, 1);
     g.translate(0, 0, 0.5);
     for (let k = 0; k < n; k++) {
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      const u = { uColor: { value: new THREE.Color() }, uK: { value: 0 }, uLen: { value: 1 } };
+      // 총구 쪽(카메라 바로 앞)은 흐리게 시작해서 몇 m 뒤부터 밝아져요. 화면 전체가 번지지 않게
+      const mat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: u,
+        vertexShader: `varying float vZ; void main(){ vZ = position.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+        fragmentShader: `uniform vec3 uColor; uniform float uK, uLen; varying float vZ;
+          void main(){ float d = vZ * uLen; float a = smoothstep(0.5, 7.0, d) * 0.85 + 0.15 * smoothstep(0.0, 0.5, d); gl_FragColor = vec4(uColor * a * uK, 1.0); }`,
+      });
       const m = new THREE.Mesh(g, mat);
       m.visible = false;
       m.frustumCulled = false;
       scene.add(m);
-      this.pool.push({ m, mat, t: 0, life: 0.09 });
+      this.pool.push({ m, u, t: 0, life: 0.09 });
     }
   }
   fire(a: V3, b: V3, color: THREE.Color, width = 0.06, life = 0.09) {
@@ -241,7 +251,9 @@ class Tracers {
     o.m.position.copy(A);
     o.m.quaternion.setFromUnitVectors(Z, B.sub(A).normalize());
     o.m.scale.set(width, width, len);
-    o.mat.color.copy(color);
+    o.u.uColor.value.copy(color);
+    o.u.uLen.value = len;
+    o.u.uK.value = 1;
     o.t = 0;
     o.life = life;
     o.m.visible = true;
@@ -255,7 +267,7 @@ class Tracers {
         o.m.visible = false;
         continue;
       }
-      o.mat.opacity = k;
+      o.u.uK.value = k;
       o.m.scale.x = o.m.scale.y = Math.max(0.01, o.m.scale.x * (0.85 + 0.15 * k));
     }
   }

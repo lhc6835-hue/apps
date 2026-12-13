@@ -1,9 +1,11 @@
 import type { Arena } from './arena';
 import type { BossCore } from './core';
+import type { Vault } from './vault';
 
 export interface Env {
   ARENA: DurableObjectNamespace<Arena>;
   CORE: DurableObjectNamespace<BossCore>;
+  VAULT: DurableObjectNamespace<Vault>;
   /** 로컬 개발(wrangler dev): Workers 정적 에셋 */
   ASSETS?: Fetcher;
   /** 배포: 게임 화면 파일을 KV에 올려두고 여기서 꺼내 줘요 (scripts/deploy.mjs) */

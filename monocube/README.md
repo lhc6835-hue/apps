@@ -45,6 +45,12 @@ npx wrangler dev --port 8787 --var DEV_FIRST_RAGE:5 --var DEV_PATTERNS:6,4 --var
 | `scripts/` | 개발 서버 실행, 네트워크 봇 테스트 |
 | `tests/` | 단위 테스트 |
 
+## 계정과 상점
+
+- 계정, 파편, 무기, 뽑기 기록은 Durable Object `Vault`(내장 SQLite) 하나에 저장돼요. 따로 데이터베이스를 만들 필요가 없어요.
+- 무기 성능, 뽑기 확률, 파편 버는 양은 전부 `shared/weapons.ts`에 있어요. 서버와 화면이 같은 표를 써요.
+- 로컬(`wrangler dev`)에서는 `.wrangler/state`에 따로 저장돼서 배포된 계정과 섞이지 않아요.
+
 ## 배포
 
 ```bash
