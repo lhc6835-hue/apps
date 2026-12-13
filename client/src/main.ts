@@ -2,7 +2,9 @@ import './style.css';
 import { sfx } from './audio';
 import { Game } from './game';
 import type { Quality } from './render/stage';
+import { IS_TOUCH } from './touch';
 
+if (IS_TOUCH) document.body.classList.add('touch');
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const game = new Game(canvas);
 
@@ -15,7 +17,8 @@ const err = document.getElementById('join-err')!;
 const btn = document.querySelector('#join button') as HTMLButtonElement;
 
 nick.value = localStorage.getItem('mc.nick') ?? '';
-quality.value = localStorage.getItem('mc.quality') ?? 'high';
+// 휴대폰은 처음엔 가벼운 설정으로
+quality.value = localStorage.getItem('mc.quality') ?? (IS_TOUCH ? 'low' : 'high');
 musicVol.value = localStorage.getItem('mc.music') ?? '0.45';
 sens.value = localStorage.getItem('mc.sens') ?? '1';
 game.stage.setQuality(quality.value as Quality);
@@ -42,6 +45,8 @@ const unlock = () => {
 };
 window.addEventListener('pointerdown', unlock);
 window.addEventListener('keydown', unlock);
+// iOS 사파리는 손을 뗄 때(touchend)만 소리를 켜 줘요
+window.addEventListener('touchend', unlock);
 
 // ── 시작 화면에 실시간 보스 체력
 async function pollStatus() {
@@ -71,12 +76,26 @@ document.getElementById('join')!.addEventListener('submit', async (e) => {
   try {
     await game.join(name);
     document.getElementById('title')!.classList.add('hidden');
-    if (!game.bot) canvas.requestPointerLock();
+    if (IS_TOUCH) enterMobileFullscreen();
+    else if (!game.bot) canvas.requestPointerLock();
   } catch {
     err.textContent = '서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.';
     btn.disabled = false;
   }
 });
+
+/** 휴대폰: 전체 화면 + 가로 고정 (지원하는 브라우저에서만, 안 되면 조용히 넘어가요) */
+function enterMobileFullscreen() {
+  const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+  try {
+    const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen?.();
+    Promise.resolve(p)
+      .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
+      .catch(() => {});
+  } catch {
+    /* 지원 안 함 */
+  }
+}
 
 // ── 메인 루프
 let last = performance.now();

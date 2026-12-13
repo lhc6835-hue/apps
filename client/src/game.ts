@@ -15,6 +15,7 @@ import { Effects } from './render/effects';
 import { PALETTE, Stage } from './render/stage';
 import { SWING_TIMING, ViewModel } from './render/viewmodel';
 import { spring } from './render/spring';
+import { IS_TOUCH, TouchControls, haptic } from './touch';
 
 const v = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
 const arr = (x: THREE.Vector3): V3 => [x.x, x.y, x.z];
@@ -80,7 +81,10 @@ export class Game {
 
   // ── 입력
   keys = new Set<string>();
-  private btnQueue = 0;
+  btnQueue = 0;
+  /** 터치 조이스틱 [오른쪽, 앞] -1..1 */
+  touchMove: [number, number] = [0, 0];
+  private touch: TouchControls | null = null;
   mouseDown = false;
   rightDown = false;
   private mdx = 0;
@@ -133,6 +137,7 @@ export class Game {
     this.joined = true;
     this.vm.root.visible = true;
     this.hud.show(true);
+    if (IS_TOUCH && !this.touch) this.touch = new TouchControls(this);
     sfx.playMusic('battle');
   }
 
@@ -165,7 +170,7 @@ export class Game {
     });
     canvas.addEventListener('mousedown', (e) => {
       if (!this.joined) return;
-      if (!this.locked && !this.bot) {
+      if (!this.locked && !this.bot && !IS_TOUCH) {
         canvas.requestPointerLock();
         return;
       }
@@ -180,7 +185,7 @@ export class Game {
     window.addEventListener('wheel', () => this.joined && this.setSlot(1 - this.slot));
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
-      if (this.joined) this.hud.setPaused(!this.locked && !this.bot);
+      if (this.joined && !IS_TOUCH) this.hud.setPaused(!this.locked && !this.bot);
     });
     window.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
@@ -251,8 +256,8 @@ export class Game {
     const up = Y.clone().applyQuaternion(this.bodyQ);
     this.bodyQ.premultiply(new THREE.Quaternion().setFromUnitVectors(up, this.frameUp(this.phys))).normalize();
 
-    const f = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const r = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const f = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) + this.touchMove[1];
+    const r = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + this.touchMove[0];
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.bodyQ);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.bodyQ);
     const wish = fwd.multiplyScalar(f).addScaledVector(right, r);
@@ -441,6 +446,7 @@ export class Game {
         this.dmgFlash = 1;
         this.ca = Math.max(this.ca, 0.6);
         if (m.from) this.hud.hurt(this.screenAngle(m.from));
+        haptic(40);
         break;
       case 'feed':
         this.hud.feed(m.text, m.kind);
@@ -541,6 +547,7 @@ export class Game {
     }
     this.net.send(encodeAttack({ weapon: WEAPON_ID.BLADE, combo, t: now, origin: eye, dir: look }));
     if (!local) return;
+    haptic(heavy ? 25 : 12);
     const [i, j] = tileIndex(face, local);
     const crit = isWeak(this.weak, face, i, j);
     const dmg = bladeDamage(combo, crit);
@@ -762,6 +769,7 @@ export class Game {
     this.hud.tick(dt);
     this.hud.setGlobal(this.displayHp(), this.global.maxHp, this.global.dps, this.global.online, this.global.season, this.global.state === 1);
     this.hud.setCooldowns(this.phys.dashCd / PLAYER.dashCd, this.phys.gCd / PLAYER.grappleCd);
+    this.touch?.update();
     this.hud.setRiding(this.phys.mode === MODE.CUBE);
     this.hud.setSpread(Math.max(0, (hs > 2 ? 5 : 0) - (this.rightDown ? 4 : 0)));
     this.hud.setDead(!this.alive, PLAYER.respawnSec - (performance.now() / 1000 - this.deadAt));
