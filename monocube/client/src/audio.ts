@@ -264,7 +264,27 @@ export class Sfx {
     this.play('land', { vol: Math.min(1, 0.3 + speed / 30), rate: 1.1 });
   }
   grapple() {
-    this.play('grapple', { vol: 0.7 });
+    this.play('grapple', { vol: 0.7, rate: 1.1 });
+  }
+  /** 갈고리가 꽂힘: 금속이 박히는 소리(갈고리 쪽) + 줄이 팽팽해지는 소리와 바람(내 쪽) */
+  hookLatch(pos: V3, mine: boolean) {
+    this.play('attach', { pos, ref: mine ? 60 : 25, vol: mine ? 0.85 : 0.5, rate: 1.35 });
+    this.play('hit_melee2', { pos, ref: mine ? 60 : 25, vol: mine ? 0.4 : 0.25, rate: 1.7 });
+    if (mine) {
+      this.play('grapple', { vol: 0.32, rate: 1.9, delay: 0.02 });
+      this.play('dash', { vol: 0.5, rate: 0.75, delay: 0.05 });
+    }
+  }
+  hookMiss() {
+    this.play('grapple', { vol: 0.45, rate: 0.85 });
+  }
+  /** 줄을 감아 들임 */
+  hookReel() {
+    this.play('grapple', { vol: 0.25, rate: 2.3 });
+  }
+  /** 손에 철컥 돌아옴 */
+  hookHome() {
+    this.play('ui_click', { vol: 0.4, rate: 0.7, vary: 0.04 });
   }
   attach() {
     this.play('attach', { vol: 0.8, rate: 0.8 });

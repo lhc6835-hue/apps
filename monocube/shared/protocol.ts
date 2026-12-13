@@ -138,9 +138,11 @@ export interface RemotePlayer {
   pos: V3; // mode=1이면 큐브 로컬, 아니면 월드
   look: V3; // 월드 기준 시선
   hp: number;
-  flags: number; // 1: 살아있음, 2: 근접무기 들고 있음, 4: 이번 틱 공격함
+  flags: number; // 1: 살아있음, 2: 근접무기 들고 있음, 4: 이번 틱 공격함, 8: 갈고리 사용 중
+  /** flags에 HOOK이 있을 때만: 갈고리 끝 (gk=0 큐브 로컬, 1 월드), 단계, 날아간 정도(0~1) */
+  hook?: { gk: number; gs: number; gp: V3; prog: number };
 }
-export const PF = { ALIVE: 1, MELEE: 2, ATTACKED: 4 } as const;
+export const PF = { ALIVE: 1, MELEE: 2, ATTACKED: 4, HOOK: 8 } as const;
 
 export interface HitRec {
   by: number;
@@ -198,7 +200,16 @@ export function encodeSnapshotShared(g: GlobalState, players: RemotePlayer[], hi
     w.i16(Math.max(-32767, Math.min(32767, Math.round(p.pos[2] * sc))));
     w.i16(q16u(p.look[0])); w.i16(q16u(p.look[1])); w.i16(q16u(p.look[2]));
     w.u8(Math.max(0, Math.min(255, Math.round(p.hp))));
-    w.u8(p.flags);
+    const hk = p.flags & PF.HOOK ? p.hook : undefined;
+    w.u8(hk ? p.flags : p.flags & ~PF.HOOK);
+    if (hk) {
+      const hs = hk.gk === 0 ? LOCAL_SCALE : POS_SCALE;
+      w.u8(hk.gk | (hk.gs << 1));
+      w.i16(Math.max(-32767, Math.min(32767, Math.round(hk.gp[0] * hs))));
+      w.i16(Math.max(-32767, Math.min(32767, Math.round(hk.gp[1] * hs))));
+      w.i16(Math.max(-32767, Math.min(32767, Math.round(hk.gp[2] * hs))));
+      w.u8(Math.round(Math.max(0, Math.min(1, hk.prog)) * 255));
+    }
   }
   const nh = Math.min(255, hits.length);
   w.u8(nh);
@@ -239,7 +250,8 @@ export function encodeSnapshot(t: number, ack: number, self: Phys, hp: number, a
   w.f32(self.dashT);
   w.f32(self.dashCd);
   w.v3f(self.gp);
-  w.u8(self.gk);
+  w.u8(self.gk | (self.gs << 1) | (self.gf << 3));
+  w.f32(self.gd);
   w.f32(self.gT);
   w.f32(self.gCd);
   w.u8(Math.max(0, Math.min(255, Math.round(hp))));
@@ -259,11 +271,15 @@ export function decodeSnapshot(r: Reader): Snapshot {
   const dashT = r.f32();
   const dashCd = r.f32();
   const gp = r.v3f();
-  const gk = r.u8();
+  const gb = r.u8();
+  const gk = gb & 1;
+  const gs = (gb >> 1) & 3;
+  const gf = gb >> 3;
+  const gd = r.f32();
   const gT = r.f32();
   const gCd = r.f32();
   const selfHp = r.u8();
-  const self: Phys = { mode, face, p, v, ground: !!(fl & 1), jumps, dashT, dashCd, gp, gk, gT, gCd };
+  const self: Phys = { mode, face, p, v, ground: !!(fl & 1), jumps, dashT, dashCd, gp, gk, gs, gd, gf, gT, gCd };
   const global: GlobalState = {
     hp: r.f64(),
     maxHp: r.f64(),
@@ -283,7 +299,15 @@ export function decodeSnapshot(r: Reader): Snapshot {
     const look: V3 = [r.i16() / 32767, r.i16() / 32767, r.i16() / 32767];
     const hp = r.u8();
     const flags = r.u8();
-    players.push({ id, mode: pm, face: pf, pos, look, hp, flags });
+    let hook: RemotePlayer['hook'];
+    if (flags & PF.HOOK) {
+      const b = r.u8();
+      const gk = b & 1;
+      const hs = gk === 0 ? LOCAL_SCALE : POS_SCALE;
+      const gp: V3 = [r.i16() / hs, r.i16() / hs, r.i16() / hs];
+      hook = { gk, gs: (b >> 1) & 3, gp, prog: r.u8() / 255 };
+    }
+    players.push({ id, mode: pm, face: pf, pos, look, hp, flags, hook });
   }
   const nh = r.u8();
   const hits: HitRec[] = [];

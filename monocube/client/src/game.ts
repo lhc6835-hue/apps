@@ -32,7 +32,7 @@ import { isWeak, rayBoxes, rayCube } from '../../shared/combat';
 import { Body, VSTATE, cellOf, fromB64, vCenter, vIdx, voxelMaxHp } from '../../shared/body';
 import { type MeleeDef, type RangedDef, meleeDamage, meleeDef, nextComboFor, rangedDamage, rangedDef } from '../../shared/weapons';
 import { type V3, dist3, norm3 } from '../../shared/math';
-import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, newPhys, step, upWorld } from '../../shared/physics';
+import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, hookTarget, newPhys, ropeAnchor, step, upWorld } from '../../shared/physics';
 import { MSG, PF, type MinionRec, type RemotePlayer, type ServerEvent, type Snapshot, WEAPON_ID, decodeSnapshot, encodeAttack, encodeInputs, quantizeInput, readMessage } from '../../shared/protocol';
 import { sfx } from './audio';
 import { Hud } from './hud';
@@ -40,6 +40,7 @@ import { Net } from './net';
 import { Avatars } from './render/avatars';
 import { BossView, voxelOut } from './render/boss';
 import { Effects } from './render/effects';
+import { HookRope } from './render/grapple';
 import { MinionView, RainFx, type RainView, SweepFx } from './render/patterns';
 import { PALETTE, Stage } from './render/stage';
 import { SWING_TIMING, ViewModel } from './render/viewmodel';
@@ -71,6 +72,12 @@ export class Game {
   stage: Stage;
   boss: BossView;
   fx: Effects;
+  /** 내 갈고리 연출 */
+  private hook!: HookRope;
+  /** 다른 플레이어의 갈고리 연출 */
+  private remoteHooks = new Map<number, HookRope>();
+  /** 끌려가는 동안 몸이 기울어지는 정도 (라디안) */
+  private hookRoll = 0;
   vm: ViewModel;
   avatars: Avatars;
   hud = new Hud();
@@ -179,6 +186,11 @@ export class Game {
     this.stage = new Stage(canvas);
     this.boss = new BossView(this.stage.scene);
     this.fx = new Effects(this.stage.scene, document.getElementById('dmg-layer')!);
+    this.hook = new HookRope(this.stage.scene, this.fx.particles, true);
+    this.hook.onHome = () => {
+      this.vm.hookHome();
+      sfx.hookHome();
+    };
     this.rainFx = new RainFx(this.stage.scene);
     this.sweepFx = new SweepFx(this.stage.scene);
     this.minionView = new MinionView(this.stage.scene);
@@ -370,7 +382,25 @@ export class Game {
     if (ev.grappleFired) {
       sfx.grapple();
       this.vm.grapple(true);
+      this.kickPitch -= 0.012;
     }
+    if (ev.grappleMiss && !this.hook.busy) {
+      sfx.hookMiss();
+      this.vm.grapple(true);
+      this.hook.miss(this.handWorld(), this.lookWorld(this.pose(this.simT)));
+    }
+    if (ev.latched) {
+      const pose = this.pose(this.simT);
+      sfx.hookLatch(hookTarget(this.phys, pose), true);
+      this.vm.hookLatch();
+      // 확 잡아채이는 느낌: 시야가 넓어지고 살짝 흔들려요
+      this.fovKick = Math.max(this.fovKick, 0.7);
+      this.trauma = Math.min(1, this.trauma + 0.14);
+      this.ca += 0.35;
+      haptic(18);
+    }
+    if (ev.released || ev.hookLost) sfx.hookReel();
+    if (ev.hookLost) this.hook.lost();
     if (ev.attached) {
       sfx.attach();
       this.trauma = Math.min(1, this.trauma + 0.2);
@@ -958,6 +988,7 @@ export class Game {
       .multiply(this.frameQ(this.phys, pose))
       .multiply(this.bodyQ)
       .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.pitch + this.kickPitch))
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), this.hookRoll))
       .multiply(shakeQ);
     cam.position.copy(ep);
     cam.quaternion.copy(q);
@@ -985,14 +1016,12 @@ export class Game {
       ground: this.phys.ground,
       ads: this.rightDown,
       time: this.time,
-      grappling: this.phys.mode === MODE.GRAPPLE,
+      grappling: this.phys.mode === MODE.GRAPPLE || this.hook.busy,
       tint: PALETTE.seam,
+      hookDir: this.hook.busy ? this.hook.tip.clone().sub(cam.position).applyQuaternion(cam.quaternion.clone().invert()) : null,
+      hookTaut: this.hook.phase === 'latched',
     });
-    if (this.phys.mode === MODE.GRAPPLE) {
-      const target = this.phys.gk === 0 ? toWorld(pose, this.phys.gp) : this.phys.gp;
-      const hand = new THREE.Vector3(-0.35, -0.3, -0.6).applyQuaternion(cam.quaternion).add(cam.position);
-      this.fx.rope.set(true, arr(hand), target, this.time);
-    } else this.fx.rope.set(false);
+    this.updateHook(dt, pose, cam);
 
     // ── 화면 후처리 값
     this.ca *= Math.exp(-dt * 5);
@@ -1376,8 +1405,82 @@ export class Game {
       const feet = r.mode === MODE.CUBE ? toWorld(pose, r.pos) : r.pos;
       const up = r.mode === MODE.CUBE ? dirToWorld(pose, FACE_N[r.face]) : ([0, 1, 0] as V3);
       this.avatars.place(id, feet, up, r.look, { alive: !!(r.flags & PF.ALIVE), melee: !!(r.flags & PF.MELEE), attacked: !!(last.players.get(id)!.flags & PF.ATTACKED), hp: r.hp }, dt);
+      this.updateRemoteHook(id, r, feet, up, pose, dt);
     }
     for (const id of this.avatars.ids()) if (!seen.has(id)) this.avatars.remove(id);
+    for (const [id, h] of this.remoteHooks) {
+      if (seen.has(id)) continue;
+      if (h.busy) {
+        h.reel();
+        h.update(dt, this.stage.camera, { anchor: arr(h.tip) }, this.time);
+      } else {
+        h.dispose(this.stage.scene);
+        this.remoteHooks.delete(id);
+      }
+    }
+  }
+
+  /** 다른 플레이어의 갈고리: 스냅샷에 실린 단계가 바뀌는 순간을 잡아 연출해요 */
+  private updateRemoteHook(id: number, r: RemotePlayer, feet: V3, up: V3, pose: Pose, dt: number) {
+    let h = this.remoteHooks.get(id);
+    if (!r.hook && !h) return;
+    if (!h) {
+      h = new HookRope(this.stage.scene, this.fx.particles, false);
+      this.remoteHooks.set(id, h);
+    }
+    const anchor: V3 = [feet[0] + up[0] * 1.3, feet[1] + up[1] * 1.3, feet[2] + up[2] * 1.3];
+    const hk = r.hook;
+    let target: V3 | undefined;
+    if (hk) {
+      target = hk.gk === 0 ? toWorld(pose, hk.gp) : hk.gp;
+      if (hk.gs === 1 && (h.phase === 'idle' || h.phase === 'reel')) h.fire(anchor);
+      if (hk.gs === 2 && h.phase !== 'latched') {
+        h.latch(target);
+        sfx.hookLatch(target, false);
+      }
+    } else if (h.phase === 'fly' || h.phase === 'latched') h.reel();
+    h.update(dt, this.stage.camera, { anchor, target, prog: hk ? hk.prog : 1, speed: 40 }, this.time);
+  }
+
+  /** 1인칭 왼손 갈고리 장치 위치 (월드) */
+  private handWorld(): V3 {
+    // 1인칭 무기는 다른 카메라로 그려서, 화면에 보이는 발사구 자리를 실제 공간으로 옮겨요
+    const ndc = this.vm.hookNDC(this.stage.viewCam);
+    const cam = this.stage.camera;
+    const p = new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(cam).sub(cam.position).normalize().multiplyScalar(0.7).add(cam.position);
+    return arr(p);
+  }
+
+  /** 내 갈고리: 예측한 물리 상태를 따라 연출 단계를 맞춰요 (서버 보정으로 바뀌어도 자연스럽게) */
+  private updateHook(dt: number, pose: Pose, cam: THREE.PerspectiveCamera) {
+    const ph = this.phys;
+    const anchor = this.handWorld();
+    let target: V3 | undefined;
+    let prog = 1;
+    if (ph.gs) {
+      target = hookTarget(ph, pose);
+      if (ph.gs === 1) {
+        // 물리는 60Hz라 그 사이도 이어서 날아가게 보간해요
+        const d = dist3(target, ropeAnchor(ph, pose));
+        prog = d > 0 ? Math.max(0, Math.min(1, 1 - (ph.gd - PLAYER.hookSpeed * this.acc) / d)) : 1;
+        if (this.hook.phase === 'idle' || this.hook.phase === 'reel' || this.hook.phase === 'miss') this.hook.fire(anchor);
+      } else if (this.hook.phase !== 'latched') {
+        const n = ph.gk === 0 ? dirToWorld(pose, FACE_N[ph.gf]) : undefined;
+        this.hook.latch(target, n);
+      }
+    } else if (this.hook.phase === 'fly' || this.hook.phase === 'latched') {
+      this.hook.reel();
+    }
+    const speed = Math.hypot(ph.v[0], ph.v[1], ph.v[2]);
+    this.hook.update(dt, cam, { anchor, target, prog, speed }, this.time);
+
+    // 끌려가는 동안 옆으로 흐르는 만큼 몸을 기울여요
+    let rollT = 0;
+    if (ph.mode === MODE.GRAPPLE) {
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+      rollT = Math.max(-0.14, Math.min(0.14, -(ph.v[0] * right.x + ph.v[1] * right.y + ph.v[2] * right.z) * 0.006));
+    }
+    this.hookRoll += (rollT - this.hookRoll) * Math.min(1, dt * 6);
   }
 
   private updateNetText() {

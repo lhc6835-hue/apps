@@ -61,6 +61,18 @@ export class ViewModel {
   private landV = 0;
   private ads = 0;
   private handOut = 0;
+  // 갈고리 장치: 반동/당김 스프링, 장전된 갈고리 머리
+  private handKick = 0;
+  private handKickV = 0;
+  private handAim = new THREE.Quaternion();
+  private hookLoaded!: THREE.Group;
+  private loadPop = 1;
+  private loadPopV = 0;
+  private hookOut = false;
+  private hookCoil!: THREE.Mesh;
+  private handShake = 0;
+  /** 갈고리 줄이 나가는 구멍 */
+  private hookMuzzle = new THREE.Object3D();
 
   constructor(scene: THREE.Scene) {
     scene.add(this.root);
@@ -88,13 +100,43 @@ export class ViewModel {
     this.flashLight = new THREE.PointLight(PALETTE.seam, 0, 2.5, 2);
     this.setWeapons(RANGED[0], 0, MELEE[0], 0);
 
-    // ── 왼손 갈고리 장치
+    // ── 왼손 갈고리 장치 (손목에 찬 발사기, -Z가 앞)
     const Hd = this.hand;
-    Hd.add(box(0.09, 0.07, 0.16, metal, 0, 0, 0));
-    const hr = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.01, 8, 16), glow(4));
+    Hd.add(box(0.1, 0.075, 0.2, metal, 0, 0, 0.02));
+    Hd.add(box(0.06, 0.03, 0.16, metal2, 0, 0.05, 0.03));
+    // 줄 감개 (돌아가요)
+    this.hookCoil = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 12), metal2);
+    this.hookCoil.rotation.z = Math.PI / 2;
+    this.hookCoil.position.set(0.065, -0.005, 0.05);
+    Hd.add(this.hookCoil);
+    const coilGlow = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.007, 6, 18), glow(3));
+    coilGlow.rotation.y = Math.PI / 2;
+    coilGlow.position.copy(this.hookCoil.position);
+    Hd.add(coilGlow);
+    const hr = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.01, 8, 16), glow(4));
     hr.position.set(0, 0, -0.085);
     Hd.add(hr);
+    // 장전된 갈고리 머리 (쏘면 사라졌다가 감겨 돌아오면 철컥 다시 보여요)
+    const hl = new THREE.Group();
+    const tipM = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.08, 6), glow(5));
+    tipM.rotation.x = -Math.PI / 2;
+    tipM.position.z = -0.05;
+    hl.add(tipM);
+    for (let i = 0; i < 3; i++) {
+      const pv = new THREE.Group();
+      pv.rotation.z = (i / 3) * Math.PI * 2;
+      const cl = box(0.012, 0.012, 0.06, metal2, 0, 0.026, -0.02);
+      cl.rotation.x = 0.35;
+      pv.add(cl);
+      hl.add(pv);
+    }
+    hl.position.z = -0.1;
+    Hd.add(hl);
+    this.hookMuzzle.position.set(0, 0, -0.13);
+    Hd.add(this.hookMuzzle);
+    this.hookLoaded = hl;
     Hd.position.set(-0.32, -0.42, -0.45);
+    Hd.scale.setScalar(0.75);
     Hd.visible = false;
 
     // ── 베기 궤적
@@ -435,13 +477,37 @@ export class ViewModel {
     this.swingT = 0;
   }
 
+  /** 갈고리 발사: 손목이 뒤로 튀고 장전된 머리가 사라져요 */
   grapple(on: boolean) {
     this.hand.visible = true;
-    if (on) this.handOut = 1;
+    if (on) {
+      this.handOut = Math.max(this.handOut, 0.6);
+      this.handKickV += 9;
+      this.hookOut = true;
+    }
+  }
+
+  /** 꽂힘: 줄이 팽팽해지며 팔이 앞으로 확 끌려가요 */
+  hookLatch() {
+    this.handKickV -= 14;
+    this.handShake = 1;
+  }
+
+  /** 감겨 돌아옴: 철컥 장전 */
+  hookHome() {
+    this.hookOut = false;
+    this.loadPop = -0.6;
+    this.loadPopV = 0;
+    this.handKickV += 3;
   }
 
   landing(speed: number) {
     this.landV -= Math.min(1, speed / 25) * 4;
+  }
+
+  /** 화면에서 갈고리 발사구가 보이는 위치 (NDC) */
+  hookNDC(viewCam: THREE.Camera): THREE.Vector3 {
+    return this.hookMuzzle.getWorldPosition(new THREE.Vector3()).project(viewCam);
   }
 
   /** 화면에서 총구가 보이는 위치 (NDC) */
@@ -453,7 +519,10 @@ export class ViewModel {
     return this.swingT >= 0;
   }
 
-  update(dt: number, s: { mdx: number; mdy: number; speed: number; ground: boolean; ads: boolean; time: number; grappling: boolean; tint: THREE.Color }) {
+  update(
+    dt: number,
+    s: { mdx: number; mdy: number; speed: number; ground: boolean; ads: boolean; time: number; grappling: boolean; tint: THREE.Color; hookDir?: THREE.Vector3 | null; hookTaut?: boolean },
+  ) {
     // 마우스 움직임에 따라 무기가 살짝 늦게 따라옴
     this.swayX += (-s.mdx * 0.0006 - this.swayX) * Math.min(1, dt * 10);
     this.swayY += (s.mdy * 0.0006 - this.swayY) * Math.min(1, dt * 10);
@@ -515,9 +584,36 @@ export class ViewModel {
     if (this.rangedDef.model === 'rail') this.spinners.forEach((sp, i) => sp.o.scale.setScalar(1 + Math.min(0.35, Math.max(0, this.recoil * 1.2 - i * 0.04))));
     this.bladeGlow.opacity = 0.18 + 0.05 * Math.sin(s.time * 20);
 
-    // 왼손
-    this.handOut += ((s.grappling ? 1 : 0) - this.handOut) * Math.min(1, dt * 8);
+    // 왼손: 갈고리를 쓰는 동안 앞으로 뻗어 줄 끝을 겨눠요
+    const want = s.grappling || this.hookOut ? 1 : 0;
+    this.handOut += (want - this.handOut) * Math.min(1, dt * (want ? 14 : 6));
+    [this.handKick, this.handKickV] = spring(this.handKick, this.handKickV, 180, 13, dt);
+    let lpd: number;
+    [lpd, this.loadPopV] = spring(this.loadPop - 1, this.loadPopV, 300, 14, dt);
+    this.loadPop = lpd + 1;
+    this.handShake *= Math.exp(-dt * 5);
     this.hand.visible = this.handOut > 0.02;
-    this.hand.position.set(-0.3, -0.45 + this.handOut * 0.15, -0.45 - this.handOut * 0.12);
+    const shake = (this.handShake * 0.012 + (s.hookTaut ? Math.min(0.006, s.speed * 0.00008) : 0)) * Math.sin(s.time * 83);
+    const shake2 = (this.handShake * 0.01 + (s.hookTaut ? Math.min(0.005, s.speed * 0.00006) : 0)) * Math.sin(s.time * 71 + 1);
+    const ho = easeOut(Math.min(1, this.handOut));
+    this.hand.position.set(
+      -0.36 + ho * 0.12 + shake + this.swayX,
+      -0.5 + ho * 0.26 + shake2 + this.swayY + this.land * 0.04,
+      -0.42 - ho * 0.12 + this.handKick * 0.025,
+    );
+    // 줄 끝 방향으로 손목을 돌려요 (너무 꺾이지는 않게)
+    const aim = new THREE.Quaternion();
+    if (s.hookDir && s.hookDir.lengthSq() > 0.01) {
+      const d = s.hookDir.clone().normalize();
+      d.z = Math.min(d.z, -0.35);
+      aim.setFromUnitVectors(new THREE.Vector3(0, 0, -1), d.normalize());
+      // 손목이 줄 쪽으로 살짝만 돌아가요 (장치 옆면이 화면을 가리지 않게)
+      aim.slerp(new THREE.Quaternion(), 0.55);
+    }
+    this.handAim.slerp(aim, Math.min(1, dt * 16));
+    this.hand.quaternion.copy(this.handAim).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.handKick * 0.09 + 0.08, 0.12, -0.15)));
+    this.hookLoaded.visible = !this.hookOut;
+    this.hookLoaded.scale.setScalar(Math.max(0.01, this.loadPop));
+    this.hookCoil.rotation.x += dt * (this.hookOut ? (s.hookTaut ? 6 : 28) : 0);
   }
 }

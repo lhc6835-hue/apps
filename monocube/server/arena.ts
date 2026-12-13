@@ -18,6 +18,7 @@ import {
   SWARM,
   SWEEP,
   type BossAction,
+  type Pose,
   actionDuration,
   activeAction,
   bossPose,
@@ -60,7 +61,7 @@ import {
 import { type Credit, type Loadout, normalizeToken } from './vault';
 import { spawnPoint } from '../shared/map';
 import { type V3, dist3, dot3, len3, madd3, norm3, scale3, sub3 } from '../shared/math';
-import { MODE, type InputCmd, type Phys, type StepEvents, eyeWorld, feetWorld, gapBelow, newPhys, step } from '../shared/physics';
+import { MODE, type InputCmd, type Phys, type StepEvents, eyeWorld, feetWorld, gapBelow, hookTarget, newPhys, ropeAnchor, step } from '../shared/physics';
 import {
   type AttackMsg,
   type ClientEvent,
@@ -586,6 +587,12 @@ export class Arena extends DurableObject<Env> {
   }
 
   // ─────────────────────────────────────────── 메인 루프
+  /** 날아가는 갈고리가 목표까지 얼마나 갔는지 (0~1) */
+  private hookProg(ph: Phys, pose: Pose) {
+    const d = dist3(hookTarget(ph, pose), ropeAnchor(ph, pose));
+    return d > 0 ? Math.max(0, Math.min(1, 1 - ph.gd / d)) : 1;
+  }
+
   private tick() {
     const now = serverClock();
     this.lastTick = now;
@@ -625,6 +632,7 @@ export class Arena extends DurableObject<Env> {
     this.flushVox(now);
 
     // 3) 스냅샷 전송
+    const pose = bossPose(now, activeAction(this.actions, now));
     const list: RemotePlayer[] = [];
     for (const p of this.players.values()) {
       list.push({
@@ -634,7 +642,8 @@ export class Arena extends DurableObject<Env> {
         pos: p.phys.p,
         look: p.look,
         hp: p.hp,
-        flags: (p.alive ? PF.ALIVE : 0) | (p.slot ? PF.MELEE : 0) | (p.attacked ? PF.ATTACKED : 0),
+        flags: (p.alive ? PF.ALIVE : 0) | (p.slot ? PF.MELEE : 0) | (p.attacked ? PF.ATTACKED : 0) | (p.phys.gs ? PF.HOOK : 0),
+        hook: p.phys.gs ? { gk: p.phys.gk, gs: p.phys.gs, gp: p.phys.gp, prog: p.phys.gs === 2 ? 1 : this.hookProg(p.phys, pose) } : undefined,
       });
       p.attacked = false;
     }

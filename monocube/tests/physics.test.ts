@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTION, type BossAction, bossPose, slamImpactAt, toWorld } from '../shared/boss';
+import { ACTION, type BossAction, bossPose, slamImpactAt, toLocal, toWorld } from '../shared/boss';
 import { BTN, CUBE_HALF, DT, FACE_TOP, FACE_N } from '../shared/constants';
 import { rayCube } from '../shared/combat';
 import { Body, VCOUNT, VN, VS, VSTATE, layerMaxHp, rayVox, vIdx, voxelMaxHp } from '../shared/body';
-import { MODE, type InputCmd, type Phys, clonePhys, newPhys, step, eyeWorld } from '../shared/physics';
+import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, newPhys, step, eyeWorld } from '../shared/physics';
 import {
+  PF,
   decodeInputs,
   decodeSnapshot,
   encodeInputs,
@@ -55,11 +56,61 @@ test('갈고리로 큐브 옆면에 붙으면 그 면이 바닥이 된다', () =
   assert.ok(rayCube(pose, B, eye, look, 100), '시선이 큐브에 닿아야 함');
   let seq = 0;
   step(s, mk(++seq, [0, 0, 0], look, BTN.GRAPPLE), null, B);
-  assert.equal(s.mode, MODE.GRAPPLE);
-  for (let i = 0; i < 200 && s.mode === MODE.GRAPPLE; i++) step(s, mk(++seq, [0, 0, 0], look), null, B);
+  assert.equal(s.gs, 1, '갈고리가 먼저 날아감');
+  assert.equal(s.mode, MODE.WORLD, '몸은 아직 제자리');
+  let latchedAt = -1;
+  let maxV = 0;
+  let landV = -1;
+  for (let i = 0; i < 400 && (s.mode as number) !== MODE.CUBE; i++) {
+    const ev: StepEvents = {};
+    step(s, mk(++seq, [0, 0, 0], look), null, B, ev);
+    if (ev.latched) latchedAt = i;
+    if (ev.attached) landV = ev.landed ?? -1;
+    maxV = Math.max(maxV, Math.hypot(...s.v));
+  }
+  assert.ok(latchedAt > 0, '조금 뒤에 꽂힘');
   assert.equal(s.mode, MODE.CUBE, '큐브에 붙음');
+  assert.ok(maxV > 40, '중간에는 빠르게 끌려감');
+  assert.ok(landV > 5 && landV < 25, `닿기 직전엔 감속 (${landV})`);
   const n = FACE_N[s.face];
   assert.ok(Math.abs(dot3(s.p, n) - CUBE_HALF) < 0.05, '면 위에 서 있음');
+});
+
+test('갈고리가 날아가는 사이 꽂힐 큐브가 부서지면 빗나간다', () => {
+  const body = new Body();
+  const s = newPhys([200, 0, 0]);
+  const pose = bossPose(T0, null);
+  const eye = eyeWorld(s, pose);
+  const look = norm3(sub3(pose.pos, eye));
+  const hit = rayCube(pose, body, eye, look, 300)!;
+  let seq = 0;
+  step(s, mk(++seq, [0, 0, 0], look, BTN.GRAPPLE), null, body);
+  body.set(hit.idx, VSTATE.DEAD);
+  let lost = false;
+  for (let i = 0; i < 120 && !lost; i++) {
+    const ev: StepEvents = {};
+    step(s, mk(++seq, [0, 0, 0], look), null, body, ev);
+    lost = !!ev.hookLost;
+  }
+  assert.ok(lost, '빗나감');
+  assert.equal(s.gs, 0);
+  assert.notEqual(s.mode, MODE.GRAPPLE);
+});
+
+test('끌려가다 점프하면 기세를 살려 날아간다', () => {
+  const s = newPhys([200, 0, 0]);
+  const pose = bossPose(T0, null);
+  const look = norm3(sub3(pose.pos, eyeWorld(s, pose)));
+  let seq = 0;
+  step(s, mk(++seq, [0, 0, 0], look, BTN.GRAPPLE), null, B);
+  for (let i = 0; i < 70; i++) step(s, mk(++seq, [0, 0, 0], look), null, B);
+  assert.equal(s.mode, MODE.GRAPPLE);
+  const before = Math.hypot(...s.v);
+  const ev: StepEvents = {};
+  step(s, mk(++seq, [0, 0, 0], look, BTN.JUMP), null, B, ev);
+  assert.ok(ev.released);
+  assert.equal(s.mode, MODE.WORLD);
+  assert.ok(Math.hypot(...s.v) > before * 0.7, '속도가 대부분 남음');
 });
 
 test('큐브 윗면을 계속 걸어가면 옆면으로 넘어가고, 다시 돌아올 수 있다', () => {
@@ -128,10 +179,13 @@ test('바이너리 통신 형식: 인코딩/디코딩이 일치한다', () => {
   assert.deepEqual(back[0].wish, inputs[0].wish, '양자화된 값이 서버와 같아야 예측이 맞음');
   assert.deepEqual(back[0].look, inputs[0].look);
 
-  const self = clonePhys(newPhys([10, 2, -3]));
+  const self = { ...clonePhys(newPhys([10, 2, -3])), gs: 2, gd: 87.5, gf: 5, gk: 0, gp: [3, -4, -72] as V3 };
   const shared = encodeSnapshotShared(
     { hp: 987_654_321, maxHp: 1_000_000_000, dps: 1234.5, online: 42, season: 1, state: 0 },
-    [{ id: 3, mode: 1, face: 2, pos: [1.25, 12, -3.5], look: [0, 0, -1], hp: 77, flags: 1 }],
+    [
+      { id: 3, mode: 1, face: 2, pos: [1.25, 12, -3.5], look: [0, 0, -1], hp: 77, flags: 1 },
+      { id: 4, mode: 2, face: 2, pos: [100, 20, 50], look: [0, 0, -1], hp: 50, flags: PF.ALIVE | PF.HOOK, hook: { gk: 1, gs: 1, gp: [120.5, 30, -40], prog: 0.5 } },
+    ],
     [{ by: 3, local: [1, 12, 2], dmg: 36, crit: true, melee: false }],
   );
   const snap = encodeSnapshot(123.5, 99, self, 64, true, shared);
@@ -140,9 +194,16 @@ test('바이너리 통신 형식: 인코딩/디코딩이 일치한다', () => {
   assert.equal(s.ack, 99);
   assert.equal(s.global.hp, 987_654_321);
   assert.equal(s.players[0].hp, 77);
+  assert.equal(s.players[0].hook, undefined);
+  assert.equal(s.players[1].hook?.gs, 1);
+  assert.ok(Math.abs(s.players[1].hook!.gp[0] - 120.5) < 0.01);
+  assert.ok(Math.abs(s.players[1].hook!.prog - 0.5) < 0.01);
+  assert.equal(s.self.gs, 2);
+  assert.equal(s.self.gf, 5);
+  assert.equal(s.self.gd, 87.5);
   assert.ok(Math.abs(s.players[0].pos[0] - 1.25) < 0.001);
   assert.equal(s.hits[0].crit, true);
-  assert.ok(snap.byteLength < 140, `스냅샷 크기 ${snap.byteLength}B`);
+  assert.ok(snap.byteLength < 180, `스냅샷 크기 ${snap.byteLength}B`);
 });
 
 // ─────────────────────────────────────────── 작은 큐브 몸
@@ -246,4 +307,29 @@ test('바깥 큐브 한 줄이 빠진 모서리도 넘어갈 수 있다', () => 
     assert.equal(s.mode, MODE.CUBE, `틱 ${i}`);
   }
   assert.ok(faces.has(0), '+X 옆면까지 내려감');
+});
+
+test('큐브가 내려찍는 중에 갈고리를 타도 큐브 속으로 파고들지 않는다', () => {
+  for (const [x, z, dy] of [[0, 120, -30], [110, 40, 20], [-60, -150, 0]] as const) {
+    const s = newPhys([x, 0, z]);
+    const a: BossAction = { id: 1, kind: ACTION.SLAM, start: T0 + 0.4, target: 0, dir: null };
+    const pose0 = bossPose(T0, a);
+    const eye = eyeWorld(s, pose0);
+    const look = norm3(sub3([pose0.pos[0], pose0.pos[1] + dy, pose0.pos[2]], eye));
+    let seq = 0;
+    let t = T0;
+    step(s, { ...mk(++seq, [0, 0, 0], look, BTN.GRAPPLE), t }, a, B);
+    let worst = Infinity;
+    for (let i = 0; i < 500 && (s.mode as number) !== MODE.CUBE; i++) {
+      t += DT;
+      step(s, { ...mk(++seq, [0, 0, 0], look), t }, a, B);
+      if (s.mode === MODE.GRAPPLE) {
+        const lc = toLocal(bossPose(t, a), [s.p[0], s.p[1] + 0.9, s.p[2]]);
+        const inside = Math.min(CUBE_HALF - Math.abs(lc[0]), CUBE_HALF - Math.abs(lc[1]), CUBE_HALF - Math.abs(lc[2]));
+        worst = Math.min(worst, -inside);
+      }
+    }
+    assert.equal(s.mode, MODE.CUBE, `(${x},${z}) 큐브에 붙음`);
+    assert.ok(worst > -0.5, `(${x},${z}) 큐브 속으로 ${(-worst).toFixed(2)}m 들어감`);
+  }
 });

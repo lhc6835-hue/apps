@@ -52,6 +52,12 @@ export interface Phys {
   dashCd: number;
   gp: V3; // 갈고리 목표 (gk=0: 큐브 로컬, gk=1: 월드)
   gk: number;
+  /** 갈고리 단계: 0 없음, 1 갈고리가 날아가는 중(몸은 그대로), 2 걸려서 끌려가는 중 */
+  gs: number;
+  /** 갈고리가 꽂히기까지 남은 거리(m). 쏠 때 정해져서, 서버와 화면이 같은 틱에 꽂혀요 */
+  gd: number;
+  /** 갈고리가 꽂힌 면 (큐브에 붙을 때 이 면이 바닥이 돼요) */
+  gf: number;
   gT: number;
   gCd: number;
 }
@@ -73,6 +79,12 @@ export interface StepEvents {
   landed?: number; // 착지 속도
   grappleFired?: boolean;
   grappleMiss?: boolean;
+  /** 갈고리가 꽂혀서 당기기 시작함 */
+  latched?: boolean;
+  /** 갈고리가 꽂히기 전에 목표가 사라져서 빗나감 */
+  hookLost?: boolean;
+  /** 당겨지다가 점프로 줄을 끊음 */
+  released?: boolean;
   attached?: boolean;
   detached?: boolean;
   crushed?: boolean;
@@ -92,6 +104,9 @@ export function newPhys(spawn: V3): Phys {
     dashCd: 0,
     gp: [0, 0, 0],
     gk: 0,
+    gs: 0,
+    gd: 0,
+    gf: FACE_TOP,
     gT: 0,
     gCd: 0,
   };
@@ -132,16 +147,34 @@ export function step(s: Phys, inp: InputCmd, action: BossAction | null, body: Bo
   if (s.dashCd > 0) s.dashCd = Math.max(0, s.dashCd - DT);
   if (s.gCd > 0) s.gCd = Math.max(0, s.gCd - DT);
 
-  if (inp.btn & BTN.GRAPPLE && s.gCd <= 0 && s.mode !== MODE.GRAPPLE) {
+  if (inp.btn & BTN.GRAPPLE && s.gCd <= 0 && s.gs === 0) {
     tryGrapple(s, inp, pose, body, ev);
   }
+  if (s.gs === 1) flyHook(s, pose, body, ev);
 
   if (s.mode === MODE.WORLD) stepWorld(s, inp, pose, body, ev);
   else if (s.mode === MODE.CUBE) stepCube(s, inp, pose, body, ev);
-  else stepGrapple(s, inp, pose, body, ev);
+  else stepGrapple(s, inp, pose, body, ev, action);
 }
 
 // ─────────────────────────────────────────── 갈고리
+// 1) 발사: 갈고리만 먼저 날아가요. 몸은 하던 대로 움직여요 (큐브 위면 큐브 위에 그대로).
+// 2) 꽂힘: 갈고리가 닿는 순간 줄이 팽팽해지며 몸이 "확" 당겨져요.
+// 3) 당기기: 줄 방향으로 점점 가속, 옆으로 남은 속도는 서서히 줄어 살짝 휘어지는 궤적이 돼요.
+//    이동키로 옆으로 조금 흔들 수 있어요.
+// 4) 도착 직전: 일정하게 감속해서, 부딪히듯 착 붙어요.
+
+/** 갈고리 목표 (월드) */
+export function hookTarget(s: Phys, pose: Pose): V3 {
+  return s.gk === 0 ? toWorld(pose, s.gp) : copy3(s.gp);
+}
+
+/** 줄이 시작되는 곳 (가슴 높이, 월드) */
+export function ropeAnchor(s: Phys, pose: Pose): V3 {
+  if (s.mode === MODE.CUBE) return toWorld(pose, madd3(s.p, FACE_N[s.face], 1.2));
+  return [s.p[0], s.p[1] + 1.2, s.p[2]];
+}
+
 function tryGrapple(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEvents) {
   const eye = eyeWorld(s, pose);
   const look = norm3(inp.look);
@@ -149,52 +182,106 @@ function tryGrapple(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEven
   const bh = rayBoxes(eye, look, PLAYER.grappleRange);
   const useCube = ch && (!bh || ch.t <= bh.t);
   if (!useCube && !(bh && bh.point[1] > 0.5)) {
-    s.gCd = 0.25;
+    s.gCd = 0.35;
     ev.grappleMiss = true;
     return;
   }
-  // 큐브 위에 있었다면 먼저 월드로 빠져나와요
-  if (s.mode === MODE.CUBE) detach(s, pose, 0);
   if (useCube) {
     s.gp = ch!.local;
     s.gk = 0;
-    s.face = ch!.face; // 붙을 면을 기억해 둬요
+    s.gf = ch!.face;
   } else {
     s.gp = bh!.point;
     s.gk = 1;
   }
-  s.mode = MODE.GRAPPLE;
+  s.gs = 1;
+  s.gd = len3(sub3(hookTarget(s, pose), ropeAnchor(s, pose)));
   s.gT = 0;
   s.gCd = PLAYER.grappleCd;
-  s.ground = false;
   ev.grappleFired = true;
 }
 
-function stepGrapple(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEvents) {
+/** 꽂힐 자리의 작은 큐브가 아직 붙어 있나요? */
+function hookHolds(s: Phys, body: Body): boolean {
+  if (s.gk !== 0) return true;
+  const n = FACE_N[s.gf];
+  const c: V3 = madd3(s.gp, n, -VS * 0.5);
+  const i = cellOf(c[0]);
+  const j = cellOf(c[1]);
+  const k = cellOf(c[2]);
+  return body.solid(i, j, k);
+}
+
+function flyHook(s: Phys, pose: Pose, body: Body, ev: StepEvents) {
+  s.gd -= PLAYER.hookSpeed * DT;
+  if (s.gd > 0) return;
+  if (!hookHolds(s, body)) {
+    // 날아가는 사이 그 큐브가 부서졌어요
+    s.gs = 0;
+    s.gCd = Math.min(s.gCd, 0.35);
+    ev.hookLost = true;
+    return;
+  }
+  // 꽂힘 → 끌려가기 시작
+  if (s.mode === MODE.CUBE) detach(s, pose, 0);
+  s.mode = MODE.GRAPPLE;
+  s.gs = 2;
+  s.gT = 0;
+  s.ground = false;
+  const center: V3 = [s.p[0], s.p[1] + 0.9, s.p[2]];
+  const dir = norm3(sub3(hookTarget(s, pose), center));
+  // 줄이 팽팽해지며 확 잡아채요. 원래 속도는 반쯤 남겨서 휘어지는 궤적이 생겨요
+  s.v = madd3(scale3(s.v, 0.5), dir, PLAYER.hookYank);
+  ev.latched = true;
+}
+
+function endHook(s: Phys) {
+  s.gs = 0;
+  s.gd = 0;
+}
+
+function stepGrapple(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEvents, action: BossAction | null) {
   s.gT += DT;
-  const target = s.gk === 0 ? toWorld(pose, s.gp) : s.gp;
+  const target = hookTarget(s, pose);
+  // 큐브가 움직이면 꽂힌 자리도 같이 움직여요. 그 속도를 빼고(자리 기준으로) 당겨야
+  // 큐브가 돌거나 내려찍는 중에도 곧게 다가가고, 면을 뚫고 들어가지 않아요.
+  const vt: V3 = s.gk === 0 ? clampLen3(scale3(sub3(target, hookTarget(s, bossPose(inp.t - DT, action))), 1 / DT), 120) : [0, 0, 0];
   const center: V3 = [s.p[0], s.p[1] + 0.9, s.p[2]];
   const to = sub3(target, center);
   const dist = len3(to);
   const dir = scale3(to, 1 / Math.max(dist, 1e-6));
 
   if (inp.btn & BTN.JUMP) {
-    // 갈고리 끊고 점프
+    // 줄을 끊고 그 기세 그대로 날아가요 (새총처럼)
     s.mode = MODE.WORLD;
-    s.v = madd3(scale3(s.v, 0.6), [0, 1, 0], PLAYER.jumpV * 0.7);
+    s.v = madd3(scale3(s.v, 0.85), [0, 1, 0], PLAYER.jumpV * 0.6);
     s.jumps = 1;
+    endHook(s);
     ev.jumped = true;
+    ev.released = true;
     return;
   }
 
+  // 큐브에 꽂혔는데 그 자리가 부서지면 줄이 풀려요
+  if (s.gk === 0 && !hookHolds(s, body)) {
+    s.mode = MODE.WORLD;
+    s.jumps = 1;
+    endHook(s);
+    ev.hookLost = true;
+    return;
+  }
+
+  const vrel = sub3(s.v, vt);
+  const vr0 = dot3(vrel, dir);
   if (dist < 1.9 || s.gT > PLAYER.grappleMaxTime) {
     if (s.gk === 0 && s.gT <= PLAYER.grappleMaxTime) {
       // 큐브 표면에 착지 → 맞은 면이 바닥이 돼요
-      const face = s.face;
+      const face = s.gf;
       const a = faceAxis(face);
       const lp = copy3(s.gp);
       for (let i = 0; i < 3; i++) if (i !== a) lp[i] = Math.max(-H + 0.5, Math.min(H - 0.5, lp[i]));
       s.mode = MODE.CUBE;
+      s.face = face;
       s.p = lp;
       // 벽에 바짝 붙은 자리면 살짝 안쪽으로
       unstick(s, body);
@@ -202,19 +289,48 @@ function stepGrapple(s: Phys, inp: InputCmd, pose: Pose, body: Body, ev: StepEve
       s.ground = true;
       s.jumps = 0;
       ev.attached = true;
+      ev.landed = Math.max(0, vr0);
     } else {
+      // 기둥·발판: 가장자리를 짚고 넘어가듯 위로 튀어 올라요
       s.mode = MODE.WORLD;
-      s.v = s.gk === 1 ? madd3(scale3(dir, 10), [0, 1, 0], 9) : scale3(s.v, 0.4);
+      s.v = s.gk === 1 ? madd3(scale3(dir, Math.min(14, Math.max(8, vr0))), [0, 1, 0], 10) : scale3(s.v, 0.4);
       s.jumps = 1;
     }
+    endHook(s);
     return;
   }
 
-  const speed = PLAYER.grappleSpeed * Math.min(1, 0.45 + s.gT * 3);
-  s.v = scale3(dir, speed);
+  // 줄 방향 속도: 점점 빨라지다가, 도착 직전에는 일정하게 감속 (v² = v₁² + 2·a·d)
+  let vr = Math.min(PLAYER.grappleSpeed, vr0 + PLAYER.hookPull * DT * (vr0 < 0 ? 2 : 1));
+  const vStop = Math.sqrt(PLAYER.hookArrive ** 2 + 2 * PLAYER.hookBrake * Math.max(0, dist - 1.9));
+  vr = Math.min(vr, vStop);
+
+  // 옆 방향 속도: 중력에 살짝 처지고, 이동키로 흔들고, 가까워질수록 빨리 사라져요
+  let vp = madd3(vrel, dir, -vr0);
+  const g: V3 = [0, -PLAYER.gravity * 0.4, 0];
+  vp = madd3(vp, madd3(g, dir, -dot3(g, dir)), DT);
+  const w: V3 = [inp.wish[0], 0, inp.wish[2]];
+  vp = madd3(vp, madd3(w, dir, -dot3(w, dir)), PLAYER.hookSteer * DT);
+  vp = scale3(vp, Math.exp(-(1.6 + 45 / Math.max(dist, 3)) * DT));
+
+  s.v = madd3(madd3(vp, dir, vr), vt, 1);
   s.p = madd3(s.p, s.v, DT);
+  if (s.gk === 0) keepInFront(s, pose);
   if (s.p[1] < 0) s.p[1] = 0;
   collideWorldStatic(s, null);
+}
+
+/** 꽂힌 면의 뒤쪽(큐브 속)으로는 못 들어가게 막아요 */
+function keepInFront(s: Phys, pose: Pose) {
+  const n = FACE_N[s.gf];
+  const lc = toLocal(pose, [s.p[0], s.p[1] + 0.9, s.p[2]]);
+  const sd = dot3(sub3(lc, s.gp), n);
+  if (sd >= 0.4) return;
+  const fixed = toWorld(pose, madd3(lc, n, 0.4 - sd));
+  s.p = [fixed[0], fixed[1] - 0.9, fixed[2]];
+  const nw = dirToWorld(pose, n);
+  const into = dot3(s.v, nw);
+  if (into < 0) s.v = madd3(s.v, nw, -into);
 }
 
 // ─────────────────────────────────────────── 월드 모드

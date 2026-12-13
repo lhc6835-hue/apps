@@ -13,7 +13,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 
 // ─────────────────────────────────────────── 파티클 (GPU 포인트, CPU에서 이동 계산)
-class Particles {
+export class Particles {
   private max: number;
   private pos: Float32Array;
   private col: Float32Array;
@@ -408,37 +408,6 @@ class Beam {
   }
 }
 
-// ─────────────────────────────────────────── 갈고리 줄
-class Rope {
-  m: THREE.Mesh;
-  private mat: THREE.MeshBasicMaterial;
-  private tip: THREE.Mesh;
-  constructor(scene: THREE.Scene) {
-    const g = new THREE.CylinderGeometry(0.035, 0.035, 1, 6, 1, true);
-    g.translate(0, 0.5, 0);
-    g.rotateX(Math.PI / 2);
-    this.mat = new THREE.MeshBasicMaterial({ color: PALETTE.seam.clone().multiplyScalar(4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-    this.m = new THREE.Mesh(g, this.mat);
-    this.m.frustumCulled = false;
-    this.tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), new THREE.MeshBasicMaterial({ color: PALETTE.seam.clone().multiplyScalar(5) }));
-    this.m.visible = this.tip.visible = false;
-    scene.add(this.m, this.tip);
-  }
-  set(on: boolean, from?: V3, to?: V3, time = 0) {
-    this.m.visible = this.tip.visible = on;
-    if (!on || !from || !to) return;
-    const A = tmpV.set(...from);
-    const B = tmpV2.set(...to);
-    const len = A.distanceTo(B);
-    this.m.position.copy(A);
-    this.m.quaternion.setFromUnitVectors(Z, B.clone().sub(A).normalize());
-    this.m.scale.set(1, 1, len);
-    this.mat.opacity = 0.7 + 0.3 * Math.sin(time * 40);
-    this.tip.position.copy(B);
-    this.tip.rotation.set(time * 4, time * 6, 0);
-  }
-}
-
 // ─────────────────────────────────────────── 데미지 숫자 (DOM)
 class DamageNumbers {
   private layer: HTMLElement;
@@ -498,7 +467,6 @@ export class Effects {
   tracers: Tracers;
   waves: Shockwaves;
   beam: Beam;
-  rope: Rope;
   numbers: DamageNumbers;
 
   constructor(scene: THREE.Scene, dmgLayer: HTMLElement) {
@@ -507,7 +475,6 @@ export class Effects {
     this.tracers = new Tracers(scene);
     this.waves = new Shockwaves(scene);
     this.beam = new Beam(scene);
-    this.rope = new Rope(scene);
     this.numbers = new DamageNumbers(dmgLayer);
   }
 

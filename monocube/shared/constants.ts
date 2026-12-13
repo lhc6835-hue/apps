@@ -61,10 +61,24 @@ export const PLAYER = {
   dashSpeed: 27,
   dashTime: 0.17,
   dashCd: 0.85,
+  /** 끌려갈 때 최고 속도 */
   grappleSpeed: 85,
   grappleRange: 260,
   grappleCd: 1.1,
+  /** 꽂힌 뒤 이 시간 안에 못 닿으면 풀려요 */
   grappleMaxTime: 4.2,
+  /** 갈고리가 날아가는 속도 (260m면 0.6초) */
+  hookSpeed: 420,
+  /** 꽂히는 순간 몸을 잡아채는 속도 */
+  hookYank: 16,
+  /** 줄 방향 가속 */
+  hookPull: 130,
+  /** 도착 직전 감속 */
+  hookBrake: 190,
+  /** 표면에 닿는 순간 속도 */
+  hookArrive: 13,
+  /** 끌려가는 동안 이동키로 옆으로 흔드는 힘 */
+  hookSteer: 28,
   maxHp: 100,
   respawnSec: 5,
 };
