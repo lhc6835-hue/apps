@@ -19,6 +19,8 @@ export const PALETTE = {
   hot: new THREE.Color(1.0, 0.28, 0.12),
   gold: new THREE.Color(1.0, 0.72, 0.25),
   bg: new THREE.Color(0x05070d),
+  /** 지평선 빛: 하늘 아래쪽, 안개, 먼 바닥이 모두 이 색으로 녹아들어요 */
+  horizon: new THREE.Color(0.034, 0.052, 0.092),
 };
 
 const FinalShader = {
@@ -62,7 +64,7 @@ const FinalShader = {
       col += vec3(1.0,0.1,0.05) * edge * uDanger * (0.16 + 0.12 * sin(uTime * 14.0));
       col += vec3(1.0) * uFlash;
       // 필름 그레인
-      col += (hash(vUv * 900.0 + uTime) - 0.5) * 0.025;
+      col += (hash(vUv * 900.0 + uTime) - 0.5) * 0.01;
       gl_FragColor = vec4(col, 1.0);
     }
   `,
@@ -87,13 +89,13 @@ export class Stage {
     uWarn: { value: 0 },
     uSeam: { value: PALETTE.seam.clone() },
     uHot: { value: PALETTE.hot.clone() },
+    uHorizon: { value: PALETTE.horizon.clone() },
   };
-  private skyU = { uTime: { value: 0 } };
+  private skyU = { uTime: { value: 0 }, uHorizon: { value: PALETTE.horizon.clone() }, uPx: { value: 1 } };
   private dust!: THREE.Points;
-  private monoliths: THREE.Mesh[] = [];
   private backdrop = new THREE.Group();
   private skyMat!: THREE.ShaderMaterial;
-  private floaters = new THREE.Group();
+  private stars!: THREE.Points;
   /** 후처리를 모두 끄면 합성 단계 없이 화면에 바로 그려요 (휴대폰에서 가장 큰 절약) */
   private direct = false;
   private gfx: Gfx | null = null;
@@ -122,7 +124,7 @@ export class Stage {
     this.viewScene.environmentIntensity = 0.18;
 
     this.scene.background = PALETTE.bg.clone();
-    this.scene.fog = new THREE.FogExp2(0x070a12, 0.0017);
+    this.scene.fog = new THREE.FogExp2(PALETTE.horizon.getHex(THREE.LinearSRGBColorSpace), 0.00105);
 
     // 조명
     this.scene.add(new THREE.HemisphereLight(0x3a5a99, 0x040506, 0.5));
@@ -190,7 +192,6 @@ export class Stage {
     this.direct = !g.bloom && !g.post;
     // 배경
     this.dust.visible = g.scenery;
-    this.floaters.visible = g.scenery;
     const detail = g.scenery ? 1 : 0;
     if (this.skyMat.defines.DETAIL !== detail) {
       this.skyMat.defines.DETAIL = detail;
@@ -219,6 +220,7 @@ export class Stage {
     const h = window.innerHeight;
     const pr = this.pixelRatio();
     this.renderer.setPixelRatio(pr);
+    this.skyU.uPx.value = pr;
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
@@ -229,6 +231,8 @@ export class Stage {
   }
 
   private buildSky() {
+    // 깔끔한 하늘: 위는 깊은 남색, 지평선으로 내려올수록 은은하게 밝아지는 띠.
+    // 얼룩진 성운 대신 아주 부드러운 빛 덩어리 하나와 희미한 은하수 띠만 둬요.
     const geo = new THREE.SphereGeometry(2800, 48, 24);
     const mat = new THREE.ShaderMaterial({
       defines: { DETAIL: 1 },
@@ -242,29 +246,28 @@ export class Stage {
       `,
       fragmentShader: screenFS(/* glsl */ `
         uniform float uTime;
+        uniform vec3 uHorizon;
         varying vec3 vDir;
-        float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }
-        float n3(vec3 p){
-          vec3 i = floor(p); vec3 f = fract(p); f = f*f*(3.0-2.0*f);
-          return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x), mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x), f.y),
-                     mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x), mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x), f.y), f.z);
-        }
-        float fbm(vec3 p){ float a=0.5, s=0.0; for(int i=0;i<5;i++){ s+=a*n3(p); p*=2.03; a*=0.5; } return s; }
         void main(){
           vec3 d = normalize(vDir);
           float h = d.y;
-          vec3 col = mix(vec3(0.035,0.05,0.085), vec3(0.006,0.008,0.016), smoothstep(-0.02, 0.55, h));
+          vec3 zenith = vec3(0.0035, 0.0055, 0.013);
+          vec3 mid = vec3(0.010, 0.017, 0.036);
+          vec3 col = mix(mid, zenith, smoothstep(0.12, 0.85, h));
+          // 지평선 띠: 넓고 부드럽게
+          col = mix(col, uHorizon, exp(-max(h, 0.0) * 9.0));
+          // 한쪽 하늘이 살짝 더 밝은 새벽빛 (차가운 보랏빛)
+          vec3 dawnDir = normalize(vec3(-0.55, 0.0, 0.83));
+          float dawn = pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), dawnDir), 0.0), 3.0) * exp(-max(h, 0.0) * 4.0);
+          col += vec3(0.030, 0.034, 0.070) * dawn;
           #if DETAIL == 1
-          float n = fbm(d * 2.6 + vec3(uTime * 0.004, 0.0, 0.0));
-          float n2 = fbm(d * 5.0 - vec3(0.0, uTime * 0.003, 0.0));
-          col += vec3(0.07,0.1,0.22) * pow(n, 3.2) * 1.6 * smoothstep(-0.1, 0.5, h);
-          col += vec3(0.16,0.06,0.18) * pow(n2, 5.0) * 0.9 * smoothstep(0.0, 0.6, h);
-          #else
-          // 가벼운 하늘: 성운 대신 은은한 띠 하나
-          col += vec3(0.05,0.07,0.16) * smoothstep(0.5, 0.0, abs(d.x * 0.6 + d.z * 0.8 - 0.1)) * smoothstep(-0.1, 0.5, h) * 0.5;
+          // 은하수: 하늘을 비스듬히 가로지르는 아주 희미한 띠
+          vec3 bn = normalize(vec3(0.35, 0.55, -0.76));
+          float band = exp(-pow(dot(d, bn) / 0.2, 2.0)) * smoothstep(0.02, 0.4, h);
+          col += vec3(0.011, 0.014, 0.026) * band;
           #endif
-          // 지평선 아래 어두운 안개
-          col = mix(col, vec3(0.028,0.04,0.07), smoothstep(0.05, -0.2, h));
+          // 지평선 아래는 바닥이 녹아드는 색 그대로
+          col = mix(col, uHorizon, smoothstep(0.0, -0.06, h));
           gl_FragColor = vec4(col, 1.0);
         }
       `),
@@ -274,30 +277,61 @@ export class Stage {
     sky.renderOrder = -10;
     this.scene.add(sky);
 
-    // 별
-    const n = 2200;
+    // 별: 수는 줄이고, 대부분은 아주 희미하게, 몇 개만 또렷하게
+    const n = 900;
     const pos = new Float32Array(n * 3);
+    const info = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) {
-      const u = Math.random() * 2 - 1;
+      const y = 0.1 + Math.pow(Math.random(), 0.8) * 0.9;
       const th = Math.random() * Math.PI * 2;
-      const y = Math.abs(u) * 0.95 + 0.05;
       const rr = Math.sqrt(1 - y * y);
       pos.set([Math.cos(th) * rr * 2600, y * 2600, Math.sin(th) * rr * 2600], i * 3);
+      const b = Math.pow(Math.random(), 3.2);
+      info.set([b, Math.random() * 6.283], i * 2);
     }
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const stars = new THREE.Points(
-      sg,
-      new THREE.PointsMaterial({ color: 0xbfd4ff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.85, depthWrite: false }),
-    );
-    this.scene.add(stars);
+    sg.setAttribute('info', new THREE.BufferAttribute(info, 2));
+    const starMat = new THREE.ShaderMaterial({
+      uniforms: this.skyU,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        uniform float uTime, uPx;
+        attribute vec2 info;
+        varying float vB;
+        void main(){
+          float h = normalize(position).y;
+          float tw = 0.8 + 0.2 * sin(uTime * (0.6 + info.y * 0.3) + info.y * 9.0);
+          vB = (0.25 + info.x * 1.1) * tw * smoothstep(0.1, 0.32, h);
+          gl_PointSize = (1.3 + info.x * 1.9) * uPx;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: screenFS(/* glsl */ `
+        varying float vB;
+        void main(){
+          vec2 c = gl_PointCoord - 0.5;
+          float a = smoothstep(0.5, 0.0, length(c));
+          gl_FragColor = vec4(vec3(0.75, 0.84, 1.0) * vB * a, 1.0);
+        }
+      `),
+    });
+    this.stars = new THREE.Points(sg, starMat);
+    this.stars.renderOrder = -9;
+    this.scene.add(this.stars);
   }
 
   private buildFloor() {
-    const geo = new THREE.CircleGeometry(620, 220);
+    // 바닥은 지평선까지 이어지고, 멀어질수록 지평선 빛으로 녹아들어 끝이 보이지 않아요
+    const geo = new THREE.CircleGeometry(1400, 160);
     geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x0c1018, roughness: 0.6, metalness: 0.35 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0x0b0f17, roughness: 0.58, metalness: 0.4, fog: false });
     const U = this.floorU;
+    const R = ARENA_RADIUS.toFixed(1);
+    const FOOT = (CUBE_HALF * 1.2).toFixed(1);
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U);
       sh.vertexShader = sh.vertexShader
@@ -309,8 +343,9 @@ export class Stage {
           `#include <common>
           varying vec3 vWPos;
           uniform float uTime, uCubeGlow, uWarn;
-          uniform vec3 uCubePos, uSeam, uHot;
+          uniform vec3 uCubePos, uSeam, uHot, uHorizon;
           uniform vec2 uWaves[3];
+          float lineAA(float v, float w){ return 1.0 - min(abs(v) / (fwidth(v) * w + 1e-4), 1.0); }
           float gridLine(vec2 p, float s){ vec2 q = p / s; vec2 g = abs(fract(q - 0.5) - 0.5) / fwidth(q); return 1.0 - min(min(g.x, g.y), 1.0); }`,
         )
         .replace(
@@ -319,19 +354,19 @@ export class Stage {
           {
             vec2 p = vWPos.xz;
             float r = length(p);
-            float fade = smoothstep(420.0, 60.0, r);
-            vec3 em = uSeam * (gridLine(p, 4.0) * 0.04 + gridLine(p, 24.0) * 0.14 + gridLine(p, 96.0) * 0.12) * fade;
-            float rq = r / 48.0;
-            float ring = 1.0 - min(abs(fract(rq - 0.5) - 0.5) / fwidth(rq), 1.0);
-            em += uSeam * ring * 0.06 * fade;
-            // 경기장 경계선
-            em += uHot * smoothstep(1.2, 0.0, abs(r - ${ARENA_RADIUS.toFixed(1)})) * 0.9;
+            float camD = length(vWPos - cameraPosition);
+            // 격자는 한 겹만, 경기장 안에서 가까운 곳에만 아주 옅게
+            float near = smoothstep(240.0, 30.0, camD) * smoothstep(${R}, ${R} - 60.0, r);
+            vec3 em = uSeam * gridLine(p, 24.0) * 0.05 * near;
+            // 경기장 테두리: 가는 선 하나와 안쪽으로 번지는 은은한 빛
+            em += uSeam * (lineAA(r - ${R}, 1.4) * 0.55 + exp(-pow((${R} - r) / 10.0, 2.0)) * 0.035 * step(r, ${R}));
+            // 큐브 발밑 원
+            em += uSeam * lineAA(r - ${FOOT}, 1.2) * 0.16;
             // 큐브 아래 빛 웅덩이
             float dc = length(p - uCubePos.xz);
             em += uSeam * uCubeGlow * exp(-dc * dc / (2.0 * ${(CUBE_HALF * 1.1).toFixed(1)} * ${(CUBE_HALF * 1.1).toFixed(1)})) * 0.3;
             // 내려찍기 경고: 큐브 아래 붉은 원
             em += uHot * uWarn * smoothstep(${(CUBE_HALF * 1.2 + 4).toFixed(1)}, ${(CUBE_HALF * 1.2).toFixed(1)}, dc) * (0.6 + 0.4 * sin(uTime * 20.0)) * 1.5;
-            // 경고 원 테두리
             em += uHot * uWarn * smoothstep(3.0, 0.0, abs(dc - ${(CUBE_HALF * 1.2 + 2).toFixed(1)})) * 2.0;
             // 충격파가 바닥을 훑고 지나감
             for (int i = 0; i < 3; i++) {
@@ -340,6 +375,17 @@ export class Stage {
             }
             totalEmissiveRadiance += em;
           }`,
+        )
+        .replace(
+          '#include <tonemapping_fragment>',
+          `{
+            // 멀리 갈수록 지평선 빛으로 (하늘 아래쪽과 같은 색이라 경계가 안 보여요)
+            float camD = length(vWPos - cameraPosition);
+            float r = length(vWPos.xz);
+            float f = max(1.0 - exp(-pow(camD * 0.00105, 2.0)), smoothstep(700.0, 1350.0, r));
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizon, f);
+          }
+          #include <tonemapping_fragment>`,
         );
     };
     const floor = new THREE.Mesh(geo, mat);
@@ -349,11 +395,10 @@ export class Stage {
 
   /** 경기장 물체는 움직이지 않으니 재질별로 하나로 합쳐 그려요 (그리기 호출 수백 번 → 몇 번) */
   private buildBoxes() {
-    const stone = new THREE.MeshStandardMaterial({ color: 0x141a26, roughness: 0.55, metalness: 0.4 });
-    const edgeMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0.35, 0.6, 0.9).multiplyScalar(1.6) });
-    const padMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 0.8, 1).multiplyScalar(2.2) });
+    // 테두리 선은 없애고, 차분한 돌색과 기둥 꼭대기의 빛 한 줄만 남겨요
+    const stone = new THREE.MeshStandardMaterial({ color: 0x1d2432, roughness: 0.5, metalness: 0.3 });
+    const padMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 0.8, 1).multiplyScalar(1.8) });
     const solids: THREE.BufferGeometry[] = [];
-    const edges: THREE.BufferGeometry[] = [];
     const pads: THREE.BufferGeometry[] = [];
     for (const b of BOXES) {
       const sx = b.max[0] - b.min[0];
@@ -362,12 +407,8 @@ export class Stage {
       const cx = (b.min[0] + b.max[0]) / 2;
       const cz = (b.min[2] + b.max[2]) / 2;
       const g = new THREE.BoxGeometry(sx, sy, sz);
-      const e = new THREE.EdgesGeometry(g);
-      e.scale(1.004, 1.004, 1.004);
-      e.translate(cx, sy / 2, cz);
       g.translate(cx, sy / 2, cz);
       solids.push(g);
-      edges.push(e);
       if (b.kind === 'pillar') {
         const pad = new THREE.PlaneGeometry(sx * 0.7, 0.12);
         pad.rotateX(-Math.PI / 2);
@@ -378,52 +419,58 @@ export class Stage {
     const m = new THREE.Mesh(mergeGeometries(solids), stone);
     m.castShadow = true;
     m.receiveShadow = true;
-    this.scene.add(m, new THREE.LineSegments(mergeGeometries(edges), edgeMat));
+    this.scene.add(m);
     if (pads.length) this.scene.add(new THREE.Mesh(mergeGeometries(pads), padMat));
-    for (const g of [...solids, ...edges, ...pads]) g.dispose();
+    for (const g of [...solids, ...pads]) g.dispose();
   }
 
   private buildBackdrop() {
-    // 멀리 서 있는 거대한 검은 기둥/큐브들: 공간의 규모감을 줘요.
-    // 서 있는 기둥은 하나로 합치고, 떠서 도는 큐브만 따로 그려요
-    const mat = new THREE.MeshStandardMaterial({ color: 0x0a0d14, roughness: 0.8, metalness: 0.2 });
-    const lineMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0.25, 0.45, 0.8).multiplyScalar(0.9), transparent: true, opacity: 0.55 });
-    const solids: THREE.BufferGeometry[] = [];
-    const edges: THREE.BufferGeometry[] = [];
-    const M = new THREE.Matrix4();
-    const Q = new THREE.Quaternion();
-    for (let i = 0; i < 26; i++) {
-      const a = (i / 26) * Math.PI * 2 + Math.random() * 0.2;
-      const r = 800 + Math.random() * 700;
-      const floating = i % 3 === 0;
-      const s = (floating ? 30 + Math.random() * 40 : 24 + Math.random() * 30) * 2.5;
-      const h = floating ? s : (60 + Math.random() * 220) * 2.5;
-      const g = new THREE.BoxGeometry(s, h, s);
-      if (floating) {
-        const m = new THREE.Mesh(g, mat);
-        m.position.set(Math.cos(a) * r, 200 + Math.random() * 400, Math.sin(a) * r);
-        m.rotation.set(Math.random(), Math.random(), Math.random());
-        m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), lineMat));
-        m.userData.spin = (Math.random() - 0.5) * 0.04;
-        this.floaters.add(m);
-        this.monoliths.push(m);
-      } else {
-        M.compose(new THREE.Vector3(Math.cos(a) * r, h / 2 - 25, Math.sin(a) * r), Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI), new THREE.Vector3(1, 1, 1));
-        const e = new THREE.EdgesGeometry(g);
-        g.applyMatrix4(M);
-        e.applyMatrix4(M);
-        solids.push(g);
-        edges.push(e);
-      }
+    // 경기장을 멀리서 둘러싼 계단식 원형 관중석(테라스).
+    // 가로로 겹친 띠가 안개 속에서 차례로 옅어지며 공간의 규모를 보여줘요.
+    const mat = new THREE.MeshStandardMaterial({ color: 0x0d121c, roughness: 0.85, metalness: 0.15 });
+    const tiers: [number, number][] = [[760, 16], [860, 44], [980, 86], [1120, 140]];
+    const pts: THREE.Vector2[] = [new THREE.Vector2(tiers[0][0] - 60, -4)];
+    let px = tiers[0][0] - 60;
+    for (const [r, h] of tiers) {
+      pts.push(new THREE.Vector2(px, h), new THREE.Vector2(r, h));
+      px = r;
     }
-    this.backdrop.add(new THREE.Mesh(mergeGeometries(solids), mat), new THREE.LineSegments(mergeGeometries(edges), lineMat));
-    for (const g of [...solids, ...edges]) g.dispose();
-    this.backdrop.add(this.floaters);
+    pts.push(new THREE.Vector2(1300, 140), new THREE.Vector2(1300, -4));
+    const lathe = new THREE.LatheGeometry(pts, 128);
+    mat.side = THREE.DoubleSide;
+    mat.flatShading = true;
+    // 각 단 윗모서리를 따라 흐르는 가는 빛줄: 선 물체 대신 셰이더로 그려서
+    // 아주 멀어도 끊기지 않고 늘 1픽셀 정도로 또렷해요
+    const hs = tiers.map(([, h]) => h.toFixed(1));
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uSeam = this.floorU.uSeam;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying float vVert;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed,1.0)).xyz; vVert = 1.0 - abs(normal.y);',
+        );
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying float vVert; uniform vec3 uSeam;')
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          {
+            float y = vWPos.y;
+            float e = 0.0;
+            ${hs.map((h) => `e = max(e, 1.0 - min(abs(y - (${h} - 0.6)) / (fwidth(y) * 1.2 + 1e-4), 1.0));`).join(' ')}
+            totalEmissiveRadiance += uSeam * e * 0.6;
+          }`,
+        );
+    };
+    const terr = new THREE.Mesh(lathe, mat);
+    this.backdrop.add(terr);
+
     this.scene.add(this.backdrop);
   }
 
   private buildDust() {
-    const n = 4000;
+    const n = 1400;
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -434,9 +481,9 @@ export class Stage {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const m = new THREE.PointsMaterial({
       color: new THREE.Color(0.6, 0.8, 1).multiplyScalar(1.4),
-      size: 0.12,
+      size: 0.1,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.35,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -449,12 +496,8 @@ export class Stage {
     this.floorU.uTime.value = time;
     this.dust.rotation.y += dt * 0.006;
     this.dust.position.y = Math.sin(time * 0.1) * 1.5;
-    if (this.floaters.visible) for (const m of this.monoliths) {
-      if (m.userData.spin) {
-        m.rotation.x += m.userData.spin * dt;
-        m.rotation.y += m.userData.spin * 0.7 * dt;
-      }
-    }
+    // 하늘과 별은 카메라를 따라다녀요 (먼 배경이 걸어가도 다가오지 않게)
+    this.stars.position.copy(this.camera.position);
   }
 
   render() {
