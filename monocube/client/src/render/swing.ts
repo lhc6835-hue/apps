@@ -13,93 +13,166 @@ import { screenFS } from './out';
 export type Pose = { p: [number, number, number]; r: [number, number, number] };
 
 export interface SwingTiming {
+  /** 준비 (끝에 hold초 동안 힘을 모아요. hold는 windup 안에 포함) */
   windup: number;
+  hold?: number;
+  /** 베기: 이 구간의 한가운데가 타격 순간이에요 */
   slash: number;
+  /** 휘두른 뒤 기세가 남아 천천히 멈추는 구간 */
+  follow: number;
   recover: number;
 }
 
-/** 콤보별 시간 (게임 쪽 타격 판정도 이 값을 써요: 준비 + 베기의 절반 시점) */
-export const SWING_TIMING: SwingTiming[] = [
-  { windup: 0.09, slash: 0.1, recover: 0.26 },
-  { windup: 0.09, slash: 0.1, recover: 0.26 },
-  { windup: 0.16, slash: 0.11, recover: 0.4 },
-];
-
 interface SwingDef {
+  /** 준비 자세 (감아올린 끝) */
   wind: Pose;
+  /** 타격 순간의 자세: 베는 길이 반드시 이 자세를 지나가요 */
+  hit: Pose;
+  /** 기세가 다 빠진 마지막 자세 */
   end: Pose;
-  /** 베는 길이 앞으로 불룩하게 휘는 정도 (뷰 공간 m) */
-  bulge: [number, number, number];
   /** 카메라가 베는 방향으로 살짝 기우는 정도 (롤, 피치) */
   lean: [number, number];
+  /** 타격 순간이 길 위 어디쯤인지 (0~1, 기본 0.55) */
+  at?: number;
 }
 
 interface Style {
   rest: Pose;
   swings: SwingDef[];
+  timing: SwingTiming[];
+  /** 손을 따라오는 스프링 [단단함, 감쇠]. 무거울수록 늦게, 크게 따라와요 */
+  spring: [number, number];
   /** 궤적을 그릴 칼 위의 두 점 (무기 모델 기준) */
   trail: [[number, number, number], [number, number, number]];
+  /** 궤적 밝기 (넓적한 무기는 어둡게 해야 화면이 번지지 않아요) */
+  trailK?: number;
 }
 
-const BLADE_SWINGS: SwingDef[] = [
-  // 오른쪽 위 → 왼쪽 아래 대각선
-  { wind: { p: [0.48, 0.02, -0.42], r: [0.35, 0.3, -1.2] }, end: { p: [-0.42, -0.36, -0.5], r: [-0.45, 0.45, 1.35] }, bulge: [0, 0.06, -0.28], lean: [0.035, 0.01] },
-  // 왼쪽 위 → 오른쪽 아래 (되돌려 베기)
-  { wind: { p: [-0.38, 0.04, -0.42], r: [0.25, -0.35, 1.25] }, end: { p: [0.5, -0.34, -0.5], r: [-0.35, -0.35, -1.45] }, bulge: [0, 0.05, -0.28], lean: [-0.035, 0.01] },
-  // 머리 위 → 아래로 내려찍기
-  { wind: { p: [0.08, 0.36, -0.3], r: [1.2, 0, 0.1] }, end: { p: [0.04, -0.46, -0.6], r: [-1.4, 0, 0] }, bulge: [0, 0.05, -0.34], lean: [0, -0.045] },
-];
+type V3 = [number, number, number];
+const T = (windup: number, slash: number, follow: number, recover: number, hold = 0): SwingTiming => ({ windup, hold, slash, follow, recover });
+const P = (p: V3, r: V3): Pose => ({ p, r });
+
+const _m = new THREE.Matrix4();
+const _e = new THREE.Euler(0, 0, 0, 'YXZ');
+const _x = new THREE.Vector3();
+const _y = new THREE.Vector3();
+const _z = new THREE.Vector3();
+
+/** 무기가 향하는 방향(모델의 +Y)과 모델 +X가 향할 방향으로 자세를 만들어요 */
+function aim(p: V3, d: V3, x: THREE.Vector3): Pose {
+  _y.set(...d).normalize();
+  _x.copy(x).addScaledVector(_y, -x.dot(_y)).normalize();
+  _z.crossVectors(_x, _y);
+  _e.setFromRotationMatrix(_m.makeBasis(_x, _y, _z), 'YXZ');
+  return { p, r: [_e.x, _e.y, _e.z] };
+}
+
+/**
+ * 휘두르기 하나를 "손 위치 + 무기 방향" 세 쌍(준비, 타격, 끝)으로 적어요.
+ * 날(모델 +X)은 휘두르는 방향을 앞장서게 자동으로 맞춰요 (flip이면 반대: 낫의 갈고리가 앞장서요).
+ * up을 주면 그 방향이 모델 +Z가 되게 해요 (찌르기·주먹처럼 방향이 거의 안 바뀌는 동작).
+ */
+function arc(p: [V3, V3, V3], d: [V3, V3, V3], lean: [number, number], o: { flip?: boolean; up?: V3; at?: number } = {}): SwingDef {
+  const D = d.map((v) => new THREE.Vector3(...v).normalize());
+  const n = new THREE.Vector3().crossVectors(D[0], D[1]).add(new THREE.Vector3().crossVectors(D[1], D[2])).normalize();
+  const pose = (i: number) => {
+    let x: THREE.Vector3;
+    if (o.up) x = new THREE.Vector3().crossVectors(D[i], new THREE.Vector3(...o.up));
+    else x = new THREE.Vector3().crossVectors(n, D[i]).multiplyScalar(o.flip ? -1 : 1);
+    return aim(p[i], d[i], x);
+  };
+  return { wind: pose(0), hit: pose(1), end: pose(2), lean, at: o.at };
+}
 
 const STYLES: Record<string, Style> = {
+  // 외날 검: 사선 베기 ↙ → 되베기 ↘ → 머리 위에서 내려베기
   blade: {
-    rest: { p: [0.3, -0.32, -0.55], r: [0.15, 0.1, -0.25] },
-    swings: BLADE_SWINGS,
-    trail: [[0, 0.8, 0], [0, 1.07, 0]],
+    rest: P([0.3, -0.32, -0.55], [0.15, 0.1, -0.25]),
+    swings: [
+      arc([[0.42, 0.04, -0.4], [0.06, -0.2, -0.58], [-0.36, -0.3, -0.52]], [[0.6, 0.75, 0.2], [-0.25, 0.55, -0.8], [-0.75, -0.22, -0.62]], [0.045, 0.012]),
+      arc([[-0.38, -0.02, -0.44], [0.0, -0.22, -0.6], [0.4, -0.3, -0.52]], [[-0.6, 0.72, 0.2], [0.25, 0.5, -0.82], [0.8, -0.2, -0.56]], [-0.045, 0.008]),
+      arc([[0.1, 0.3, -0.3], [0.04, -0.12, -0.62], [0.02, -0.34, -0.58]], [[0.1, 0.95, 0.15], [0, 0.35, -0.94], [0, -0.42, -0.9]], [0, -0.055], { at: 0.5 }),
+    ],
+    timing: [T(0.1, 0.1, 0.07, 0.22), T(0.09, 0.1, 0.07, 0.22), T(0.17, 0.11, 0.08, 0.32, 0.04)],
+    spring: [1500, 62],
+    trail: [[0, 0.84, 0], [0, 1.08, 0]],
   },
+  // 쌍날 단검: 짧고 빠른 X자 베기 → 찌르기
   twin: {
-    rest: { p: [0.3, -0.3, -0.5], r: [0.2, 0.1, -0.3] },
-    swings: BLADE_SWINGS,
-    trail: [[0, 0.42, 0], [0, 0.6, 0]],
+    rest: P([0.28, -0.3, -0.48], [0.25, 0.1, -0.35]),
+    swings: [
+      arc([[0.36, -0.04, -0.4], [0.05, -0.2, -0.52], [-0.3, -0.28, -0.46]], [[0.55, 0.8, 0.15], [-0.3, 0.55, -0.78], [-0.8, -0.2, -0.56]], [0.035, 0.008]),
+      arc([[-0.3, -0.04, -0.42], [0.02, -0.2, -0.52], [0.36, -0.28, -0.46]], [[-0.55, 0.8, 0.15], [0.3, 0.55, -0.78], [0.8, -0.2, -0.56]], [-0.035, 0.008]),
+      arc([[0.3, -0.26, -0.18], [0.12, -0.18, -0.68], [0.07, -0.16, -0.88]], [[-0.2, 0.35, -0.9], [-0.05, 0.06, -1], [0, 0.02, -1]], [0, 0.02], { up: [0, 1, 0] }),
+    ],
+    timing: [T(0.07, 0.08, 0.05, 0.17), T(0.06, 0.08, 0.05, 0.17), T(0.12, 0.08, 0.06, 0.24, 0.03)],
+    spring: [1900, 70],
+    trail: [[0, 0.47, 0], [0, 0.6, 0]],
+    trailK: 0.8,
   },
+  // 낫: 갈고리를 앞세워 크게 휘감는 가로 베기 → 되돌려 올려베기 → 머리 위에서 내리꽂기
   scythe: {
-    rest: { p: [0.32, -0.36, -0.6], r: [0.1, 0.15, -0.2] },
-    swings: BLADE_SWINGS,
-    trail: [[-0.42, 0.9, 0], [-0.64, 0.8, 0]],
+    rest: P([0.34, -0.4, -0.6], [-0.45, 0.25, -0.1]),
+    swings: [
+      arc([[0.44, -0.2, -0.45], [0.08, -0.3, -0.55], [-0.3, -0.34, -0.52]], [[0.75, 0.45, -0.35], [0, 0.5, -0.87], [-0.72, 0.4, -0.57]], [0.055, 0], { flip: true }),
+      arc([[-0.3, -0.36, -0.5], [0.05, -0.3, -0.55], [0.4, -0.18, -0.5]], [[-0.75, 0.3, -0.45], [0.05, 0.55, -0.83], [0.7, 0.45, -0.55]], [-0.05, 0.012], { flip: true }),
+      arc([[0.16, 0.24, -0.3], [0.06, -0.14, -0.6], [0.02, -0.32, -0.62]], [[0.15, 0.97, 0.1], [0, 0.3, -0.95], [0, -0.3, -0.95]], [0, -0.065], { flip: true, at: 0.5 }),
+    ],
+    timing: [T(0.13, 0.13, 0.09, 0.26), T(0.11, 0.13, 0.09, 0.26), T(0.19, 0.12, 0.1, 0.34, 0.05)],
+    spring: [1250, 56],
+    trail: [[-0.5, 0.88, 0], [-0.72, 0.76, 0]],
+    trailK: 0.85,
   },
+  // 해머: 크게 들어 올려 힘을 모았다가 쾅. 망치 면이 앞장서고, 스프링이 무겁게 따라와요
   hammer: {
-    rest: { p: [0.32, -0.36, -0.55], r: [0.25, 0.1, -0.3] },
+    rest: P([0.32, -0.38, -0.55], [0.3, 0.1, -0.35]),
     swings: [
-      { ...BLADE_SWINGS[0], wind: { p: [0.5, 0.1, -0.35], r: [0.6, 0.35, -1.3] }, lean: [0.045, 0.015] },
-      { ...BLADE_SWINGS[1], wind: { p: [-0.4, 0.1, -0.35], r: [0.5, -0.35, 1.3] }, lean: [-0.045, 0.015] },
-      // 크게 들어 올렸다가 쾅
-      { wind: { p: [0.06, 0.48, -0.18], r: [1.55, 0, 0.12] }, end: { p: [0.03, -0.5, -0.62], r: [-1.5, 0, 0] }, bulge: [0, 0.1, -0.4], lean: [0, -0.07] },
+      arc([[0.46, 0.08, -0.34], [0.04, -0.2, -0.56], [-0.38, -0.32, -0.52]], [[0.6, 0.75, 0.25], [-0.25, 0.6, -0.76], [-0.75, -0.3, -0.58]], [0.06, 0.02]),
+      arc([[-0.42, 0.06, -0.36], [0.0, -0.2, -0.56], [0.4, -0.32, -0.52]], [[-0.6, 0.75, 0.25], [0.25, 0.6, -0.76], [0.75, -0.3, -0.58]], [-0.06, 0.02]),
+      arc([[0.08, 0.34, -0.26], [0.04, -0.14, -0.6], [0.02, -0.38, -0.6]], [[0.05, 0.98, 0.15], [0, 0.3, -0.95], [0, -0.55, -0.83]], [0, -0.09], { at: 0.5 }),
     ],
-    trail: [[0, 0.36, 0], [0, 0.47, 0]],
+    timing: [T(0.13, 0.1, 0.07, 0.26, 0.03), T(0.12, 0.1, 0.07, 0.26, 0.03), T(0.22, 0.1, 0.08, 0.34, 0.07)],
+    spring: [950, 50],
+    trail: [[0, 0.41, 0], [0, 0.5, 0]],
+    trailK: 0.55,
   },
+  // 창: 앞을 겨누고 있다가 찌르기 → 가로로 휩쓸기 → 몸을 틀어 깊게 찌르기
   spear: {
-    // 창은 앞을 겨누고 있다가 찌르고(1, 3타), 가로로 휩쓸어요(2타)
-    rest: { p: [0.26, -0.34, -0.32], r: [-1.05, 0.08, -0.1] },
+    rest: P([0.26, -0.34, -0.32], [-1.05, 0.08, -0.1]),
     swings: [
-      { wind: { p: [0.3, -0.3, -0.08], r: [-1.4, 0.06, -0.05] }, end: { p: [0.1, -0.2, -0.9], r: [-1.56, 0, 0] }, bulge: [0, 0.02, 0], lean: [0, 0.012] },
-      { wind: { p: [0.52, -0.18, -0.4], r: [-1.35, 0.95, 0] }, end: { p: [-0.42, -0.26, -0.5], r: [-1.35, -0.95, 0] }, bulge: [0, 0.03, -0.25], lean: [0.03, 0] },
-      { wind: { p: [0.34, -0.22, 0.02], r: [-1.42, 0.18, 0.7] }, end: { p: [0.03, -0.14, -1.05], r: [-1.57, 0, -0.7] }, bulge: [0, 0.03, 0], lean: [0, 0.02] },
+      { wind: P([0.3, -0.3, -0.04], [-1.38, 0.08, -0.05]), hit: P([0.17, -0.24, -0.6], [-1.5, 0.03, -0.02]), end: P([0.1, -0.2, -0.95], [-1.56, 0, 0]), lean: [0, 0.014] },
+      { wind: P([0.54, -0.16, -0.38], [-1.35, 1.0, 0]), hit: P([0.04, -0.24, -0.52], [-1.45, 0, 0]), end: P([-0.46, -0.28, -0.48], [-1.3, -1.0, 0]), lean: [0.035, 0] },
+      { wind: P([0.36, -0.22, 0.06], [-1.4, 0.2, 0.75]), hit: P([0.15, -0.18, -0.66], [-1.5, 0.08, 0]), end: P([0.03, -0.14, -1.1], [-1.57, 0, -0.75]), lean: [0, 0.024] },
     ],
-    trail: [[0, 1.26, 0], [0, 1.45, 0]],
+    timing: [T(0.09, 0.08, 0.07, 0.22), T(0.1, 0.11, 0.08, 0.24), T(0.16, 0.09, 0.08, 0.32, 0.04)],
+    spring: [1600, 64],
+    trail: [[0, 1.26, 0], [0, 1.47, 0]],
   },
+  // 건틀릿: 잽 → 훅 → 위에서 내려치기
   gauntlet: {
-    // 주먹: 잽 → 훅 → 내려치기
-    rest: { p: [0.28, -0.32, -0.5], r: [0.25, 0, -0.12] },
+    rest: P([0.28, -0.34, -0.5], [0.25, 0, -0.12]),
     swings: [
-      { wind: { p: [0.32, -0.28, -0.36], r: [0.35, 0.05, -0.2] }, end: { p: [0.16, -0.22, -1.0], r: [-0.25, 0, 0] }, bulge: [0, 0.02, 0], lean: [0, 0.012] },
-      { wind: { p: [0.5, -0.22, -0.4], r: [0.2, 0.8, -0.6] }, end: { p: [-0.06, -0.22, -0.92], r: [0, -0.5, 0.55] }, bulge: [0, 0.03, -0.2], lean: [0.03, 0] },
-      { wind: { p: [0.22, 0.06, -0.52], r: [1.15, 0, 0] }, end: { p: [0.12, -0.5, -0.9], r: [-0.95, 0, 0] }, bulge: [0, 0.04, -0.25], lean: [0, -0.06] },
+      { wind: P([0.32, -0.3, -0.34], [0.35, 0.05, -0.2]), hit: P([0.2, -0.23, -0.76], [-0.1, 0.02, -0.08]), end: P([0.15, -0.21, -1.0], [-0.25, 0, 0]), lean: [0, 0.014] },
+      { wind: P([0.52, -0.2, -0.38], [0.2, 0.85, -0.6]), hit: P([0.16, -0.22, -0.74], [0.1, 0.15, 0.05]), end: P([-0.1, -0.24, -0.9], [0, -0.55, 0.6]), lean: [0.035, 0] },
+      { wind: P([0.22, 0.1, -0.48], [1.2, 0, 0]), hit: P([0.16, -0.2, -0.78], [0.1, 0, 0]), end: P([0.12, -0.52, -0.9], [-1.0, 0, 0]), lean: [0, -0.07] },
     ],
-    trail: [[0, 0.15, 0], [0, 0.26, 0]],
+    timing: [T(0.06, 0.06, 0.05, 0.16), T(0.08, 0.08, 0.06, 0.2), T(0.15, 0.09, 0.07, 0.3, 0.04)],
+    spring: [1700, 62],
+    trail: [[0, 0.2, 0], [0, 0.25, 0]],
+    trailK: 0.3,
   },
 };
 
+export const STYLE_NAMES = Object.keys(STYLES);
+
 export function styleOf(model: string): Style {
   return STYLES[model] ?? STYLES.blade;
+}
+
+/** 무기·콤보별 시간 (게임 쪽 타격 판정도 이 값을 써요: 준비 + 베기의 절반 시점) */
+export function swingTiming(model: string, combo: number): SwingTiming {
+  const t = styleOf(model).timing;
+  return t[combo % t.length];
 }
 
 const EUL = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -107,75 +180,141 @@ const quatOf = (r: [number, number, number], out = new THREE.Quaternion()) => ou
 
 const smooth = (u: number) => u * u * (3 - 2 * u);
 const smoother = (u: number) => u * u * u * (u * (u * 6 - 15) + 10);
-/** 빠르게 가속해서 한가운데서 가장 빠르고, 끝에서 멈춰요 (타격 = 한가운데) */
-const slashEase = (u: number) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
-/** 한 번의 휘두르기. 시작 자세(지금 칼이 있던 곳)를 기억해서 거기서부터 이어가요 */
+/** 회전의 차이를 회전 벡터로 (q0 → q1) */
+function logRel(q0: THREE.Quaternion, q1: THREE.Quaternion, out: THREE.Vector3) {
+  const d = q0.clone().invert().multiply(q1);
+  if (d.w < 0) d.set(-d.x, -d.y, -d.z, -d.w);
+  const s = Math.sqrt(Math.max(0, 1 - d.w * d.w));
+  const ang = 2 * Math.acos(Math.min(1, d.w));
+  return s > 1e-6 ? out.set(d.x / s, d.y / s, d.z / s).multiplyScalar(ang) : out.set(0, 0, 0);
+}
+
+/**
+ * 한 번의 휘두르기. 시작 자세(지금 칼이 있던 곳)를 기억해서 거기서부터 이어가요.
+ *
+ * 시간 흐름: 준비(감아올리기, 끝에 잠깐 힘 모으기) → 베기(점점 빨라져 타격 순간에 가장 빠름)
+ *          → 기세(속도를 이어받아 천천히 멈춤) → 돌아오기
+ * 베는 길은 준비·타격·끝 세 자세를 지나는 매끈한 2차 곡선이에요 (위치와 회전 모두).
+ * 타격 순간 앞뒤로 속도가 그대로 이어져서 끊기지 않아요.
+ */
 export class SwingClip {
   readonly def: SwingDef;
-  readonly tm: SwingTiming;
+  readonly tm: Required<SwingTiming>;
   private startP = new THREE.Vector3();
   private startQ = new THREE.Quaternion();
   private restP: THREE.Vector3;
   private restQ: THREE.Quaternion;
   private windP: THREE.Vector3;
   private windQ: THREE.Quaternion;
+  private hitP: THREE.Vector3;
+  private hitQ: THREE.Quaternion;
   private endP: THREE.Vector3;
   private endQ: THREE.Quaternion;
-  private ctrl: THREE.Vector3;
+  /** 타격 자세 기준으로 준비·끝 자세까지의 회전 벡터 */
+  private rw = new THREE.Vector3();
+  private re = new THREE.Vector3();
+  /** 타격 뒤 감속 곡선의 굽기 (타격 순간 속도가 이어지도록 계산) */
+  private decay: number;
+  private h: number;
 
   constructor(style: Style, combo: number, fromP: THREE.Vector3, fromQ: THREE.Quaternion) {
     this.def = style.swings[combo % style.swings.length];
-    this.tm = SWING_TIMING[combo % SWING_TIMING.length];
+    const tm = style.timing[combo % style.timing.length];
+    this.tm = { ...tm, hold: tm.hold ?? 0 };
     this.startP.copy(fromP);
     this.startQ.copy(fromQ);
     this.restP = new THREE.Vector3(...style.rest.p);
     this.restQ = quatOf(style.rest.r);
     this.windP = new THREE.Vector3(...this.def.wind.p);
     this.windQ = quatOf(this.def.wind.r);
+    this.hitP = new THREE.Vector3(...this.def.hit.p);
+    this.hitQ = quatOf(this.def.hit.r);
     this.endP = new THREE.Vector3(...this.def.end.p);
     this.endQ = quatOf(this.def.end.r);
-    // 베는 길의 곡선 조절점: 가운데에서 앞으로 불룩하게
-    this.ctrl = this.windP.clone().add(this.endP).multiplyScalar(0.5).add(new THREE.Vector3(...this.def.bulge));
+    logRel(this.hitQ, this.windQ, this.rw);
+    logRel(this.hitQ, this.endQ, this.re);
+    this.h = this.def.at ?? 0.55;
+    const t1 = this.tm.slash / 2;
+    const t2 = this.tm.slash / 2 + this.tm.follow;
+    this.decay = Math.max(2, (3 * this.h * t2) / ((1 - this.h) * t1));
   }
 
   get duration() {
-    return this.tm.windup + this.tm.slash + this.tm.recover;
+    return this.tm.windup + this.tm.slash + this.tm.follow + this.tm.recover;
+  }
+
+  /** 타격 순간 (준비 + 베기의 절반) */
+  get hitAt() {
+    return this.tm.windup + this.tm.slash / 2;
+  }
+
+  /** 베기가 끝나고 기세가 다 빠지는 시점 */
+  get settleAt() {
+    return this.tm.windup + this.tm.slash + this.tm.follow;
+  }
+
+  /** 베는 길 위의 자세 (0 = 준비, h = 타격, 1 = 기세가 다 빠진 자세) */
+  private pathAt(e: number, outP: THREE.Vector3, outQ: THREE.Quaternion) {
+    const h = this.h;
+    // 세 점을 지나는 2차 곡선 (라그랑주)
+    const l0 = ((e - h) * (e - 1)) / h;
+    const lh = (e * (e - 1)) / (h * (h - 1));
+    const l1 = (e * (e - h)) / (1 - h);
+    outP.set(0, 0, 0).addScaledVector(this.windP, l0).addScaledVector(this.hitP, lh).addScaledVector(this.endP, l1);
+    // 회전도 타격 자세를 기준으로 같은 곡선을 따라가요
+    const v = _x.set(0, 0, 0).addScaledVector(this.rw, l0).addScaledVector(this.re, l1);
+    const ang = v.length();
+    if (ang > 1e-6) outQ.setFromAxisAngle(v.divideScalar(ang), ang).premultiply(this.hitQ);
+    else outQ.copy(this.hitQ);
   }
 
   /** t초 시점의 자세 (t는 무기 속도가 반영된 시간) */
   sample(t: number, outP: THREE.Vector3, outQ: THREE.Quaternion) {
-    const { windup: W, slash: S, recover: R } = this.tm;
+    const { windup: W, hold: H, slash: S, follow: F, recover: R } = this.tm;
     if (t <= W) {
-      const e = smooth(clamp01(t / W));
+      // 감아올리기: 처음엔 빠르게, 준비 자세에 가까울수록 천천히 (힘이 실리는 느낌)
+      const u = clamp01(t / Math.max(1e-3, W - H));
+      const e = 1 - Math.pow(1 - smooth(u), 1.6);
       outP.lerpVectors(this.startP, this.windP, e);
       outQ.slerpQuaternions(this.startQ, this.windQ, e);
-    } else if (t <= W + S) {
-      const e = slashEase(clamp01((t - W) / S));
-      // 2차 베지어: wind → ctrl → end
-      const a = 1 - e;
-      outP.set(0, 0, 0).addScaledVector(this.windP, a * a).addScaledVector(this.ctrl, 2 * a * e).addScaledVector(this.endP, e * e);
-      outQ.slerpQuaternions(this.windQ, this.endQ, e);
-    } else {
-      const e = smoother(clamp01((t - W - S) / R));
-      outP.lerpVectors(this.endP, this.restP, e);
-      outQ.slerpQuaternions(this.endQ, this.restQ, e);
+      if (H > 0 && t > W - H) {
+        // 힘 모으기: 타격 반대쪽으로 아주 조금 더 끌어당겨요
+        const k = Math.sin(((t - (W - H)) / H) * Math.PI * 0.5);
+        outP.addScaledVector(_z.subVectors(this.windP, this.hitP).normalize(), 0.02 * k);
+      }
+      return;
     }
+    const tau = t - W;
+    if (tau <= S + F) {
+      const t1 = S / 2;
+      const t2 = S / 2 + F;
+      const h = this.h;
+      let e: number;
+      if (tau <= t1) e = h * Math.pow(tau / t1, 3);
+      else e = h + (1 - h) * (1 - Math.pow(1 - clamp01((tau - t1) / t2), this.decay));
+      if (H > 0 && tau < t1) {
+        // 힘 모은 만큼 당겨진 자리에서 풀려나요
+        const k = 1 - tau / t1;
+        this.pathAt(e, outP, outQ);
+        outP.addScaledVector(_z.subVectors(this.windP, this.hitP).normalize(), 0.02 * k * k);
+        return;
+      }
+      this.pathAt(e, outP, outQ);
+      return;
+    }
+    const u = smoother(clamp01((tau - S - F) / R));
+    outP.lerpVectors(this.endP, this.restP, u);
+    outQ.slerpQuaternions(this.endQ, this.restQ, u);
   }
 
-  /** 베기 구간 안에서 얼마나 왔는지 (0~1), 밖이면 -1 */
-  slashProgress(t: number) {
-    const { windup: W, slash: S } = this.tm;
-    return t >= W && t <= W + S ? (t - W) / S : -1;
-  }
-
-  /** 카메라 기울기: 베는 동안 종 모양으로 올라갔다 내려와요 */
+  /** 카메라 기울기: 타격 순간을 중심으로 종 모양으로 올라갔다 내려와요 */
   lean(t: number): [number, number] {
-    const { windup: W, slash: S } = this.tm;
-    const u = (t - W + 0.04) / (S + 0.18);
+    const { windup: W, slash: S, follow: F } = this.tm;
+    const u = (t - W + 0.05) / (S + F + 0.14);
     if (u <= 0 || u >= 1) return [0, 0];
-    const b = Math.sin(Math.PI * u) ** 2;
+    const b = Math.sin(Math.PI * Math.pow(u, 0.8)) ** 2;
     return [this.def.lean[0] * b, this.def.lean[1] * b];
   }
 }
@@ -190,6 +329,16 @@ export class PoseSpring {
     private k = 1500,
     private c = 62,
   ) {}
+
+  /** 일정한 빠르기로 움직이는 목표를 따라갈 때 늦어지는 시간 (초) */
+  get lag() {
+    return this.c / this.k;
+  }
+
+  setParams(k: number, c: number) {
+    this.k = k;
+    this.c = c;
+  }
 
   snap(p: THREE.Vector3, q: THREE.Quaternion) {
     this.p.copy(p);
@@ -300,18 +449,20 @@ export class SwingTrail {
    * 시간표를 촘촘히 다시 계산해서 궤적을 그려요. 화면이 느려도 매끈한 호가 나와요.
    * lag: 스프링 때문에 칼이 시간표보다 살짝 늦게 따라오는 만큼 궤적도 늦춰요.
    */
-  update(clip: SwingClip | null, t: number, a: THREE.Vector3, b: THREE.Vector3, scale: number, lag = 0.022) {
+  update(clip: SwingClip | null, t: number, a: THREE.Vector3, b: THREE.Vector3, scale: number, lag = 0.022, k = 1) {
     if (!clip) {
       this.mesh.visible = false;
       return;
     }
-    const { windup: W, slash: S } = clip.tm;
-    const span = S * 0.9;
+    const { windup: W, slash: S, follow: F } = clip.tm;
+    // 칼이 빠르게 지나간 구간만 남겨요: 베기 시작 ~ 기세의 앞부분
+    const end = W + S + F * 0.6;
+    const span = S * 0.95;
     const now = t - lag;
-    const t1 = Math.min(now, W + S);
-    const t0 = Math.max(W - 0.01, now - span);
-    // 베기가 끝난 뒤에는 꼬리가 칼끝 쪽으로 사라져요
-    const fadeOut = now > W + S ? 1 - Math.min(1, (now - W - S) / 0.12) : 1;
+    const t1 = Math.min(now, end);
+    const t0 = Math.max(W - 0.005, now - span);
+    // 기세가 빠지면 꼬리가 칼끝 쪽으로 사라져요
+    const fadeOut = now > W + S ? 1 - Math.min(1, (now - W - S) / (F + 0.08)) : 1;
     if (t1 <= t0 + 1e-4 || fadeOut <= 0) {
       this.mesh.visible = false;
       return;
@@ -328,7 +479,7 @@ export class SwingTrail {
       this.pos.set([v.x, v.y, v.z], i * 6 + 3);
     }
     this.mesh.geometry.attributes.position.needsUpdate = true;
-    this.u.uK.value = fadeOut * Math.min(1, (t1 - t0) / (S * 0.35));
+    this.u.uK.value = k * fadeOut * Math.min(1, (t1 - t0) / (S * 0.3));
     this.mesh.visible = true;
   }
 }

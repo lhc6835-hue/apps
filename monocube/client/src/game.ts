@@ -43,7 +43,7 @@ import { Effects } from './render/effects';
 import { HookRope } from './render/grapple';
 import { MinionView, RainFx, type RainView, SweepFx } from './render/patterns';
 import { PALETTE, Stage } from './render/stage';
-import { SWING_TIMING, ViewModel } from './render/viewmodel';
+import { ViewModel, swingTiming } from './render/viewmodel';
 import { spring } from './render/spring';
 import { IS_TOUCH, TouchControls, haptic } from './touch';
 
@@ -745,7 +745,7 @@ export class Game {
       const combo = nextComboFor(mw, this.combo, this.lastSwingT, now);
       this.combo = combo;
       this.lastSwingT = now;
-      const tm = SWING_TIMING[combo];
+      const tm = swingTiming(mw.model, combo);
       const k = 1 / mw.speed;
       this.swingHitAt = tnow + (tm.windup + tm.slash * 0.5) * k;
       this.swingCombo = combo;

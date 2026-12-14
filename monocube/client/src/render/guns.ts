@@ -60,7 +60,7 @@ export interface Gun {
 }
 
 // ─────────────────────────────────────────── 만들기 도구
-class Builder {
+export class Builder {
   /** 안 움직이는 부품 (나중에 합쳐요) */
   S = new THREE.Group();
   root = new THREE.Group();
@@ -105,6 +105,30 @@ class Builder {
     geo.rotateY(Math.PI / 2);
     geo.translate(-depth / 2, 0, 0);
     return this.put(geo, m, x, 0, 0, parent);
+  }
+
+  /** 앞모습 [x, y] 점들을 두께 d만큼 (칼날처럼 납작한 것) */
+  flat(pts: [number, number][], d: number, m: THREE.Material, z = 0, parent: THREE.Object3D = this.S, bevel = 0.002) {
+    const sh = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+    const depth = Math.max(0.001, d - bevel * 2);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: 1, curveSegments: 6 });
+    geo.translate(0, 0, -depth / 2);
+    return this.put(geo, m, 0, 0, z, parent);
+  }
+
+  /** 위아래로 선 원통 (자루) */
+  post(r1: number, r2: number, len: number, m: THREE.Material, x: number, y: number, z = 0, seg = 12, parent: THREE.Object3D = this.S) {
+    return this.put(new THREE.CylinderGeometry(r1, r2, len, seg), m, x, y, z, parent);
+  }
+
+  /** 곡선을 따라가는 가는 관 (빛나는 날 끝) */
+  along(curve: THREE.Curve<THREE.Vector3>, r: number, m: THREE.Material, seg = 24, parent: THREE.Object3D = this.S) {
+    return this.put(new THREE.TubeGeometry(curve, seg, r, 5, false), m, 0, 0, 0, parent);
+  }
+
+  /** 아무 모양이나 */
+  mesh(geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = this.S, rx = 0, ry = 0, rz = 0) {
+    return this.put(geo, m, x, y, z, parent, rx, ry, rz);
   }
 
   /** 모서리가 둥근 상자 */

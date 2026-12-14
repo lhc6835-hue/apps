@@ -13,7 +13,8 @@ import { spring } from './spring';
 import { PoseSpring, SwingClip, SwingTrail, styleOf } from './swing';
 import { screenFS } from './out';
 import { type Gun, buildGun } from './guns';
-export { SWING_TIMING } from './swing';
+import { type MeleeModel, buildMeleeModel } from './melee';
+export { swingTiming } from './swing';
 
 type Pose = { p: [number, number, number]; r: [number, number, number] };
 
@@ -199,6 +200,7 @@ export class ViewModel {
     this.flashLight.color = colorOf(r.color).multiplyScalar(0.6);
     this.trail.setColor(colorOf(m.color).multiplyScalar(1.1));
     this.meleeStyle = styleOf(m.model);
+    this.meleeSpring.setParams(...this.meleeStyle.spring);
     this.clip = null;
     this.swingT = -1;
     this.snapMelee();
@@ -244,101 +246,20 @@ export class ViewModel {
     return R;
   }
 
+  private melee: MeleeModel | null = null;
+
   private buildMelee(w: MeleeDef, lv: number): THREE.Group {
-    const B = new THREE.Group();
-    B.rotation.order = 'YXZ';
     const c = colorOf(w.color);
     const shine = 1 + w.rarity * 0.1 + lv * 0.04;
-    const G = (k: number) => this.glowMat(c, k * shine);
-    const M = this.metal;
-    const M2 = this.metal2;
-    const hilt = (len: number) => {
-      const h = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, len, 10), M);
-      h.position.y = -0.04 - (len - 0.2) / 2;
-      B.add(h);
-    };
-    this.bladeGlow.color = c.clone().multiplyScalar(1 / Math.max(c.r, c.g, c.b, 0.001));
-    switch (w.model) {
-      case 'hammer': {
-        hilt(0.55);
-        const head = box(0.15, 0.11, 0.11, M, 0, 0.38, 0);
-        B.add(head);
-        B.add(box(0.155, 0.01, 0.115, G(1.5), 0, 0.38, 0));
-        for (const x of [-1, 1]) B.add(box(0.004, 0.07, 0.07, G(1.3), x * 0.077, 0.38, 0));
-        B.add(box(0.03, 0.03, 0.03, G(1.8), 0, 0.445, 0));
-        break;
-      }
-      case 'spear': {
-        hilt(0.35);
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 1.35, 8), M2);
-        shaft.position.y = 0.6;
-        B.add(shaft);
-        const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), G(2.4));
-        tip.scale.set(0.6, 2.4, 0.35);
-        tip.position.y = 1.38;
-        B.add(tip);
-        for (let i = 0; i < 3; i++) {
-          const rr = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.005, 6, 14), G(2));
-          rr.rotation.x = Math.PI / 2;
-          rr.position.y = 0.95 + i * 0.08;
-          B.add(rr);
-        }
-        B.add(box(0.03, 1.25, 0.03, this.bladeGlow, 0, 0.7, 0));
-        break;
-      }
-      case 'scythe': {
-        hilt(0.3);
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 1.0, 8), M2);
-        shaft.position.y = 0.45;
-        B.add(shaft);
-        const arc = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.014, 6, 28, Math.PI * 0.85), G(1.6));
-        arc.position.set(-0.3, 0.92, 0);
-        arc.rotation.z = -0.25;
-        arc.scale.set(1, 0.75, 1);
-        B.add(arc);
-        const arcGlow = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.03, 6, 28, Math.PI * 0.85), this.bladeGlow);
-        arcGlow.position.copy(arc.position);
-        arcGlow.rotation.copy(arc.rotation);
-        arcGlow.scale.copy(arc.scale);
-        B.add(arcGlow);
-        break;
-      }
-      case 'gauntlet': {
-        const gold = new THREE.MeshStandardMaterial({ color: 0x3a2a12, metalness: 0.95, roughness: 0.22 });
-        B.scale.setScalar(1.35);
-        B.add(box(0.14, 0.2, 0.13, gold, 0, 0.05, 0));
-        for (let i = 0; i < 4; i++) {
-          B.add(box(0.03, 0.06, 0.05, gold, -0.05 + i * 0.033, 0.18, 0.02));
-          B.add(box(0.026, 0.006, 0.05, G(1.6), -0.05 + i * 0.033, 0.212, 0.02));
-        }
-        B.add(box(0.145, 0.008, 0.135, G(1.4), 0, -0.04, 0));
-        const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.03, 0), G(2.2));
-        core.position.set(0, 0.06, 0.07);
-        B.add(core);
-        this.spinners.push({ o: core, axis: 'y', speed: 3 });
-        break;
-      }
-      case 'twin': {
-        hilt(0.14);
-        B.add(box(0.1, 0.02, 0.045, M2, 0, 0.05, 0));
-        const bl = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), G(1.9));
-        bl.scale.set(0.35, 4.6, 0.25);
-        bl.position.y = 0.32;
-        B.add(bl);
-        B.add(box(0.03, 0.5, 0.045, this.bladeGlow, 0, 0.32, 0));
-        break;
-      }
-      default: {
-        // 에너지 블레이드
-        hilt(0.2);
-        B.add(box(0.14, 0.025, 0.05, M2, 0, 0.07, 0));
-        B.add(box(0.15, 0.008, 0.055, G(2.2), 0, 0.084, 0));
-        const L = w.length;
-        B.add(box(0.014, 0.95 * L, 0.026, G(1.5), 0, 0.085 + 0.475 * L, 0));
-        B.add(box(0.034, 1.0 * L, 0.05, this.bladeGlow, 0, 0.085 + 0.485 * L, 0));
-      }
-    }
-    for (let i = 0; i < lv; i++) B.add(box(0.012, 0.012, 0.012, G(3), 0.03, -0.02 - i * 0.03, 0.025));
+    const tint = c.clone().multiplyScalar(1 / Math.max(c.r, c.g, c.b, 0.001));
+    const accent = new THREE.MeshStandardMaterial({ color: new THREE.Color(0x4a5266).lerp(tint, 0.25 + w.rarity * 0.08), metalness: 0.85, roughness: 0.3 });
+    this.bladeGlow.color = tint.clone();
+    const mm = buildMeleeModel(w.model, { M: this.metal, M2: this.gunMetal, P: this.polymer, A: accent, G: (k) => this.glowMat(c, k * shine), aura: this.bladeGlow }, w.length);
+    this.melee = mm;
+    const B = mm.root;
+    // 강화 표시: 손잡이 옆 작은 빛 점 (+1 ~ +5)
+    const pip = this.glowMat(c, 3 * shine);
+    for (let i = 0; i < lv; i++) B.add(box(0.01, 0.01, 0.01, pip, 0.03, -0.02 - i * 0.026, 0.022));
     return B;
   }
 
@@ -417,8 +338,8 @@ export class ViewModel {
       }
     }
     if (this.clip) {
-      // 스프링이 따라오는 만큼(약 0.02초) 미리 앞의 자세를 줘서, 타격 순간과 칼 위치를 맞춰요
-      this.clip.sample(this.swingT + 0.02, tp, tq);
+      // 스프링이 늦게 따라오는 만큼 미리 앞의 자세를 줘서, 타격 순간과 칼 위치를 맞춰요
+      this.clip.sample(this.swingT + this.meleeSpring.lag * this.swingSpeed * 0.85, tp, tq);
       this.lean = this.clip.lean(this.swingT);
     } else {
       // 가만히 있을 때: 숨 쉬듯 아주 조금 오르내리고 기울어요
@@ -430,7 +351,7 @@ export class ViewModel {
     }
     this.meleeSpring.update(dt, tp, tq);
     const [a, b] = this.meleeStyle.trail;
-    this.trail.update(this.clip, this.swingT, TA.set(...a), TB.set(...b), this.blade.scale.x, 0);
+    this.trail.update(this.clip, this.swingT, TA.set(...a), TB.set(...b), this.blade.scale.x, 0, this.meleeStyle.trailK ?? 1);
   }
 
   /** 꽂힘: 줄이 팽팽해지며 팔이 앞으로 확 끌려가요 */
@@ -590,7 +511,16 @@ export class ViewModel {
     } else {
       pose = this.meleeStyle.rest;
     }
-    if (this.slot === 1) this.updateMelee(dt);
+    if (this.slot === 1) {
+      this.updateMelee(dt);
+      const mm = this.melee;
+      if (mm) {
+        const swingBoost = this.clip ? 3 : 1;
+        for (const sp of mm.spinners) sp.o.rotation[sp.axis] += dt * sp.speed * swingBoost;
+        // 쌍날 단검 전류: 지지직 깜빡여요
+        for (const it of mm.pulse) it.m.color.copy(it.base).multiplyScalar(0.5 + Math.abs(Math.sin(s.time * 23) * Math.sin(s.time * 7.3)) * 0.9);
+      }
+    }
     else {
       this.trail.update(null, 0, V0, V0, 1);
       this.lean = [0, 0];
