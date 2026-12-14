@@ -27,10 +27,13 @@ export const ACTION = {
   SWARM: 6, // 큐블릿 소환: 쫓아와서 자폭하는 작은 큐브들
   CORE: 7, // 코어 노출: 한 면이 열리고 그 면 피해 ×4
   RAGE: 8, // 폭주: 붉어지며 패턴이 겹쳐서 빠르게
+  GRID: 9, // 격자 폭발: 바닥 칸이 체스판처럼 번갈아 폭발 (땅, 페이즈 2부터)
+  PULSE: 10, // 삼중 파동: 충격파 세 번 연달아 (땅, 페이즈 3부터)
+  PHASE: 11, // 페이즈 전환: 떠올라 돌며 색이 바뀌어요 (연출)
 } as const;
 
 /** 큐브 자세(위치/회전)를 바꾸는 패턴. 동시에 하나만 진행돼요 */
-export const POSE_KINDS: readonly number[] = [ACTION.SLAM, ACTION.BEAM, ACTION.CORE];
+export const POSE_KINDS: readonly number[] = [ACTION.SLAM, ACTION.BEAM, ACTION.CORE, ACTION.PHASE];
 
 export interface BossAction {
   id: number;
@@ -148,6 +151,31 @@ export function coreOpen(a: BossAction, t: number): number {
   return 1 - easeInOut((el - CORE.open - CORE.hold) / CORE.close);
 }
 
+// ── 격자 폭발: 바닥을 체스판처럼 나눠서 한쪽 색 칸이 경고 후 폭발, 이어서 반대쪽 칸
+// data: [격자 x 기준, z 기준, 먼저 터지는 쪽(0/1)]
+export const GRID = { cell: 36, tele: 1.9, gap: 0.35, height: 4, boom: 0.5 };
+export const GRID_TOTAL = GRID.tele * 2 + GRID.gap + GRID.boom + 0.3;
+/** n번째(0, 1) 폭발: 경고 시작 시각과 터지는 시각 */
+export function gridWave(a: BossAction, n: number): { warnAt: number; at: number } {
+  const warnAt = a.start + n * (GRID.tele + GRID.gap);
+  return { warnAt, at: warnAt + GRID.tele };
+}
+/** 그 자리가 n번째 폭발에서 터지는 칸인지 */
+export function gridLit(a: BossAction, n: number, x: number, z: number): boolean {
+  const d = a.data ?? [0, 0, 0];
+  const cx = Math.floor((x - d[0]) / GRID.cell);
+  const cz = Math.floor((z - d[1]) / GRID.cell);
+  return ((cx + cz) & 1) === ((d[2] ^ n) & 1);
+}
+
+// ── 삼중 파동: 큐브 아래에서 충격파 고리가 박자 맞춰 세 번 퍼져요. 점프로 넘어요
+export const PULSE = { tele: 1.5, rings: 3, gap: 0.85, speed: 82, life: 3.8, width: 3.2 };
+export const PULSE_TOTAL = PULSE.tele + (PULSE.rings - 1) * PULSE.gap + PULSE.life;
+export const pulseRingAt = (a: BossAction, i: number) => a.start + PULSE.tele + i * PULSE.gap;
+
+// ── 페이즈 전환: 크게 떠올라 한 바퀴 돌며 색이 바뀌고, 빛이 터져요 (피해 없음)
+export const PHASE_FX = { rise: 1.6, burst: 2.6, total: 5.2, lift: 30 };
+
 // ── 폭주
 export const RAGE = { total: 30, ramp: 1.5 };
 /** 첫 폭주까지(초), 그 다음부터 폭주 사이 간격(초, +0~60 무작위) */
@@ -181,6 +209,12 @@ export function actionDuration(a: BossAction): number {
       return CORE_TOTAL;
     case ACTION.RAGE:
       return RAGE.total;
+    case ACTION.GRID:
+      return GRID_TOTAL;
+    case ACTION.PULSE:
+      return PULSE_TOTAL;
+    case ACTION.PHASE:
+      return PHASE_FX.total;
     default:
       return 0;
   }
@@ -215,6 +249,7 @@ export function bossPose(t: number, a: BossAction | null): Pose {
   let charge = 0;
   let shake = 0;
   let recoil: V3 | null = null;
+  let spin = 0;
 
   if (a && a.kind === ACTION.SLAM) {
     const el = t - a.start;
@@ -239,6 +274,15 @@ export function bossPose(t: number, a: BossAction | null): Pose {
       y = lerp(ground, baseY(t), k);
       tiltAmt = k;
     }
+  } else if (a && a.kind === ACTION.PHASE) {
+    // 떠올라서 → 한 바퀴 반 돌며 떨다가 → 빛이 터지면 천천히 내려와요
+    const el = t - a.start;
+    const up = el < PHASE_FX.rise ? easeInOut(el / PHASE_FX.rise) : el < PHASE_FX.burst ? 1 : 1 - easeInOut(clamp((el - PHASE_FX.burst) / (PHASE_FX.total - PHASE_FX.burst), 0, 1));
+    y = baseY(t) + PHASE_FX.lift * up;
+    tiltAmt = 1 - up;
+    shake = el < PHASE_FX.burst ? up * 0.03 : 0;
+    charge = el < PHASE_FX.burst ? up : 0;
+    spin = easeInOut(clamp(el / PHASE_FX.burst, 0, 1)) * Math.PI * 1.5;
   } else if (a && a.kind === ACTION.CORE) {
     const k = coreOpen(a, t);
     y = baseY(t) - CORE.drop * k;
@@ -251,7 +295,7 @@ export function bossPose(t: number, a: BossAction | null): Pose {
     }
   }
 
-  const yaw = (t * 0.05) % (Math.PI * 2);
+  const yaw = (t * 0.05 + spin) % (Math.PI * 2);
   const tx = Math.sin(t * 0.37) * 0.02 * tiltAmt + Math.sin(t * 43) * shake * 0.4;
   const tz = Math.sin(t * 0.29 + 1) * 0.02 * tiltAmt + Math.cos(t * 39) * shake * 0.4;
   const rot = qMul(qMul(qAxisAngle([0, 1, 0], yaw), qAxisAngle([1, 0, 0], tx)), qAxisAngle([0, 0, 1], tz));

@@ -5,6 +5,11 @@ import {
   type BossAction,
   CORE,
   CORE_TOTAL,
+  GRID,
+  PHASE_FX,
+  POSE_KINDS,
+  gridLit,
+  gridWave,
   MINION,
   RAGE,
   RAIN,
@@ -22,6 +27,7 @@ import {
   sweepPhase,
 } from '../shared/boss';
 import { CUBE_HALF } from '../shared/constants';
+import { patternUnlocked, phaseOf } from '../shared/phase';
 import { clonePhys, newPhys } from '../shared/physics';
 import { decodeSnapshot, encodeSnapshot, encodeSnapshotShared, readMessage } from '../shared/protocol';
 import { Minions } from '../server/minions';
@@ -117,4 +123,41 @@ test('스냅샷에 큐블릿이 실려 간다', () => {
   assert.equal(s.minions[0].id, 513);
   assert.equal(s.minions[0].hp, 42);
   assert.ok(Math.abs(s.minions[0].pos[0] + 120.5) < 0.01);
+});
+
+test('페이즈: 남은 체력 75/50/25%에서 바뀌어요', () => {
+  assert.equal(phaseOf(100, 100), 1);
+  assert.equal(phaseOf(75.1, 100), 1);
+  assert.equal(phaseOf(75, 100), 2);
+  assert.equal(phaseOf(50, 100), 3);
+  assert.equal(phaseOf(10, 100), 4);
+  assert.equal(phaseOf(0, 0), 1);
+  assert.ok(!patternUnlocked(ACTION.GRID, 1) && patternUnlocked(ACTION.GRID, 2));
+  assert.ok(!patternUnlocked(ACTION.PULSE, 2) && patternUnlocked(ACTION.PULSE, 3));
+  assert.ok(patternUnlocked(ACTION.SLAM, 1));
+});
+
+test('격자 폭발: 두 번의 폭발이 서로 반대 칸을 터뜨려요', () => {
+  const a = { id: 1, kind: ACTION.GRID, start: 10, target: 0, dir: null, data: [5, -3, 1] };
+  let pts = 0;
+  for (let x = -200; x < 200; x += 7) {
+    for (let z = -200; z < 200; z += 11) {
+      assert.notEqual(gridLit(a, 0, x, z), gridLit(a, 1, x, z));
+      pts++;
+    }
+  }
+  assert.ok(pts > 100);
+  // 이웃한 칸은 반대
+  assert.notEqual(gridLit(a, 0, 5 + 1, -3 + 1), gridLit(a, 0, 5 + 1 + GRID.cell, -3 + 1));
+  assert.ok(gridWave(a, 1).at > gridWave(a, 0).at);
+  assert.ok(actionDuration(a) >= gridWave(a, 1).at - a.start);
+});
+
+test('페이즈 전환은 자세 패턴이라 다른 자세 패턴과 겹치지 않아요', () => {
+  assert.ok(POSE_KINDS.includes(ACTION.PHASE));
+  const a = { id: 2, kind: ACTION.PHASE, start: 0, target: 0, dir: null, data: [2] };
+  const top = bossPose(PHASE_FX.burst - 0.5, a).pos[1];
+  const base = bossPose(PHASE_FX.burst - 0.5, null).pos[1];
+  assert.ok(top > base + PHASE_FX.lift * 0.8);
+  assert.ok(Math.abs(bossPose(PHASE_FX.total + 0.01, a).pos[1] - bossPose(PHASE_FX.total + 0.01, null).pos[1]) < 1e-6);
 });
