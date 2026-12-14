@@ -123,6 +123,11 @@ export class Game {
   private landDipV = 0;
   private bobT = 0;
   private hitstop = 0;
+  /** 갈고리 일격: 건 큐블릿 id, 끝나면 총으로 돌아갈지, 돌아갈 시각 */
+  private mobHook = 0;
+  private lastMob = 0;
+  private strikeReturn = false;
+  private strikeReturnAt = 0;
   private hitstopMax = 0;
   private ca = 0;
   private dmgFlash = 0;
@@ -439,12 +444,15 @@ export class Game {
     const wish = fwd.multiplyScalar(f).addScaledVector(right, r);
     if (wish.lengthSq() > 1) wish.normalize();
 
-    const inp = quantizeInput({ seq: ++this.seq, t, wish: arr(wish), look: this.lookWorld(pose), btn: this.btnQueue });
+    const lookW = this.lookWorld(pose);
+    const mob = this.btnQueue & BTN.GRAPPLE && this.phys.gs === 0 && this.phys.gCd <= 0 ? this.aimMob(eyeWorld(this.phys, pose), lookW) : undefined;
+    const inp = quantizeInput({ seq: ++this.seq, t, wish: arr(wish), look: lookW, btn: this.btnQueue, mob });
     this.btnQueue = 0;
     this.prevPhys = clonePhys(this.phys);
     const ev: StepEvents = {};
     step(this.phys, inp, activeAction(this.actions, t), this.body, ev);
     this.transition(this.prevPhys, this.phys, pose);
+    if (ev.grappleFired) this.lastMob = inp.mob?.id ?? 0;
     this.onStepEvents(ev);
     this.pending.push(inp);
     this.outbox.push(inp);
@@ -455,7 +463,76 @@ export class Game {
     if (this.pending.length > 300) this.pending.shift();
   }
 
+  /**
+   * 갈고리 조준: 시선 근처의 큐블릿을 골라요. 멀수록 조금 더 너그럽게 잡아줘요.
+   * 큐브나 기둥이 앞을 막고 있으면 물리 쪽에서 큐브·기둥에 걸어요.
+   */
+  private aimMob(eye: V3, look: V3): { id: number; p: V3 } | undefined {
+    let best: { id: number; p: V3 } | undefined;
+    let bt = Infinity;
+    for (const m of this.minionDraw) {
+      const d: V3 = [m.p[0] - eye[0], m.p[1] - eye[1], m.p[2] - eye[2]];
+      const t = d[0] * look[0] + d[1] * look[1] + d[2] * look[2];
+      if (t < 2 || t > PLAYER.grappleRange) continue;
+      const off = Math.hypot(d[0] - look[0] * t, d[1] - look[1] * t, d[2] - look[2] * t);
+      if (off > MINION.radius + 1.2 + t * 0.035) continue;
+      if (t < bt) {
+        bt = t;
+        best = { id: m.id, p: [...m.p] as V3 };
+      }
+    }
+    return best;
+  }
+
+  /** 갈고리 일격: 큐블릿과 만나는 순간 */
+  private onStrike() {
+    const pose = this.pose(this.simT);
+    const eye = eyeWorld(this.phys, pose);
+    const look = this.lookWorld(pose);
+    const m = this.minionDraw.find((x) => x.id === this.mobHook);
+    const mp: V3 = m ? m.p : [eye[0] + look[0] * 3, eye[1] + look[1] * 3, eye[2] + look[2] * 3];
+    const dir = norm3([mp[0] - eye[0], mp[1] - eye[1], mp[2] - eye[2]]);
+    // 바로 눈앞에서 터지면 화면을 덮으니, 조금 앞쪽에서 터뜨려요
+    const dd = Math.max(5, dist3(mp, eye));
+    const at: V3 = [eye[0] + dir[0] * dd, eye[1] + dir[1] * dd, eye[2] + dir[2] * dd];
+    this.vm.finisher();
+    this.hud.banner(this.vm.finisherName, '갈고리 일격', 'gold', 1100);
+    // 화면에서 바로 사라지게 (서버 확인은 뒤따라와요)
+    if (m) this.deadMinions.add(m.id);
+    // 칼이 지나가는 타이밍에 맞춰 터뜨려요
+    const delay = 0.07;
+    setTimeout(() => {
+      this.fx.strike(at, dir, true);
+      this.hitStop(0.13);
+      this.trauma = Math.min(1, this.trauma + 0.45);
+      this.ca = Math.max(this.ca, 1.2);
+      this.flash = Math.max(this.flash, 0.08);
+      this.fovKick = Math.max(this.fovKick, 1);
+      this.hud.hitMarker(true);
+      sfx.strike(this.meleeW.sound, at);
+      haptic(40);
+    }, delay * 1000);
+    if (this.strikeReturn) this.strikeReturnAt = performance.now() / 1000 + 0.85;
+    this.mobHook = 0;
+  }
+
   private onStepEvents(ev: StepEvents) {
+    if (ev.grappleFired) this.mobHook = this.phys.gk === 2 ? this.lastMob : 0;
+    if (ev.latched && this.phys.gk === 2) {
+      // 큐블릿에 걸림: 근접 무기를 꺼내 들고 힘을 모아요
+      if (this.slot === 0) {
+        this.strikeReturn = true;
+        this.setSlot(1);
+      }
+      this.vm.finisherReady();
+      sfx.strikeCharge();
+    }
+    if (ev.struck) this.onStrike();
+    else if ((ev.released || ev.hookLost) && this.mobHook) {
+      this.vm.finisherCancel();
+      this.mobHook = 0;
+      if (this.strikeReturn) this.strikeReturnAt = performance.now() / 1000 + 0.2;
+    }
     if (ev.dashed) {
       sfx.dash();
       this.fovKick = 1;
@@ -662,6 +739,14 @@ export class Game {
         this.fx.minionSpark(m.p);
         break;
       }
+      case 'strike': {
+        if (m.id === this.myId) break; // 내 일격은 이미 화면에서 터뜨렸어요
+        const cam = arr(this.stage.camera.position);
+        const dir = norm3([m.p[0] - cam[0], m.p[1] - cam[1], m.p[2] - cam[2]]);
+        this.fx.strike(m.p, dir, false);
+        sfx.strike('', m.p);
+        break;
+      }
       case 'minionDie': {
         this.deadMinions.add(m.id);
         if (this.deadMinions.size > 300) this.deadMinions.clear();
@@ -728,6 +813,8 @@ export class Game {
   // ─────────────────────────────────────────── 공격
   private attack(now: number, pose: Pose) {
     if (!this.alive || this.global.state === 1) return;
+    // 갈고리 일격 중에는 평소 공격이 끼어들지 않아요
+    if (this.vm.finishing || this.mobHook) return;
     const eye = eyeWorld(this.phys, pose);
     const look = this.lookWorld(pose);
     const tnow = performance.now() / 1000;
@@ -914,6 +1001,11 @@ export class Game {
     // 히트스톱: 화면 연출만 아주 잠깐 멈춰요 (물리/서버 시간은 그대로)
     // 맞는 순간 거의 멈췄다가, 뚝 끊기지 않게 점점 원래 속도로 풀려요
     let vdt = dt;
+    if (this.strikeReturnAt && performance.now() / 1000 >= this.strikeReturnAt && !this.vm.finishing) {
+      this.strikeReturnAt = 0;
+      if (this.strikeReturn && this.slot === 1) this.setSlot(0);
+      this.strikeReturn = false;
+    }
     if (this.hitstop > 0) {
       const r = Math.max(0, this.hitstop / Math.max(this.hitstopMax, 1e-3));
       const u = 1 - r;
@@ -1519,6 +1611,16 @@ export class Game {
     let target: V3 | undefined;
     if (hk) {
       target = hk.gk === 0 ? toWorld(pose, hk.gp) : hk.gp;
+      if (hk.gk === 2) {
+        let bd = 30;
+        for (const m of this.minionDraw) {
+          const d = dist3(m.p, hk.gp);
+          if (d < bd) {
+            bd = d;
+            target = m.p;
+          }
+        }
+      }
       if (hk.gs === 1 && (h.phase === 'idle' || h.phase === 'reel')) h.fire(anchor);
       if (hk.gs === 2 && h.phase !== 'latched') {
         h.latch(target);
@@ -1545,6 +1647,11 @@ export class Game {
     let prog = 1;
     if (ph.gs) {
       target = hookTarget(ph, pose);
+      if (ph.gk === 2) {
+        // 큐블릿에 건 갈고리는 화면에 보이는 큐블릿을 따라가요
+        const m = this.minionDraw.find((x) => x.id === this.mobHook);
+        if (m) target = m.p;
+      }
       if (ph.gs === 1) {
         // 물리는 60Hz라 그 사이도 이어서 날아가게 보간해요
         const d = dist3(target, ropeAnchor(ph, pose));

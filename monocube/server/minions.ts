@@ -13,15 +13,19 @@ export interface Minion {
   born: number;
   seed: number;
   hist: { t: number; p: V3 }[];
+  /** 갈고리에 걸려 끌려가는 중: 건 사람과 만날 자리 */
+  reel?: { by: number; meet: V3 };
 }
 
 export interface Target {
   id: number;
   /** 몸 중심 (월드) */
   c: V3;
+  /** 속력 (끌려오는 큐블릿이 이 사람과 같은 순간에 도착하도록) */
+  speed?: number;
 }
 
-const HIST_SEC = 0.6;
+const HIST_SEC = 1.0;
 
 export class Minions {
   list = new Map<number, Minion>();
@@ -45,10 +49,28 @@ export class Minions {
     const expired: Minion[] = [];
     const all = [...this.list.values()];
     for (const m of all) {
-      if (now - m.born > MINION.life) {
+      if (now - m.born > MINION.life && !m.reel) {
         expired.push(m);
         this.list.delete(m.id);
         continue;
+      }
+      if (m.reel) {
+        // 갈고리에 걸림: 건 사람과 같은 순간에 만날 자리에 닿도록 끌려와요. 자폭하지 않아요
+        const who = targets.find((t) => t.id === m.reel!.by);
+        if (!who) {
+          m.reel = undefined;
+        } else {
+          const toMeet = sub3(m.reel.meet, m.p);
+          const dm = len3(toMeet);
+          const dp = len3(sub3(m.reel.meet, who.c));
+          const eta = Math.max(0.12, dp / Math.max(25, who.speed ?? 0));
+          const sp = Math.min(90, dm / eta);
+          m.v = dm > 0.05 ? scale3(toMeet, sp / dm) : [0, 0, 0];
+          m.p = madd3(m.p, m.v, Math.min(dt, dm / Math.max(sp, 1e-3)));
+          m.hist.push({ t: now, p: [...m.p] as V3 });
+          while (m.hist.length && m.hist[0].t < now - HIST_SEC) m.hist.shift();
+          continue;
+        }
       }
       // 가장 가까운 사람
       let best: Target | null = null;
@@ -157,6 +179,13 @@ export class Minions {
       }
     }
     return out.sort((a, b) => a.t - b.t);
+  }
+
+  /** 화면에 보인 위치가 이 큐블릿이 최근 1초 사이 지나간 길 근처인가요 (갈고리 확인용) */
+  sawNear(m: Minion, p: V3, tol: number): boolean {
+    if (dist3(m.p, p) < tol) return true;
+    for (const h of m.hist) if (dist3(h.p, p) < tol) return true;
+    return false;
   }
 
   /** 폭발/충격: 한 점 주변 반경 안의 큐블릿 */

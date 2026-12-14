@@ -161,3 +161,30 @@ test('페이즈 전환은 자세 패턴이라 다른 자세 패턴과 겹치지 
   assert.ok(top > base + PHASE_FX.lift * 0.8);
   assert.ok(Math.abs(bossPose(PHASE_FX.total + 0.01, a).pos[1] - bossPose(PHASE_FX.total + 0.01, null).pos[1]) < 1e-6);
 });
+
+test('갈고리에 걸린 큐블릿은 자폭하지 않고, 건 사람과 같은 때에 만날 자리로 끌려온다', () => {
+  const m = new Minions();
+  const pose = bossPose(0, null);
+  m.spawn([200, 10, 0], [0, 0, 0], 0);
+  const mob = [...m.list.values()][0];
+  const meet: [number, number, number] = [176, 6, 0];
+  mob.reel = { by: 7, meet };
+  // 사람은 초속 60m로 만날 자리로 다가와요
+  const who = { id: 7, c: [140, 2, 0] as [number, number, number], speed: 60 };
+  let t = 0;
+  let arrivedMob = -1;
+  let arrivedMe = -1;
+  for (let i = 0; i < 60; i++) {
+    t += 0.05;
+    const toM = [meet[0] - who.c[0], meet[1] - who.c[1], meet[2] - who.c[2]];
+    const l = Math.hypot(...toM);
+    const stepL = Math.min(l, 60 * 0.05);
+    for (let k = 0; k < 3; k++) who.c[k] += (toM[k] / Math.max(l, 1e-6)) * stepL;
+    const { boom } = m.update(0.05, t, [who], pose);
+    assert.equal(boom.length, 0, '끌려오는 동안 자폭 안 함');
+    if (arrivedMob < 0 && Math.hypot(mob.p[0] - meet[0], mob.p[1] - meet[1], mob.p[2] - meet[2]) < 1.5) arrivedMob = t;
+    if (arrivedMe < 0 && Math.hypot(who.c[0] - meet[0], who.c[1] - meet[1], who.c[2] - meet[2]) < 1.5) arrivedMe = t;
+  }
+  assert.ok(arrivedMob > 0 && arrivedMe > 0, '둘 다 만날 자리에 닿음');
+  assert.ok(Math.abs(arrivedMob - arrivedMe) < 0.25, `거의 같은 때 도착 (${arrivedMob.toFixed(2)} / ${arrivedMe.toFixed(2)})`);
+});

@@ -49,6 +49,10 @@ interface Style {
   /** 꺼내기: 화면 밖(허리춤)에서 뽑아 올려 기본 자세로 */
   draw: SwingDef;
   drawTiming: SwingTiming;
+  /** 갈고리 일격: 끌려가는 동안 준비 자세(fin[0].wind)로 버티다가, 만나는 순간 이어서 휘둘러요 */
+  fin: SwingDef[];
+  finTiming: SwingTiming[];
+  finName: string;
 }
 
 type V3 = [number, number, number];
@@ -97,7 +101,7 @@ function drawArc(rest: Pose, p: [V3, V3], d: [V3, V3], o: { flip?: boolean; up?:
   return { ...a, end: rest };
 }
 
-type StyleDef = Omit<Style, 'draw' | 'drawTiming'>;
+type StyleDef = Omit<Style, 'draw' | 'drawTiming' | 'fin' | 'finTiming' | 'finName'>;
 
 const BASE: Record<string, StyleDef> = {
   // 외날 검: 사선 베기 ↙ → 되베기 ↘ → 머리 위에서 내려베기
@@ -195,8 +199,58 @@ const DRAWS: Record<string, [SwingDef, SwingTiming]> = {
   gauntlet: [drawArc(REST.gauntlet, [[0.3, -0.56, -0.42], [0.26, -0.24, -0.46]], [[0.1, 0.85, 0.45], [0.15, 0.97, -0.2]], { up: [0, 0, 1] }), T(0, 0.18, 0.1, 0.16)],
 };
 
+/**
+ * 갈고리 일격 (무기별 마무리 동작)
+ * 끌려가는 동안 첫 동작의 준비 자세로 힘을 모으고 있다가, 큐블릿과 만나는 순간 휘둘러요.
+ * 동작이 둘이면 첫 동작이 끝나자마자 둘째 동작으로 이어져요.
+ */
+const FINISHERS: Record<string, { name: string; fin: SwingDef[]; timing: SwingTiming[] }> = {
+  // 칼: 칼을 왼쪽 아래로 눕혀 겨누고 있다가, 몸을 가로질러 한 번에 베어 넘기는 발도술
+  blade: {
+    name: '발도 일섬',
+    fin: [arc([[-0.24, -0.3, -0.48], [0.0, -0.16, -0.62], [0.48, -0.2, -0.5]], [[-0.75, 0.3, -0.55], [0.0, 0.25, -0.97], [0.82, 0.22, -0.3]], [-0.075, 0.01], { up: [0, 1, 0] })],
+    timing: [T(0.05, 0.1, 0.12, 0.38)],
+  },
+  // 쌍날 단검: 오른쪽 위에서 한 번, 왼쪽 위에서 한 번, 눈 깜짝할 새 X자로
+  twin: {
+    name: '십자 난도',
+    fin: [
+      arc([[0.36, -0.12, -0.48], [0.04, -0.16, -0.6], [-0.42, -0.34, -0.46]], [[0.45, 0.75, -0.48], [-0.3, 0.55, -0.78], [-0.8, -0.32, -0.5]], [0.05, 0.015]),
+      arc([[-0.36, -0.06, -0.46], [0.0, -0.16, -0.6], [0.44, -0.34, -0.46]], [[-0.5, 0.75, -0.43], [0.3, 0.55, -0.78], [0.8, -0.32, -0.5]], [-0.05, 0.015]),
+    ],
+    timing: [T(0.04, 0.07, 0.04, 0.02), T(0.05, 0.07, 0.06, 0.32)],
+  },
+  // 해머: 오른쪽 어깨 위로 높이 치켜들었다가 떨어지는 운석처럼 내리찍기
+  hammer: {
+    name: '운석 낙하',
+    fin: [arc([[0.32, -0.2, -0.5], [0.06, -0.12, -0.62], [0.02, -0.44, -0.6]], [[0.3, 0.8, -0.5], [-0.05, 0.3, -0.95], [0, -0.62, -0.78]], [0, -0.12], { at: 0.5 })],
+    timing: [T(0.07, 0.1, 0.09, 0.42, 0.03)],
+  },
+  // 창: 오른쪽 옆구리로 당겨 겨누고 있다가 몸을 실어 꿰뚫는 찌르기
+  spear: {
+    name: '천공',
+    fin: [{ wind: P([0.36, -0.26, -0.06], [-1.38, 0.12, 0.4]), hit: P([0.14, -0.2, -0.76], [-1.52, 0.03, 0]), end: P([0.05, -0.16, -1.22], [-1.57, 0, -0.45]), lean: [0, 0.03] }],
+    timing: [T(0.05, 0.09, 0.1, 0.36)],
+  },
+  // 낫: 오른쪽 위로 갈고리를 치켜든 채 버티다가, 반 바퀴를 크게 휘감아 거둬들이기
+  scythe: {
+    name: '사신의 원무',
+    fin: [arc([[0.4, -0.3, -0.52], [0.06, -0.26, -0.6], [-0.5, -0.24, -0.4]], [[0.62, 0.3, -0.72], [0, 0.45, -0.89], [-0.8, 0.35, -0.45]], [0.08, 0], { flip: true })],
+    timing: [T(0.05, 0.14, 0.1, 0.4)],
+  },
+  // 건틀릿: 주먹을 낮게 끌어당겨 웅크렸다가 하늘로 솟구치는 올려치기
+  gauntlet: {
+    name: '승천권',
+    fin: [{ wind: P([0.24, -0.32, -0.5], [-0.9, 0, 0.15]), hit: P([0.16, -0.16, -0.8], [0.1, 0, 0]), end: P([0.12, 0.2, -0.74], [1.2, 0, -0.1]), lean: [0, 0.065] }],
+    timing: [T(0.05, 0.08, 0.08, 0.34)],
+  },
+};
+
 const STYLES: Record<string, Style> = Object.fromEntries(
-  Object.entries(BASE).map(([k, v]) => [k, { ...v, draw: DRAWS[k][0], drawTiming: DRAWS[k][1] }]),
+  Object.entries(BASE).map(([k, v]) => [
+    k,
+    { ...v, draw: DRAWS[k][0], drawTiming: DRAWS[k][1], fin: FINISHERS[k].fin, finTiming: FINISHERS[k].timing, finName: FINISHERS[k].name },
+  ]),
 );
 
 export const STYLE_NAMES = Object.keys(STYLES);
@@ -254,9 +308,10 @@ export class SwingClip {
   private h: number;
 
   constructor(style: Style, combo: number, fromP: THREE.Vector3, fromQ: THREE.Quaternion) {
-    // combo가 -1이면 꺼내기 동작
-    this.def = combo < 0 ? style.draw : style.swings[combo % style.swings.length];
-    const tm = combo < 0 ? style.drawTiming : style.timing[combo % style.timing.length];
+    // combo가 -1이면 꺼내기, -2·-3이면 갈고리 일격의 첫째·둘째 동작
+    const fi = -2 - combo;
+    this.def = combo === -1 ? style.draw : combo <= -2 ? style.fin[fi] : style.swings[combo % style.swings.length];
+    const tm = combo === -1 ? style.drawTiming : combo <= -2 ? style.finTiming[fi] : style.timing[combo % style.timing.length];
     this.tm = { ...tm, hold: tm.hold ?? 0 };
     this.startP.copy(fromP);
     this.startQ.copy(fromQ);

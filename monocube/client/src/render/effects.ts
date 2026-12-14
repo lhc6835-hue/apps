@@ -560,6 +560,16 @@ export class Effects {
     this.debris.spawn(p, [0, 1, 0], boom ? 8 : 6, 12, 0.45);
   }
 
+  /** 갈고리 일격: 벤 자리에서 금빛 불꽃이 베는 방향으로 쏟아지고, 조각이 흩어져요 */
+  strike(p: V3, dir: V3, big = true) {
+    const gold = PALETTE.gold.clone().multiplyScalar(2.6);
+    const seam = PALETTE.seam.clone().multiplyScalar(2.4);
+    this.particles.burst(p, big ? 90 : 45, 30, gold, { spread: dir, cone: 0.8, life: 0.5, size: 0.2, grav: 5, drag: 2.2 });
+    this.particles.burst(p, big ? 50 : 25, 16, seam, { life: 0.6, size: 0.18, grav: 7 });
+    this.particles.burst(p, 2, 2, new THREE.Color(1.4, 1.3, 1.15), { life: 0.1, size: big ? 1 : 0.8 });
+    this.debris.spawn(p, dir, big ? 7 : 4, 16, 0.32);
+  }
+
   worldHit(p: V3) {
     this.particles.burst(p, 6, 6, new THREE.Color(1.5, 1.6, 2), { spread: [0, 1, 0], life: 0.25, size: 0.18, grav: 10 });
   }

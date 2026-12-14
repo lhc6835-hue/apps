@@ -61,7 +61,7 @@ import {
 import { type Credit, type Loadout, normalizeToken } from './vault';
 import { spawnPoint } from '../shared/map';
 import { type V3, dist3, dot3, len3, madd3, norm3, scale3, sub3 } from '../shared/math';
-import { MODE, type InputCmd, type Phys, type StepEvents, eyeWorld, feetWorld, gapBelow, hookTarget, newPhys, ropeAnchor, step } from '../shared/physics';
+import { MOB_HOOK, MODE, type InputCmd, type Phys, type StepEvents, eyeWorld, feetWorld, gapBelow, hookTarget, newPhys, ropeAnchor, step } from '../shared/physics';
 import {
   type AttackMsg,
   type ClientEvent,
@@ -106,6 +106,8 @@ interface SP {
   rangedLv: number;
   melee: MeleeDef;
   meleeLv: number;
+  /** 갈고리를 건 큐블릿 id (0 = 없음) */
+  hookMob: number;
   /** 연사 검사: 남은 발사 수 */
   ammo: number;
   ammoAt: number;
@@ -235,6 +237,7 @@ export class Arena extends DurableObject<Env> {
       ws,
       phys: newPhys(spawnPoint(id + Math.random() * 10)),
       queue: [],
+      hookMob: 0,
       ack: 0,
       budget: 6,
       look: [0, 0, -1],
@@ -642,8 +645,14 @@ export class Arena extends DurableObject<Env> {
         const inp = p.queue.shift()!;
         p.budget -= 1;
         inp.t = Math.min(now + 0.05, Math.max(now - 0.5, inp.t));
+        if (inp.mob) {
+          // 화면에 늦게 보이는 만큼은 봐주되, 엉뚱한 자리면 큐블릿 갈고리는 무시해요
+          const m = this.minions.list.get(inp.mob.id);
+          if (!m || m.reel || !this.minions.sawNear(m, inp.mob.p, 9)) inp.mob = undefined;
+        }
         const ev: StepEvents = {};
         step(p.phys, inp, activeAction(this.actions, inp.t), this.body, ev);
+        this.afterHookStep(p, inp, ev);
         p.ack = inp.seq;
         p.look = inp.look;
         if (ev.crushed) this.damagePlayer(p, BOSS_DMG.crush, '짓눌림', null);
@@ -1074,7 +1083,7 @@ export class Arena extends DurableObject<Env> {
     for (const p of this.players.values()) {
       if (!p.alive) continue;
       const f = feetWorld(p.phys, pose);
-      targets.push({ id: p.id, c: [f[0], f[1] + 0.9, f[2]] });
+      targets.push({ id: p.id, c: [f[0], f[1] + 0.9, f[2]], speed: len3(p.phys.v) });
     }
     const { boom, expired } = this.minions.update(TICK, now, targets, pose);
     for (const { m } of boom) {
@@ -1088,6 +1097,30 @@ export class Arena extends DurableObject<Env> {
       this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, boom: true });
     }
     for (const m of expired) this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, boom: false });
+  }
+
+  /** 큐블릿 갈고리: 걸기 → 끌어오기 → 만나는 순간 일격 */
+  private afterHookStep(p: SP, inp: InputCmd, ev: StepEvents) {
+    const ph = p.phys;
+    if (ev.grappleFired) p.hookMob = ph.gk === 2 && inp.mob ? inp.mob.id : 0;
+    const m = p.hookMob ? this.minions.list.get(p.hookMob) : undefined;
+    if (ev.latched && ph.gk === 2 && m && !m.reel) m.reel = { by: p.id, meet: [...ph.gp] as V3 };
+    if (ev.struck) {
+      const at: V3 = m ? [...m.p] as V3 : [ph.p[0], ph.p[1] + 1, ph.p[2]];
+      const w = p.melee;
+      if (m) this.damageMinion(p, m, m.hp + 1, m.p);
+      // 일격의 여파: 주변 큐블릿도 베여요
+      for (const o of this.minions.near(at, MOB_HOOK.splash)) this.damageMinion(p, o, meleeDamage(w, p.meleeLv, 2, false) * 2, o.p);
+      this.broadcast({ type: 'strike', id: p.id, mob: p.hookMob, p: at, model: w.model, kill: !!m });
+      p.attacked = true;
+      p.hookMob = 0;
+      return;
+    }
+    if (p.hookMob && ph.gs === 0) {
+      // 줄을 끊었거나 놓쳤어요: 큐블릿이 다시 자유롭게 움직여요
+      if (m && m.reel?.by === p.id) m.reel = undefined;
+      p.hookMob = 0;
+    }
   }
 
   private damageMinion(p: SP, m: Minion, dmg: number, at: V3) {

@@ -64,6 +64,13 @@ export class ViewModel {
   private swapT = 9;
   /** 꺼내는 중인 근접 무기: 날에 빛이 붙는 연출용 */
   private drawing = false;
+  /** 갈고리 일격: 0 없음, 1 끌려가며 준비 자세로 힘 모으는 중, 2 휘두르는 중 */
+  private finState = 0;
+  /** 일격의 몇 번째 동작인지 (-2 첫째, -3 둘째) */
+  private finCombo = -2;
+  /** 일격 때 날이 더 밝게 타오르는 정도 */
+  private finGlow = 0;
+  private readyT = 0;
   private meleeGlows: { m: THREE.MeshBasicMaterial; c: THREE.Color }[] = [];
   private swingT = -1;
   // 총 반동: 뒤로 밀림·들림·좌우·비틀림을 따로 스프링으로 (서로 다른 빠르기로 돌아와서 묵직해요)
@@ -351,9 +358,57 @@ export class ViewModel {
 
   /** 휘두르기 시작: 지금 칼이 있는 자세에서 다음 준비 자세로 이어가요 (연속 베기가 끊기지 않게) */
   swing(combo: number) {
+    this.finState = 0;
     this.clip = new SwingClip(this.meleeStyle, combo, this.meleeSpring.p, this.meleeSpring.q);
     this.swingT = 0;
     this.drawing = false;
+  }
+
+  /** 갈고리가 큐블릿에 걸림: 끌려가는 동안 일격 준비 자세로 힘을 모아요 */
+  finisherReady() {
+    if (this.finState === 1) return;
+    this.finState = 1;
+    this.readyT = 0;
+    if (this.shown === 1 && !this.drawing) {
+      this.clip = null;
+      this.swingT = -1;
+    }
+  }
+
+  /** 만나는 순간: 무기별 일격 */
+  finisher() {
+    if (this.shown !== 1) {
+      // 아직 근접 무기를 못 꺼냈으면 바로 손에 쥐어요
+      this.slot = 1;
+      this.swapT = HOLSTER;
+      this.beginDraw();
+      this.clip = null;
+      this.swingT = -1;
+      this.drawing = false;
+      const w = this.meleeStyle.fin[0].wind;
+      this.meleeSpring.snap(new THREE.Vector3(...w.p), new THREE.Quaternion().setFromEuler(new THREE.Euler(w.r[0], w.r[1], w.r[2], 'YXZ')));
+    }
+    this.finState = 2;
+    this.finCombo = -2;
+    this.finGlow = 1;
+    this.drawing = false;
+    this.clip = new SwingClip(this.meleeStyle, -2, this.meleeSpring.p, this.meleeSpring.q);
+    this.swingT = 0;
+  }
+
+  /** 일격을 그만둠 (줄을 끊었거나 놓쳤을 때) */
+  finisherCancel() {
+    if (this.finState === 1) this.finState = 0;
+  }
+
+  /** 일격 동작이 다 끝났나요 */
+  get finishing() {
+    return this.finState !== 0;
+  }
+
+  /** 일격 이름 (무기별) */
+  get finisherName() {
+    return this.meleeStyle.finName;
   }
 
   /** 갈고리 발사: 손목이 뒤로 튀고 장전된 머리가 사라져요 */
@@ -384,17 +439,35 @@ export class ViewModel {
     const tp = new THREE.Vector3();
     const tq = new THREE.Quaternion();
     if (this.clip && this.swingT >= 0) {
-      this.swingT += dt * (this.drawing ? 1 : this.swingSpeed);
+      this.swingT += dt * (this.drawing || this.finState === 2 ? 1 : this.swingSpeed);
       if (this.swingT >= this.clip.duration) {
         this.swingT = -1;
         this.clip = null;
         this.drawing = false;
+        if (this.finState === 2) {
+          // 둘째 동작이 있으면 곧바로 이어서
+          if (this.finCombo === -2 && this.meleeStyle.fin.length > 1) {
+            this.finCombo = -3;
+            this.finGlow = 1;
+            this.clip = new SwingClip(this.meleeStyle, -3, this.meleeSpring.p, this.meleeSpring.q);
+            this.swingT = 0;
+          } else this.finState = 0;
+        }
       }
     }
+    this.finGlow = Math.max(0, this.finGlow - dt * 1.6);
     if (this.clip) {
       // 스프링이 늦게 따라오는 만큼 미리 앞의 자세를 줘서, 타격 순간과 칼 위치를 맞춰요
       this.clip.sample(this.swingT + this.meleeSpring.lag * (this.drawing ? 1 : this.swingSpeed) * 0.85, tp, tq);
       this.lean = this.drawing ? [0, 0] : this.clip.lean(this.swingT);
+    } else if (this.finState === 1) {
+      // 일격 준비: 준비 자세에서 힘을 꽉 모아 잘게 떨려요
+      this.readyT += dt;
+      const w = this.meleeStyle.fin[0].wind;
+      const tr = Math.min(1, this.readyT / 0.25) * 0.004;
+      tp.set(w.p[0] + (Math.random() - 0.5) * tr, w.p[1] + (Math.random() - 0.5) * tr, w.p[2] + Math.sin(this.readyT * 9) * 0.006);
+      tq.setFromEuler(new THREE.Euler(w.r[0], w.r[1], w.r[2] + (Math.random() - 0.5) * tr * 3, 'YXZ'));
+      this.lean = [0, 0];
     } else {
       // 가만히 있을 때: 숨 쉬듯 아주 조금 오르내리고 기울어요
       this.idleT += dt;
@@ -405,7 +478,7 @@ export class ViewModel {
     }
     this.meleeSpring.update(dt, tp, tq);
     const [a, b] = this.meleeStyle.trail;
-    this.trail.update(this.clip, this.swingT, TA.set(...a), TB.set(...b), this.blade.scale.x, 0, (this.meleeStyle.trailK ?? 1) * (this.drawing ? 0.55 : 1));
+    this.trail.update(this.clip, this.swingT, TA.set(...a), TB.set(...b), this.blade.scale.x, 0, (this.meleeStyle.trailK ?? 1) * (this.drawing ? 0.55 : 1 + this.finGlow * 0.6));
   }
 
   /** 꽂힘: 줄이 팽팽해지며 팔이 앞으로 확 끌려가요 */
@@ -590,7 +663,10 @@ export class ViewModel {
       }
       // 꺼낼 때 날에 빛이 붙어요: 꺼진 채 나왔다가 → 확 밝아졌다가 → 평소 밝기로
       const it = this.drawing ? this.swingT : 9;
-      const ig = it < 0.07 ? 0.12 + (it / 0.07) * 0.2 : 1 + 0.85 * Math.exp(-(it - 0.07) * 9) * Math.min(1, (it - 0.07) / 0.03);
+      let ig = it < 0.07 ? 0.12 + (it / 0.07) * 0.2 : 1 + 0.85 * Math.exp(-(it - 0.07) * 9) * Math.min(1, (it - 0.07) / 0.03);
+      // 일격: 준비하는 동안 점점 달아오르고, 휘두를 때 확 타올라요
+      if (this.finState === 1) ig *= 1 + Math.min(1, this.readyT / 0.4) * 0.45;
+      ig *= 1 + this.finGlow * 0.7;
       for (const gl of this.meleeGlows) gl.m.color.copy(gl.c).multiplyScalar(ig);
       this.igniteK = ig;
     }

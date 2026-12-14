@@ -361,3 +361,65 @@ test('코어 노출: 열린 면 구멍 안을 맞히면 구멍 벽이어도 열�
   const dir3 = norm3(sub3(toWorld(pose, [CUBE_HALF - 1, CUBE_HALF + 20, 0]), eye3));
   assert.equal(rayCube(pose, body, eye3, dir3, 300, F), null);
 });
+
+test('큐블릿에 갈고리: 서로 끌려가 가운데쯤에서 만나는 순간 일격', () => {
+  // 큐브와 반대쪽(바깥)을 보고 쏘니까 큐브·기둥에 막히지 않아요
+  const s = newPhys([230, 0, 20]);
+  const pose = bossPose(T0, null);
+  const eye = eyeWorld(s, pose);
+  const mobP: V3 = [eye[0] + 40, eye[1] + 6, eye[2]];
+  const look = norm3(sub3(mobP, eye));
+  let seq = 0;
+  const fire = quantizeInput({ seq: ++seq, t: T0 + seq * DT, wish: [0, 0, 0], look, btn: BTN.GRAPPLE, mob: { id: 7, p: mobP } });
+  const ev0: StepEvents = {};
+  step(s, fire, null, B, ev0);
+  assert.ok(ev0.grappleFired && s.gk === 2 && s.gs === 1, '큐블릿에 걸 갈고리가 날아감');
+  let meet: V3 | null = null;
+  let struck = -1;
+  let maxV = 0;
+  for (let i = 0; i < 300 && struck < 0; i++) {
+    const ev: StepEvents = {};
+    step(s, mk(++seq, [0, 0, 0], look), null, B, ev);
+    if (ev.latched) meet = [...s.gp] as V3;
+    maxV = Math.max(maxV, Math.hypot(...s.v));
+    if (ev.struck) struck = i;
+  }
+  assert.ok(meet, '꽂힘');
+  const startC: V3 = [230, 0.9, 20];
+  const share = dist3(meet!, startC) / dist3(mobP, startC);
+  assert.ok(share > 0.5 && share < 0.7, `큐블릿 쪽으로 조금 더 간 자리에서 만남 (${share.toFixed(2)})`);
+  assert.ok(struck > 0, '만나는 순간 일격');
+  assert.ok(maxV > 30, '빠르게 날아가서 벰');
+  assert.equal(s.mode, MODE.WORLD);
+  assert.equal(s.gs, 0);
+  assert.ok(s.v[1] > 0, '벤 뒤 살짝 떠오름');
+
+  // 같은 입력을 인코딩/디코딩해도 큐블릿 정보가 그대로
+  const back = decodeInputs(readMessage(encodeInputs([fire]).buffer).r)[0];
+  assert.deepEqual(back.mob, fire.mob);
+  assert.equal(back.btn, BTN.GRAPPLE);
+});
+
+test('큐블릿 앞을 큐브가 가리고 있으면 큐블릿 대신 큐브에 건다', () => {
+  const s = newPhys([200, 0, 0]);
+  const pose = bossPose(T0, null);
+  const eye = eyeWorld(s, pose);
+  const look = norm3(sub3(pose.pos, eye));
+  // 큐브 너머 반대편에 있는 큐블릿
+  const behind: V3 = [-120, eye[1] + (pose.pos[1] - eye[1]) * 1.6, 0];
+  step(s, quantizeInput({ seq: 1, t: T0 + DT, wish: [0, 0, 0], look, btn: BTN.GRAPPLE, mob: { id: 3, p: behind } }), null, B);
+  assert.equal(s.gk, 0, '큐브에 걸림');
+});
+
+test('스냅샷에 실린 내 상태가 큐블릿 갈고리(gk=2)를 그대로 지킨다', () => {
+  const s = newPhys([10, 0, 10]);
+  s.gk = 2;
+  s.gs = 2;
+  s.gf = 5;
+  s.gp = [1, 2, 3];
+  const buf = encodeSnapshot(T0, 9, s, 100, true, encodeSnapshotShared({ hp: 1, maxHp: 1, dps: 0, online: 1, season: 1, state: 0 }, [], []));
+  const back = decodeSnapshot(readMessage(buf.buffer).r).self;
+  assert.equal(back.gk, 2);
+  assert.equal(back.gs, 2);
+  assert.equal(back.gf, 5);
+});

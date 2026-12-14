@@ -295,6 +295,25 @@ export class Sfx {
       this.play('beam_zap', { vol: 0.12, rate: 1.9, delay: 0.19 });
     }
   }
+  /** 갈고리 일격 준비: 날에 힘이 모이는 소리 */
+  strikeCharge() {
+    this.play('beam_charge', { vol: 0.35, rate: 2.2 });
+    this.play('swing2', { vol: 0.3, rate: 0.7, delay: 0.05 });
+  }
+  /** 갈고리 일격: 바람을 가르고 → 묵직하게 베이고 → 금속성 울림 (kind가 비면 멀리서 들리는 소리) */
+  strike(kind: string, pos: V3) {
+    if (!kind) {
+      this.play('hit_heavy', { pos, ref: 30, vol: 0.8, rate: 1.2 });
+      this.play('swing3', { pos, ref: 30, vol: 0.5, rate: 1.3 });
+      return;
+    }
+    const heavy = kind === 'heavy';
+    this.play('swing3', { vol: 0.9, rate: heavy ? 0.75 : kind === 'fast' ? 1.5 : 1.15 });
+    this.play('hit_melee2', { vol: 1, rate: heavy ? 0.7 : 1.05, delay: 0.02 });
+    this.play('hit_heavy', { vol: 0.9, rate: heavy ? 0.6 : 0.9, delay: 0.03 });
+    this.play('crit', { vol: 0.7, rate: 0.8, delay: 0.05 });
+    this.play('slam_impact', { vol: heavy ? 0.6 : 0.3, rate: heavy ? 1.1 : 1.6, delay: 0.04 });
+  }
   dash() {
     this.play('dash', { vol: 0.6 });
   }

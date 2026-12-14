@@ -63,9 +63,12 @@ const POS_SCALE = 100; // 월드 좌표 1cm 단위 (±327m)
 const qpos = (x: number) => Math.max(-32767, Math.min(32767, Math.round(x * POS_SCALE)));
 const LOCAL_SCALE = 400; // 큐브 로컬 좌표 2.5mm 단위 (±81m)
 
+/** 입력의 버튼 바이트 맨 윗비트: 뒤에 갈고리를 건 큐블릿 정보가 붙어요 */
+const MOB_BIT = 0x80;
+
 // ───────────── 클라이언트 → 서버: 입력 묶음
 export function encodeInputs(list: InputCmd[]): Uint8Array<ArrayBuffer> {
-  const w = new Writer(8 + list.length * 24);
+  const w = new Writer(8 + list.length * 32);
   w.u8(MSG.INPUT);
   w.u8(list.length);
   for (const c of list) {
@@ -73,7 +76,11 @@ export function encodeInputs(list: InputCmd[]): Uint8Array<ArrayBuffer> {
     w.f64(c.t);
     w.i8(q8(c.wish[0])); w.i8(q8(c.wish[1])); w.i8(q8(c.wish[2]));
     w.i16(q16u(c.look[0])); w.i16(q16u(c.look[1])); w.i16(q16u(c.look[2]));
-    w.u8(c.btn);
+    w.u8(c.btn | (c.mob ? MOB_BIT : 0));
+    if (c.mob) {
+      w.u16(c.mob.id);
+      w.i16(qpos(c.mob.p[0])); w.i16(qpos(c.mob.p[1])); w.i16(qpos(c.mob.p[2]));
+    }
   }
   return w.done();
 }
@@ -86,6 +93,7 @@ export function quantizeInput(c: InputCmd): InputCmd {
     wish: [q8(c.wish[0]) / 127, q8(c.wish[1]) / 127, q8(c.wish[2]) / 127],
     look: [q16u(c.look[0]) / 32767, q16u(c.look[1]) / 32767, q16u(c.look[2]) / 32767],
     btn: c.btn,
+    mob: c.mob ? { id: c.mob.id, p: [qpos(c.mob.p[0]) / POS_SCALE, qpos(c.mob.p[1]) / POS_SCALE, qpos(c.mob.p[2]) / POS_SCALE] } : undefined,
   };
 }
 
@@ -97,8 +105,11 @@ export function decodeInputs(r: Reader): InputCmd[] {
     const t = r.f64();
     const wish: V3 = [r.i8() / 127, r.i8() / 127, r.i8() / 127];
     const look: V3 = [r.i16() / 32767, r.i16() / 32767, r.i16() / 32767];
-    const btn = r.u8();
-    out.push({ seq, t, wish, look, btn });
+    const b = r.u8();
+    const btn = b & ~MOB_BIT;
+    let mob: InputCmd['mob'];
+    if (b & MOB_BIT) mob = { id: r.u16(), p: [r.i16() / POS_SCALE, r.i16() / POS_SCALE, r.i16() / POS_SCALE] };
+    out.push({ seq, t, wish, look, btn, mob });
   }
   return out;
 }
@@ -139,7 +150,7 @@ export interface RemotePlayer {
   look: V3; // 월드 기준 시선
   hp: number;
   flags: number; // 1: 살아있음, 2: 근접무기 들고 있음, 4: 이번 틱 공격함, 8: 갈고리 사용 중
-  /** flags에 HOOK이 있을 때만: 갈고리 끝 (gk=0 큐브 로컬, 1 월드), 단계, 날아간 정도(0~1) */
+  /** flags에 HOOK이 있을 때만: 갈고리 끝 (gk=0 큐브 로컬, 1 월드, 2 큐블릿과 만날 자리), 단계, 날아간 정도(0~1) */
   hook?: { gk: number; gs: number; gp: V3; prog: number };
 }
 export const PF = { ALIVE: 1, MELEE: 2, ATTACKED: 4, HOOK: 8 } as const;
@@ -204,7 +215,7 @@ export function encodeSnapshotShared(g: GlobalState, players: RemotePlayer[], hi
     w.u8(hk ? p.flags : p.flags & ~PF.HOOK);
     if (hk) {
       const hs = hk.gk === 0 ? LOCAL_SCALE : POS_SCALE;
-      w.u8(hk.gk | (hk.gs << 1));
+      w.u8(hk.gk | (hk.gs << 2));
       w.i16(Math.max(-32767, Math.min(32767, Math.round(hk.gp[0] * hs))));
       w.i16(Math.max(-32767, Math.min(32767, Math.round(hk.gp[1] * hs))));
       w.i16(Math.max(-32767, Math.min(32767, Math.round(hk.gp[2] * hs))));
@@ -250,7 +261,7 @@ export function encodeSnapshot(t: number, ack: number, self: Phys, hp: number, a
   w.f32(self.dashT);
   w.f32(self.dashCd);
   w.v3f(self.gp);
-  w.u8(self.gk | (self.gs << 1) | (self.gf << 3));
+  w.u8(self.gk | (self.gs << 2) | (self.gf << 4));
   w.f32(self.gd);
   w.f32(self.gT);
   w.f32(self.gCd);
@@ -272,9 +283,9 @@ export function decodeSnapshot(r: Reader): Snapshot {
   const dashCd = r.f32();
   const gp = r.v3f();
   const gb = r.u8();
-  const gk = gb & 1;
-  const gs = (gb >> 1) & 3;
-  const gf = gb >> 3;
+  const gk = gb & 3;
+  const gs = (gb >> 2) & 3;
+  const gf = gb >> 4;
   const gd = r.f32();
   const gT = r.f32();
   const gCd = r.f32();
@@ -302,10 +313,10 @@ export function decodeSnapshot(r: Reader): Snapshot {
     let hook: RemotePlayer['hook'];
     if (flags & PF.HOOK) {
       const b = r.u8();
-      const gk = b & 1;
+      const gk = b & 3;
       const hs = gk === 0 ? LOCAL_SCALE : POS_SCALE;
       const gp: V3 = [r.i16() / hs, r.i16() / hs, r.i16() / hs];
-      hook = { gk, gs: (b >> 1) & 3, gp, prog: r.u8() / 255 };
+      hook = { gk, gs: (b >> 2) & 3, gp, prog: r.u8() / 255 };
     }
     players.push({ id, mode: pm, face: pf, pos, look, hp, flags, hook });
   }
@@ -365,6 +376,8 @@ export type ServerEvent =
   | { type: 'season'; season: number; maxHp: number; state: number }
   /** 큐블릿이 죽음 (by: 처치한 사람, 0이면 스스로 터짐 / boom: 사람 근처에서 자폭) */
   | { type: 'minionDie'; id: number; p: V3; by: number; boom: boolean }
+  /** 갈고리 일격: 플레이어 id, 벤 큐블릿, 자리, 근접 무기 모양 */
+  | { type: 'strike'; id: number; mob: number; p: V3; model: string; kill: boolean }
   /** 내 공격이 큐블릿에 맞음 (서버 확인) */
   | { type: 'minionHit'; id: number; dmg: number; p: V3 };
 
