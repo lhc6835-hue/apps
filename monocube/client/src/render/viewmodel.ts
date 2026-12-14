@@ -12,12 +12,15 @@ const box = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z
 import { spring } from './spring';
 import { PoseSpring, SwingClip, SwingTrail, styleOf } from './swing';
 import { screenFS } from './out';
+import { type Gun, buildGun } from './guns';
 export { SWING_TIMING } from './swing';
 
 type Pose = { p: [number, number, number]; r: [number, number, number] };
 
-const REST_RIFLE: Pose = { p: [0.27, -0.25, -0.5], r: [0, 0.04, 0] };
-const ADS_RIFLE: Pose = { p: [0, -0.155, -0.36], r: [0, 0, 0] };
+const easeOutBack = (t: number) => {
+  const c = 1.6;
+  return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
+};
 const lerpPose = (a: Pose, b: Pose, t: number): Pose => ({
   p: [a.p[0] + (b.p[0] - a.p[0]) * t, a.p[1] + (b.p[1] - a.p[1]) * t, a.p[2] + (b.p[2] - a.p[2]) * t],
   r: [a.r[0] + (b.r[0] - a.r[0]) * t, a.r[1] + (b.r[1] - a.r[1]) * t, a.r[2] + (b.r[2] - a.r[2]) * t],
@@ -25,6 +28,7 @@ const lerpPose = (a: Pose, b: Pose, t: number): Pose => ({
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
 const V0 = new THREE.Vector3();
+const WHITE = new THREE.Color(1, 1, 1);
 const TMP = new THREE.Vector3();
 const TA = new THREE.Vector3();
 const TB = new THREE.Vector3();
@@ -52,8 +56,20 @@ export class ViewModel {
   private slot = 0;
   private switchT = 1;
   private swingT = -1;
-  private recoil = 0;
-  private recoilV = 0;
+  // 총 반동: 뒤로 밀림·들림·좌우·비틀림을 따로 스프링으로 (서로 다른 빠르기로 돌아와서 묵직해요)
+  private rk = { z: 0, zv: 0, pitch: 0, pv: 0, yaw: 0, yv: 0, roll: 0, rv: 0 };
+  private gun!: Gun;
+  /** 총열 열기 (연사하면 오르고 쉬면 식어요) */
+  private heat = 0;
+  private slideK = 0;
+  private pumpT = -1;
+  private drumAngle = 0;
+  private drumTarget = 0;
+  private sinceShot = 9;
+  private burstUsed = 0;
+  private sprint = 0;
+  private air = 0;
+  private turnRoll = 0;
   private swayX = 0;
   private swayY = 0;
   private bobT = 0;
@@ -82,6 +98,10 @@ export class ViewModel {
 
     this.metal = metal;
     this.metal2 = metal2;
+    // 총 재질: 어두운 화면에서도 모양이 읽히게 칼보다 조금 밝게
+    this.gunMetal = new THREE.MeshStandardMaterial({ color: 0x323b4e, metalness: 0.75, roughness: 0.32 });
+    this.gunMetal2 = new THREE.MeshStandardMaterial({ color: 0x566176, metalness: 0.6, roughness: 0.38 });
+    this.polymer = new THREE.MeshStandardMaterial({ color: 0x1b212c, metalness: 0.1, roughness: 0.7 });
     this.flash = new THREE.Mesh(
       new THREE.PlaneGeometry(0.35, 0.35),
       new THREE.ShaderMaterial({
@@ -146,6 +166,9 @@ export class ViewModel {
   // ─────────────────────────────────────────── 무기 모델 (등급이 높을수록 화려하게)
   private metal!: THREE.MeshStandardMaterial;
   private metal2!: THREE.MeshStandardMaterial;
+  private polymer!: THREE.MeshStandardMaterial;
+  private gunMetal!: THREE.MeshStandardMaterial;
+  private gunMetal2!: THREE.MeshStandardMaterial;
   private spinners: { o: THREE.Object3D; axis: 'x' | 'y' | 'z'; speed: number }[] = [];
   private glows: { m: THREE.MeshBasicMaterial; base: THREE.Color; k: number }[] = [];
   private rangedDef: RangedDef = RANGED[0];
@@ -160,7 +183,7 @@ export class ViewModel {
         if (o instanceof THREE.Mesh) {
           o.geometry.dispose();
           const mats = Array.isArray(o.material) ? o.material : [o.material];
-          for (const mt of mats) if (mt !== this.metal && mt !== this.metal2 && mt !== this.flash.material && mt !== this.bladeGlow) mt.dispose();
+          for (const mt of mats) if (mt !== this.metal && mt !== this.metal2 && mt !== this.polymer && mt !== this.gunMetal && mt !== this.gunMetal2 && mt !== this.flash.material && mt !== this.bladeGlow) mt.dispose();
         }
       });
     }
@@ -191,145 +214,33 @@ export class ViewModel {
   }
 
   private buildRanged(w: RangedDef, lv: number): THREE.Group {
-    const R = new THREE.Group();
     const c = colorOf(w.color);
     const shine = 1 + w.rarity * 0.1 + lv * 0.04;
-    const G = (k: number) => this.glowMat(c, k * shine);
-    const M = this.metal;
-    const M2 = this.metal2;
-    let muzzleZ = -0.62;
-    let muzzleY = 0.015;
-    const cyl = (r1: number, r2: number, len: number, m: THREE.Material, z: number, y = 0.015, seg = 12) => {
-      const o = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, len, seg), m);
-      o.rotation.x = Math.PI / 2;
-      o.position.set(0, y, z);
+    // 포인트 부품: 무기 색이 살짝 도는 금속 (등급이 높을수록 진하게)
+    const tint = c.clone().multiplyScalar(1 / Math.max(c.r, c.g, c.b, 0.001));
+    const accent = new THREE.MeshStandardMaterial({ color: new THREE.Color(0x6a7488).lerp(tint, 0.3 + w.rarity * 0.08), metalness: 0.85, roughness: 0.28 });
+    const gun = buildGun(w.model, { M: this.gunMetal, M2: this.gunMetal2, P: this.polymer, A: accent, G: (k) => this.glowMat(c, k * shine) });
+    this.gun = gun;
+    const R = gun.root;
+    this.cellMat = gun.cell;
+    this.spinners = gun.spinners;
+    // 강화 표시: 왼쪽 옆면에 작은 빛 점 (+1 ~ +5)
+    const pip = this.glowMat(c, 3 * shine);
+    for (let i = 0; i < lv; i++) {
+      const o = box(0.004, 0.01, 0.01, pip, -0.04, -0.02, 0.08 - i * 0.02);
       R.add(o);
-      return o;
-    };
-    const ring = (r: number, t: number, z: number, k: number, y = 0.015) => {
-      const o = new THREE.Mesh(new THREE.TorusGeometry(r, t, 8, 24), G(k));
-      o.position.set(0, y, z);
-      R.add(o);
-      return o;
-    };
-    switch (w.model) {
-      case 'scatter': {
-        R.add(box(0.13, 0.12, 0.4, M, 0, 0, -0.04));
-        R.add(box(0.07, 0.15, 0.07, M2, 0, -0.11, 0.1)).rotation.x = 0.35;
-        for (const x of [-0.035, 0.035]) {
-          const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.26, 12), M2);
-          b.rotation.x = Math.PI / 2;
-          b.position.set(x, 0.02, -0.34);
-          R.add(b);
-          const rr = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.007, 8, 18), G(2.2));
-          rr.position.set(x, 0.02, -0.47);
-          R.add(rr);
-        }
-        for (let i = 0; i < 3; i++) R.add(box(0.135, 0.012, 0.03, G(1.8), 0, 0.03 - i * 0.03, 0.02 - i * 0.06));
-        muzzleZ = -0.5;
-        muzzleY = 0.02;
-        break;
-      }
-      case 'carbine': {
-        R.add(box(0.075, 0.1, 0.38, M, 0, 0, -0.02));
-        R.add(box(0.05, 0.03, 0.42, M2, 0, 0.065, -0.07));
-        R.add(box(0.06, 0.13, 0.06, M2, 0, -0.1, 0.06)).rotation.x = 0.3;
-        cyl(0.02, 0.022, 0.3, M2, -0.36);
-        R.add(box(0.08, 0.006, 0.36, G(2), 0, 0.082, -0.08));
-        for (let i = 0; i < 3; i++) R.add(box(0.082, 0.02, 0.018, G(1.7), 0, 0.0, -0.12 - i * 0.05));
-        ring(0.026, 0.006, -0.52, 2.4);
-        muzzleZ = -0.54;
-        break;
-      }
-      case 'rail': {
-        R.add(box(0.08, 0.11, 0.42, M, 0, 0, 0.0));
-        R.add(box(0.07, 0.15, 0.07, M2, 0, -0.11, 0.1)).rotation.x = 0.35;
-        cyl(0.018, 0.02, 0.62, M2, -0.5);
-        for (let i = 0; i < 4; i++) {
-          const o = ring(0.034, 0.008, -0.28 - i * 0.12, 2.4);
-          this.spinners.push({ o, axis: 'z', speed: 0 });
-        }
-        R.add(box(0.04, 0.05, 0.16, M, 0, 0.11, -0.02));
-        R.add(box(0.016, 0.016, 0.004, G(5), 0, 0.12, -0.1));
-        R.add(box(0.004, 0.01, 0.55, G(2), 0.026, 0.035, -0.4));
-        R.add(box(0.004, 0.01, 0.55, G(2), -0.026, 0.035, -0.4));
-        muzzleZ = -0.83;
-        break;
-      }
-      case 'prism': {
-        R.add(box(0.08, 0.1, 0.34, M, 0, 0, 0));
-        R.add(box(0.06, 0.13, 0.06, M2, 0, -0.1, 0.08)).rotation.x = 0.3;
-        cyl(0.03, 0.02, 0.18, M2, -0.24);
-        const cr = new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), G(1.8));
-        cr.position.set(0, 0.015, -0.4);
-        R.add(cr);
-        this.spinners.push({ o: cr, axis: 'z', speed: 3 });
-        for (let i = 0; i < 2; i++) {
-          const o = ring(0.075 + i * 0.02, 0.005, -0.4, 1.8);
-          o.rotation.y = i ? 0.9 : -0.9;
-          this.spinners.push({ o, axis: 'x', speed: i ? 2.2 : -2.6 });
-        }
-        muzzleZ = -0.47;
-        break;
-      }
-      case 'launcher': {
-        cyl(0.07, 0.07, 0.6, M, -0.1, 0.02, 16);
-        R.add(box(0.06, 0.14, 0.07, M2, 0, -0.12, 0.08)).rotation.x = 0.3;
-        R.add(box(0.05, 0.06, 0.14, M2, 0.0, 0.1, -0.02));
-        ring(0.07, 0.012, -0.4, 2.6, 0.02);
-        ring(0.072, 0.008, -0.12, 1.4, 0.02);
-        const core = new THREE.Mesh(new THREE.CircleGeometry(0.055, 20), G(1.1));
-        core.position.set(0, 0.02, -0.398);
-        core.rotation.y = Math.PI;
-        R.add(core);
-        muzzleZ = -0.42;
-        muzzleY = 0.02;
-        break;
-      }
-      case 'star': {
-        const gold = new THREE.MeshStandardMaterial({ color: 0x3a2a12, metalness: 0.95, roughness: 0.2 });
-        R.add(box(0.085, 0.11, 0.44, gold, 0, 0, -0.04));
-        R.add(box(0.06, 0.035, 0.36, M, 0, 0.07, -0.08));
-        R.add(box(0.07, 0.15, 0.07, gold, 0, -0.11, 0.08)).rotation.x = 0.35;
-        cyl(0.02, 0.026, 0.3, gold, -0.4);
-        R.add(box(0.09, 0.008, 0.3, G(2), 0, 0.058, -0.12));
-        for (const x of [-1, 1]) R.add(box(0.004, 0.012, 0.36, G(1.8), x * 0.044, 0.02, -0.1));
-        const st = new THREE.Mesh(new THREE.IcosahedronGeometry(0.032, 0), G(2.2));
-        st.position.set(0, 0.015, -0.6);
-        R.add(st);
-        this.spinners.push({ o: st, axis: 'y', speed: 4 });
-        for (let i = 0; i < 3; i++) {
-          const o = ring(0.05 + i * 0.012, 0.004, -0.6, 2.4 - i * 0.4);
-          o.rotation.x = i * 1.1;
-          this.spinners.push({ o, axis: (['x', 'y', 'z'] as const)[i], speed: 1.5 + i });
-        }
-        muzzleZ = -0.66;
-        break;
-      }
-      default: {
-        // 펄스 라이플
-        R.add(box(0.085, 0.11, 0.46, M, 0, 0, -0.05));
-        R.add(box(0.06, 0.035, 0.36, M2, 0, 0.07, -0.08));
-        R.add(box(0.07, 0.15, 0.07, M2, 0, -0.11, 0.08)).rotation.x = 0.35;
-        cyl(0.022, 0.026, 0.34, M2, -0.42);
-        R.add(box(0.09, 0.008, 0.3, G(1.8), 0, 0.058, -0.12));
-        for (const x of [-1, 1]) R.add(box(0.004, 0.012, 0.34, G(1.6), x * 0.044, 0.02, -0.1));
-        ring(0.03, 0.008, -0.59, 2.2);
-        R.add(box(0.03, 0.04, 0.08, M, 0, 0.11, -0.02));
-        R.add(box(0.012, 0.012, 0.005, G(5), 0, 0.12, -0.065));
-      }
     }
-    // 에너지 셀 (맥박)
-    this.cellMat = G(1.6);
-    R.add(box(0.092, 0.05, 0.16, this.cellMat, 0, -0.005, 0.02));
-    // 강화 표시: 옆면에 작은 빛 점 (+1 ~ +5)
-    for (let i = 0; i < lv; i++) R.add(box(0.006, 0.012, 0.012, G(3), 0.05, -0.03, 0.07 - i * 0.025));
-    this.muzzle.position.set(0, muzzleY, muzzleZ);
+    this.muzzle.position.copy(gun.muzzle);
     R.add(this.muzzle);
-    this.flash.position.copy(this.muzzle.position);
+    this.flash.position.copy(gun.muzzle);
     R.add(this.flash);
-    this.flashLight.position.copy(this.muzzle.position);
+    this.flashLight.position.copy(gun.muzzle);
     R.add(this.flashLight);
+    this.heat = 0;
+    this.slideK = 0;
+    this.pumpT = -1;
+    this.drumAngle = this.drumTarget = 0;
+    this.burstUsed = 0;
     return R;
   }
 
@@ -453,7 +364,25 @@ export class ViewModel {
 
   /** kick: 무기 반동 배율 (연사가 빠른 무기는 섬광을 약하게) */
   fire(kick = 1) {
-    this.recoilV += 9 * Math.min(2.2, Math.max(0.35, kick));
+    const g = this.gun;
+    const rc = g.recoil;
+    // 정조준 중엔 반동이 절반
+    const a = 1 - this.ads * 0.5;
+    const rnd = () => Math.random() * 2 - 1;
+    const r = this.rk;
+    // 스프링이 받은 속도 v는 대략 v / (e·√k) 만큼까지 밀려요 → 표에 적힌 값이 가장 크게 밀리는 정도가 되게
+    const st = rc.snap;
+    const imp = (peak: number, k: number) => peak * Math.E * Math.sqrt(k * st);
+    r.zv += imp(rc.back, 420) * a;
+    r.pv += imp(rc.up, 200) * a * (0.85 + Math.random() * 0.3);
+    r.yv += imp(rc.side, 160) * rnd() * a;
+    r.rv += imp(rc.roll, 140) * rnd() * a;
+    this.heat = Math.min(1, this.heat + 0.05 + kick * 0.035);
+    this.sinceShot = 0;
+    if (g.slide) this.slideK = 1;
+    if (g.pump) this.pumpT = 0;
+    if (g.drum) this.drumTarget += g.drumStep;
+    if (g.counter.length) this.burstUsed = Math.min(g.counter.length, this.burstUsed + 1);
     const k = Math.min(1, 0.3 + kick * 0.45);
     (this.flash.material as THREE.ShaderMaterial).uniforms.uK.value = k;
     (this.flash.material as THREE.ShaderMaterial).uniforms.uRot.value = Math.random() * 6;
@@ -536,6 +465,57 @@ export class ViewModel {
     return this.swingT >= 0;
   }
 
+  /** 총의 움직이는 부품: 노리쇠, 펌프, 탄창, 날개, 코일, 열 */
+  private updateGunParts(dt: number, time: number) {
+    const g = this.gun;
+    this.sinceShot += dt;
+    this.heat *= Math.exp(-dt * (this.sinceShot > 0.4 ? 1.6 : 0.35));
+    const h = this.heat;
+    // 노리쇠: 순식간에 뒤로 갔다가 조금 느리게 돌아와요
+    if (g.slide) {
+      this.slideK *= Math.exp(-dt * 22);
+      g.slide.position.z = 0.02 + g.slideTravel * this.slideK;
+    }
+    // 펌프: 쏘고 0.1초 뒤 뒤로 당겼다가 앞으로 (총도 살짝 들썩)
+    if (g.pump) {
+      let k = 0;
+      if (this.pumpT >= 0) {
+        this.pumpT += dt;
+        const t = this.pumpT - 0.1;
+        if (t > 0) k = t < 0.12 ? easeOut(t / 0.12) : t < 0.26 ? 1 - easeOut((t - 0.12) / 0.14) : 0;
+        if (t > 0.12 && t - dt <= 0.12) this.rk.pv += 0.6;
+        if (t > 0.26) this.pumpT = -1;
+      }
+      g.pump.position.z = -0.27 + k * 0.075;
+    }
+    // 회전 탄창: 한 칸씩 철컥 돌아요
+    if (g.drum) {
+      this.drumAngle += (this.drumTarget - this.drumAngle) * Math.min(1, dt * 18);
+      g.drum.rotation.z = this.drumAngle;
+    }
+    // 날개: 열이 오르면 펼쳐져요
+    for (const [o, sgn] of g.wings) o.rotation.y = sgn * (0.06 + h * 0.5 + Math.sin(time * 2) * 0.015);
+    // 코일: 쏘면 확 커졌다가 앞에서부터 차례로 원래대로
+    g.coils.forEach((o, i) => {
+      const t = this.sinceShot * 3 - i * 0.35;
+      o.scale.setScalar(1 + (t < 0 ? 0.3 : Math.max(0, 0.3 * (1 - t))));
+    });
+    for (const sp of this.spinners) sp.o.rotation[sp.axis] += dt * sp.speed * (1 + h * 4);
+    // 열: 홈이 하얗게 달아올라요
+    for (const it of g.heat) it.m.color.copy(it.base).multiplyScalar(0.55 + h * 1.1).lerp(WHITE, h * h * 0.35);
+    // 점사 표시등: 쏜 만큼 꺼졌다가 쉬면 다시 켜져요
+    if (this.sinceShot > 0.3) this.burstUsed = 0;
+    g.counter.forEach((m, i) => m.color.copy(this.counterBase(i < g.counter.length - this.burstUsed)));
+  }
+
+  private counterOn = new THREE.Color();
+  private counterOff = new THREE.Color(0.06, 0.08, 0.1);
+  private counterBase(on: boolean) {
+    const c = colorOf(this.rangedDef.color);
+    this.counterOn.copy(c).multiplyScalar(1.4 / Math.max(c.r, c.g, c.b));
+    return on ? this.counterOn : this.counterOff;
+  }
+
   update(
     dt: number,
     s: { mdx: number; mdy: number; speed: number; ground: boolean; ads: boolean; time: number; grappling: boolean; tint: THREE.Color; hookDir?: THREE.Vector3 | null; hookTaut?: boolean },
@@ -551,19 +531,62 @@ export class ViewModel {
     const bobX = Math.sin(this.bobT) * 0.012 * moving;
     const bobY = Math.abs(Math.cos(this.bobT)) * 0.014 * moving;
     // 반동 / 착지 스프링
-    [this.recoil, this.recoilV] = spring(this.recoil, this.recoilV, 260, 22, dt);
     [this.land, this.landV] = spring(this.land, this.landV, 160, 16, dt);
-    // 교체
-    this.switchT = Math.min(1, this.switchT + dt / 0.35);
-    const sw = this.switchT < 1 ? Math.sin(this.switchT * Math.PI) : 0;
+    // 교체: 앞 무기는 아래로 내려가고, 새 무기는 비스듬히 들어 올렸다가 살짝 넘쳐서 자리 잡아요
+    this.switchT = Math.min(1, this.switchT + dt / 0.42);
+    const sw = this.switchT < 0.5 ? Math.sin(this.switchT * Math.PI) : 0;
+    const draw = this.switchT < 0.5 ? 0 : 1 - easeOutBack(Math.min(1, (this.switchT - 0.5) * 2));
     if (this.switchT > 0.5) this.applySlot();
     this.ads += ((s.ads && this.slot === 0 ? 1 : 0) - this.ads) * Math.min(1, dt * 14);
+    const adsE = this.ads * this.ads * (3 - 2 * this.ads);
+    // 달리기·공중·회전
+    const firing = this.sinceShot < 0.35;
+    // 대시 중엔 총을 확 내리고, 그냥 뛰는 중엔 안 쏘고 있을 때만 살짝 내려요
+    const runK = !s.ground || this.ads > 0.1 || firing || this.switchT < 1 ? 0 : s.speed > 14 ? 1 : s.speed > 6 && this.sinceShot > 0.8 ? 0.35 : 0;
+    this.sprint += (runK - this.sprint) * Math.min(1, dt * (runK > this.sprint ? 7 : 10));
+    this.air += ((s.ground ? 0 : 1) - this.air) * Math.min(1, dt * 6);
+    this.turnRoll += (Math.max(-1, Math.min(1, -s.mdx * 0.02)) - this.turnRoll) * Math.min(1, dt * 8);
 
     let pose: Pose;
     if (this.slot === 0) {
-      pose = lerpPose(REST_RIFLE, ADS_RIFLE, this.ads);
-      pose.p[2] += this.recoil * 0.06;
-      pose.r[0] += this.recoil * 0.12;
+      const g = this.gun;
+      const rest: Pose = { p: [...g.rest] as [number, number, number], r: [0, 0.035, 0] };
+      const ads: Pose = { p: [-g.sight.x, -g.sight.y, -g.adsDist - g.sight.z], r: [0, 0, 0] };
+      pose = lerpPose(rest, ads, adsE);
+      // 반동 스프링 (빠르기는 무기마다)
+      const r = this.rk;
+      const st = g.recoil.snap;
+      [r.z, r.zv] = spring(r.z, r.zv, 420 * st, 26 * Math.sqrt(st), dt);
+      [r.pitch, r.pv] = spring(r.pitch, r.pv, 200 * st, 17 * Math.sqrt(st), dt);
+      [r.yaw, r.yv] = spring(r.yaw, r.yv, 160 * st, 14 * Math.sqrt(st), dt);
+      [r.roll, r.rv] = spring(r.roll, r.rv, 140 * st, 12 * Math.sqrt(st), dt);
+      pose.p[2] += r.z;
+      pose.p[1] += r.pitch * 0.08;
+      pose.r[0] += r.pitch;
+      pose.r[1] += r.yaw;
+      pose.r[2] += r.roll;
+      // 숨쉬기 (정조준하면 거의 멈춰요)
+      const br = 1 - adsE * 0.85;
+      pose.p[1] += Math.sin(s.time * 1.4) * 0.0035 * br;
+      pose.r[0] += Math.sin(s.time * 1.1 + 1) * 0.006 * br;
+      // 달릴 땐 총을 안쪽 아래로 비스듬히
+      const sp = this.sprint * this.sprint * (3 - 2 * this.sprint);
+      pose.p[0] -= 0.05 * sp;
+      pose.p[1] -= 0.045 * sp;
+      pose.p[2] += 0.04 * sp;
+      pose.r[0] -= 0.32 * sp;
+      pose.r[1] += 0.55 * sp;
+      pose.r[2] += 0.3 * sp;
+      // 공중에선 살짝 들려요
+      pose.p[1] += 0.018 * this.air * (1 - adsE);
+      pose.r[0] += 0.05 * this.air * (1 - adsE);
+      // 고개를 돌리는 쪽으로 기울어요
+      pose.r[2] += this.turnRoll * 0.12 * (1 - adsE * 0.7);
+      // 꺼내기
+      pose.p[1] -= draw * 0.22;
+      pose.p[0] += draw * 0.06;
+      pose.r[0] -= draw * 0.9;
+      pose.r[2] -= draw * 0.5;
     } else {
       pose = this.meleeStyle.rest;
     }
@@ -573,11 +596,13 @@ export class ViewModel {
       this.lean = [0, 0];
     }
     const g = this.slot === 0 ? this.rifle : this.blade;
-    const offX = this.swayX + bobX * (1 - this.ads);
-    const offY = this.swayY + bobY * (1 - this.ads) - sw * 0.45 + this.land * 0.05;
+    const swayK = this.slot === 0 ? 1 - this.ads * 0.75 : 1;
+    const offX = this.swayX * swayK + bobX * (1 - this.ads) * (1 + this.sprint * 1.2);
+    const offY = this.swayY * swayK + bobY * (1 - this.ads) * (1 + this.sprint * 1.2) - sw * 0.45 + this.land * 0.05;
     if (this.slot === 0) {
       g.position.set(pose.p[0] + offX, pose.p[1] + offY, pose.p[2]);
-      g.rotation.set(pose.r[0] + this.swayY * 2, pose.r[1] + this.swayX * 2, pose.r[2]);
+      g.rotation.set(pose.r[0] + this.swayY * 2 * swayK + this.land * 0.1, pose.r[1] + this.swayX * 2 * swayK, pose.r[2] + bobX * 1.5 * (1 - this.ads), 'YXZ');
+      this.updateGunParts(dt, s.time);
     } else {
       // 휘두르는 동안은 마우스 흔들림을 줄여서 칼 궤적이 흐트러지지 않게
       const k = this.clip ? 0.35 : 1;
@@ -591,9 +616,6 @@ export class ViewModel {
     this.flashLight.intensity *= Math.exp(-dt * 30);
     const rc = colorOf(this.rangedDef.color);
     this.cellMat.color.copy(rc).multiplyScalar((0.75 + Math.sin(s.time * 3) * 0.25) / Math.max(rc.r, rc.g, rc.b));
-    for (const sp of this.spinners) sp.o.rotation[sp.axis] += dt * sp.speed;
-    // 레일 랜스: 쏘고 나면 코일이 차례로 다시 충전돼요
-    if (this.rangedDef.model === 'rail') this.spinners.forEach((sp, i) => sp.o.scale.setScalar(1 + Math.min(0.35, Math.max(0, this.recoil * 1.2 - i * 0.04))));
     this.bladeGlow.opacity = 0.18 + 0.05 * Math.sin(s.time * 20);
 
     // 왼손: 갈고리를 쓰는 동안 앞으로 뻗어 줄 끝을 겨눠요

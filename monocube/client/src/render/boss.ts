@@ -539,15 +539,15 @@ export class VoxelDebris {
       sh.uniforms.uHot = { value: PALETTE.hot.clone() };
       sh.uniforms.uSeam = { value: PALETTE.seam.clone() };
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aInfo;\nvarying vec4 vInfo;\nvarying vec3 vBoxP;\nvarying vec2 vTUv;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInfo = aInfo;\nvBoxP = position;\nvTUv = uv;');
+        .replace('#include <common>', '#include <common>\nattribute vec4 aInfo;\nvarying vec4 vInfo;\nvarying vec2 vTUv;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInfo = aInfo;\nvTUv = uv;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform vec3 uHot, uSeam;\nvarying vec4 vInfo;\nvarying vec3 vBoxP;\nvarying vec2 vTUv;\n${CRACK_GLSL}`)
+        .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform vec3 uHot, uSeam;\nvarying vec4 vInfo;\nvarying vec2 vTUv;\n${CRACK_GLSL}`)
         .replace(
           '#include <emissivemap_fragment>',
           /* glsl */ `#include <emissivemap_fragment>
           {
-            float ck = crackAmt(vBoxP + vInfo.w * 13.0, vInfo.x);
+            float ck = crackAmt(vTUv * 6.0 + vInfo.w * 13.0, vInfo.x);
             float e = min(min(vTUv.x, 1.0 - vTUv.x), min(vTUv.y, 1.0 - vTUv.y));
             float seam = smoothstep(0.05, 0.0, e);
             // 식어가는 쇳덩이: 처음엔 금 사이로 벌겋다가 점점 어두워져요

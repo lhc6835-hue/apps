@@ -141,7 +141,10 @@ export class Stage {
 
     const vl = new THREE.DirectionalLight(0xffffff, 1.1);
     vl.position.set(1, 2, 1.5);
-    this.viewScene.add(vl, new THREE.AmbientLight(0x6080c0, 0.35));
+    // 왼쪽 아래에서 비추는 푸르스름한 보조광: 손에 든 무기의 그늘진 옆면도 모양이 읽히게
+    const fill = new THREE.DirectionalLight(0x8fb4ff, 0.55);
+    fill.position.set(-1.6, 0.4, 0.8);
+    this.viewScene.add(vl, fill, new THREE.AmbientLight(0x6080c0, 0.35));
 
     this.buildSky();
     this.buildFloor();
