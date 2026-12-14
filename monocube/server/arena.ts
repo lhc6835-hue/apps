@@ -265,6 +265,18 @@ export class Arena extends DurableObject<Env> {
     };
     this.applyLoadout(p, account);
     this.players.set(id, p);
+    // 같은 계정이 다시 들어오면 (휴대폰이 잠들었다 깨서 다시 연결 등) 남아 있던 옛 연결은 내보내요
+    if (token) {
+      for (const q of this.players.values()) {
+        if (q === p || q.token !== token) continue;
+        this.onClose(q);
+        try {
+          q.ws.close(4000, 'replaced');
+        } catch {
+          /* 이미 닫힘 */
+        }
+      }
+    }
 
     const names: Record<number, string> = {};
     for (const q of this.players.values()) names[q.id] = q.name;

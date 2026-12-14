@@ -15,6 +15,8 @@ export class Net {
   private haveOffset = false;
   private samples: { rtt: number; off: number }[] = [];
   rtt = 0;
+  /** 마지막으로 서버에서 뭔가 받은 시각 (performance.now, ms) */
+  lastMsgAt = 0;
   bytesIn = 0;
   bytesOut = 0;
 
@@ -36,7 +38,10 @@ export class Net {
     const tk = token ? `&token=${encodeURIComponent(token)}` : '';
     const ws = new WebSocket(`${proto}//${location.host}/ws?name=${encodeURIComponent(name)}${tk}`);
     ws.binaryType = 'arraybuffer';
+    this.drop();
     this.ws = ws;
+    this.samples = [];
+    this.lastMsgAt = performance.now();
     return new Promise((resolve, reject) => {
       ws.onopen = () => {
         let n = 0;
@@ -45,15 +50,23 @@ export class Net {
           this.ping();
           if (++n >= 6) clearInterval(fast);
         }, 120);
+        if (this.pingTimer) clearInterval(this.pingTimer);
         this.pingTimer = setInterval(() => this.ping(), 1000);
         resolve();
       };
       ws.onerror = () => reject(new Error('연결 실패'));
       ws.onclose = () => {
+        reject(new Error('연결 끊김'));
+        // 이미 버린 옛 연결이 늦게 닫히는 건 무시해요
+        if (ws !== this.ws) return;
         if (this.pingTimer) clearInterval(this.pingTimer);
+        this.pingTimer = null;
+        this.ws = null;
         this.onClose();
       };
       ws.onmessage = (ev) => {
+        if (ws !== this.ws) return;
+        this.lastMsgAt = performance.now();
         const data = ev.data as ArrayBuffer | string;
         this.bytesIn += typeof data === 'string' ? data.length : data.byteLength;
         this.delayed('recv', () => {
@@ -119,6 +132,25 @@ export class Net {
 
   serverNow() {
     return performance.now() / 1000 + this.offset;
+  }
+
+  get open() {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /** 지금 연결을 조용히 버려요 (onClose 안 부름). 휴대폰이 잠들었다 깨서 죽은 연결일 때 */
+  drop() {
+    const ws = this.ws;
+    this.ws = null;
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = null;
+    if (ws && ws.readyState <= WebSocket.OPEN) {
+      try {
+        ws.close();
+      } catch {
+        /* 이미 닫힘 */
+      }
+    }
   }
 
   close() {

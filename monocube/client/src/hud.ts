@@ -44,6 +44,8 @@ export class Hud {
     dead: $('dead'),
     respawn: $('respawn-sec'),
     paused: $('paused'),
+    offline: $('offline'),
+    offlineSub: $('offline-sub'),
     net: $('net'),
     defeated: $('defeated'),
     slot0: $('slot-0'),
@@ -256,6 +258,12 @@ export class Hud {
 
   setPaused(on: boolean) {
     this.el.paused.classList.toggle('hidden', !on);
+  }
+
+  /** 서버 연결이 끊겨 다시 잇는 중 (sub: 아래 작은 글씨) */
+  setOffline(on: boolean, sub = '잠깐만 기다려 주세요') {
+    this.el.offline.classList.toggle('hidden', !on);
+    if (on) this.el.offlineSub.textContent = sub;
   }
 
   setNet(text: string | null) {

@@ -88,6 +88,11 @@ kbd { font-family: var(--num); font-weight: 700; font-size: 0.8em; padding: 1px 
 #dead h2 { font: 900 48px 'Noto Sans KR'; margin: 0; color: #ffb3a3; text-shadow: 0 0 20px var(--hot); }
 #dead p { font-size: 18px; color: var(--ink); }
 #paused { background: rgba(3, 5, 10, 0.45); }
+#offline { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(3, 5, 10, 0.55); text-align: center; }
+#offline p { margin: 0; display: flex; flex-direction: column; gap: 6px; padding: 14px 26px; border: 1px solid rgba(140, 217, 255, 0.4); background: rgba(10, 16, 28, 0.8); }
+#offline b { font: 700 20px 'Noto Sans KR'; color: var(--ink); }
+#offline small { font-size: 14px; color: rgba(220, 235, 255, 0.7); }
+#offline button { font: 600 15px 'Noto Sans KR'; padding: 10px 20px; color: var(--ink); background: rgba(140, 217, 255, 0.15); border: 1px solid rgba(140, 217, 255, 0.5); cursor: pointer; }
 #paused p { font: 500 18px 'Noto Sans KR'; padding: 12px 22px; border: 1px solid rgba(140, 217, 255, 0.4); background: rgba(10, 16, 28, 0.7); }
 #defeated { background: radial-gradient(circle, rgba(255, 196, 90, 0.15), transparent 60%); }
 #defeated h1 { font: 900 96px 'Noto Sans KR'; margin: 0; color: #fff; text-shadow: 0 0 40px var(--gold); letter-spacing: 0.3em; }

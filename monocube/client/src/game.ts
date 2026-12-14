@@ -210,24 +210,106 @@ export class Game {
     this.net.onBinary = (b) => this.onBinary(b);
     this.net.onJson = (m) => this.onEvent(m);
     this.net.onClose = () => {
-      if (this.joined) {
-        this.hud.feed('서버와 연결이 끊겼어요. 새로고침해 주세요.', 'death');
-        this.joined = false;
-      }
+      if (this.joined) this.goOffline();
     };
+    // 휴대폰 화면을 껐다 켜거나 다른 앱에 갔다 오면: 연결이 살아 있는지 보고, 죽었으면 바로 다시 이어요
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !this.joined) return;
+      if (this.offline) void this.reconnect();
+      else if (!this.net.open || performance.now() - this.net.lastMsgAt > 2500) {
+        this.net.drop();
+        this.goOffline();
+      }
+    });
+    window.addEventListener('online', () => this.offline && void this.reconnect());
+    document.getElementById('offline-retry')!.addEventListener('click', () => void this.reconnect());
+    // 화면이 켜져 있는데 서버 소식이 한참 없으면 (와이파이 ↔ 데이터 전환 등) 끊긴 걸로 봐요
+    setInterval(() => {
+      if (this.joined && !this.offline && !document.hidden && performance.now() - this.net.lastMsgAt > 6000) {
+        this.net.drop();
+        this.goOffline();
+      }
+    }, 1000);
     this.hud.setSlot(0);
   }
 
   // ─────────────────────────────────────────── 입장
+  private joinName = '';
+  private joinToken: string | null = null;
+  /** 서버와 끊겨서 다시 잇는 중 (게임 화면은 그대로, 조작만 멈춰요) */
+  offline = false;
+  private reconnecting = false;
+  private retries = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
   async join(name: string, token: string | null = null) {
-    await this.net.connect(name, token);
-    // 시계가 맞을 때까지 잠깐 기다려요
-    for (let i = 0; i < 40 && !this.net.synced; i++) await new Promise((r) => setTimeout(r, 50));
+    this.joinName = name;
+    this.joinToken = token;
+    await this.connectSession();
     this.joined = true;
     this.vm.root.visible = true;
     this.hud.show(true);
     if (IS_TOUCH && !this.touch) this.touch = new TouchControls(this);
     sfx.playMusic('battle');
+  }
+
+  /** 서버에 붙고 시계가 맞을 때까지 잠깐 기다려요 */
+  private async connectSession(fresh = false) {
+    await this.net.connect(this.joinName, this.joinToken);
+    // 연결이 열린 바로 그 순간(첫 메시지 전)에 지난 연결 것들을 비워요. 끊긴 동안엔 화면을 그대로 둬요
+    if (fresh) this.resetSession();
+    for (let i = 0; i < 40 && !this.net.synced; i++) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  /** 연결이 끊겼어요: 화면은 그대로 두고 안내를 띄운 뒤 다시 이어요 */
+  private goOffline() {
+    if (this.offline) return;
+    this.offline = true;
+    this.retries = 0;
+    this.keys.clear();
+    this.mouseDown = this.rightDown = false;
+    this.btnQueue = 0;
+    this.hud.setOffline(true);
+    // 화면이 꺼져 있으면 켜질 때(visibilitychange) 이어요
+    if (!document.hidden) void this.reconnect();
+  }
+
+  private async reconnect() {
+    if (!this.offline || this.reconnecting) return;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.reconnecting = true;
+    this.hud.setOffline(true, this.retries ? `${this.retries + 1}번째 시도 중…` : '잠깐만 기다려 주세요');
+    try {
+      await this.connectSession(true);
+      this.offline = false;
+      this.retries = 0;
+      this.hud.setOffline(false);
+      this.hud.feed('다시 연결됐어요', 'join');
+    } catch {
+      this.net.drop();
+      this.retries++;
+      const wait = Math.min(10, 2 ** Math.min(this.retries, 4) / 2);
+      this.hud.setOffline(true, navigator.onLine === false ? '인터넷 연결을 확인해 주세요. 연결되면 바로 다시 들어가요' : `${Math.round(wait)}초 뒤 다시 시도해요`);
+      if (!document.hidden) this.retryTimer = setTimeout(() => void this.reconnect(), wait * 1000);
+    } finally {
+      this.reconnecting = false;
+    }
+  }
+
+  /** 새 연결을 받기 전에 지난 연결에서 받은 것들을 비워요 (서버에선 새로 들어온 사람이에요) */
+  private resetSession() {
+    this.snaps = [];
+    this.pending = [];
+    this.outbox = [];
+    this.simT = 0;
+    this.acc = 0;
+    this.gotFirst = false;
+    this.alive = true;
+    this.names.clear();
+    this.deadMinions.clear();
+    this.minionFlash.clear();
+    this.minionDraw = [];
   }
 
   // ─────────────────────────────────────────── 입력
@@ -840,7 +922,7 @@ export class Game {
         this.simT = sn;
         this.acc = 0;
       }
-      if (this.alive) {
+      if (this.alive && !this.offline) {
         this.acc += dt;
         let n = 0;
         while (this.acc >= DT && n++ < 10) {
@@ -852,7 +934,7 @@ export class Game {
         this.simT = sn;
         this.acc = 0;
       }
-      this.attack(sn, this.pose(sn));
+      if (!this.offline) this.attack(sn, this.pose(sn));
       this.renderGame(dt, vdt, sn);
     } else {
       this.renderTitle(dt);
