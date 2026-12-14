@@ -37,6 +37,8 @@ export interface Loadout {
   rangedLv: number;
   melee: string;
   meleeLv: number;
+  /** 계정에 저장된 누적 피해 */
+  totalDamage: number;
 }
 
 export interface Credit {
@@ -249,12 +251,12 @@ export class Vault extends DurableObject<Env> {
     const own = this.owned(String(r.id));
     const ranged = String(r.ranged);
     const melee = String(r.melee);
-    return { id: String(r.id), nick: String(r.nick), ranged, rangedLv: own.get(ranged) ?? 0, melee, meleeLv: own.get(melee) ?? 0 };
+    return { id: String(r.id), nick: String(r.nick), ranged, rangedLv: own.get(ranged) ?? 0, melee, meleeLv: own.get(melee) ?? 0, totalDamage: Number(r.total_damage) };
   }
 
   /** 경기장이 몇 초마다 모아서 보내는 적립 */
-  async credit(season: number, list: Credit[]): Promise<Record<string, number>> {
-    const out: Record<string, number> = {};
+  async credit(season: number, list: Credit[]): Promise<Record<string, { shards: number; damage: number }>> {
+    const out: Record<string, { shards: number; damage: number }> = {};
     this.ctx.storage.transactionSync(() => {
       for (const c of list) {
         const shards = Math.max(0, Math.min(5000, Math.floor(c.shards)));
@@ -266,8 +268,8 @@ export class Vault extends DurableObject<Env> {
             'INSERT INTO season_damage (season, account_id, damage) VALUES (?, ?, ?) ON CONFLICT (season, account_id) DO UPDATE SET damage = damage + excluded.damage',
             season, c.id, dmg,
           );
-        const r = this.sql.exec('SELECT shards FROM accounts WHERE id = ?', c.id).toArray()[0];
-        if (r) out[c.id] = Number(r.shards);
+        const r = this.sql.exec('SELECT shards, total_damage FROM accounts WHERE id = ?', c.id).toArray()[0];
+        if (r) out[c.id] = { shards: Number(r.shards), damage: Number(r.total_damage) };
       }
     });
     return out;

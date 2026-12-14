@@ -113,6 +113,12 @@ interface SP {
   earn: number;
   earnSent: number;
   dmgUnsaved: number;
+  /** 계정에 저장된 누적 피해 (들어올 때 읽고, 저장할 때마다 새 값으로) */
+  dmgDb: number;
+  /** 저장 요청을 보냈지만 아직 답이 안 온 피해 */
+  dmgInFlight: number;
+  /** 마지막으로 알려준 내 누적 */
+  mineSent: number;
   /** 이미 보너스를 받은 코어 노출 */
   coreBonusId: number;
 }
@@ -256,6 +262,9 @@ export class Arena extends DurableObject<Env> {
       earn: 0,
       earnSent: 0,
       dmgUnsaved: 0,
+      dmgDb: account?.totalDamage ?? 0,
+      dmgInFlight: 0,
+      mineSent: -1,
       coreBonusId: 0,
     };
     this.applyLoadout(p, account);
@@ -274,6 +283,7 @@ export class Arena extends DurableObject<Env> {
       vox: this.packVox(),
       away: [...this.away.keys()],
     });
+    this.sendMine(p);
     this.broadcast({ type: 'join', id, name: p.name }, id);
     this.broadcast({ type: 'feed', text: `${p.name} 님이 들어왔어요`, kind: 'join' }, id);
 
@@ -534,9 +544,22 @@ export class Arena extends DurableObject<Env> {
     }
   }
 
-  /** 2초마다 쌓인 파편을 알려줘요 */
+  /** 내 누적 피해 = 계정에 저장된 것 + 저장 중 + 아직 저장 전 (다시 들어와도 이어져요) */
+  private mineTotal(p: SP) {
+    return Math.floor(p.dmgDb + p.dmgInFlight + p.dmgUnsaved);
+  }
+
+  private sendMine(p: SP) {
+    const total = this.mineTotal(p);
+    if (total === p.mineSent) return;
+    p.mineSent = total;
+    this.sendJson(p, { type: 'mine', total });
+  }
+
+  /** 2초마다 쌓인 파편과 내 누적 피해를 알려줘요 */
   private flushEarnNotices() {
     for (const p of this.players.values()) {
+      this.sendMine(p);
       const n = Math.floor(p.earn - p.earnSent);
       if (n > 0) {
         p.earnSent += n;
@@ -557,22 +580,27 @@ export class Arena extends DurableObject<Env> {
       p.earn -= shards;
       p.earnSent = Math.max(0, p.earnSent - shards);
       p.dmgUnsaved -= dmg;
+      p.dmgInFlight += dmg;
       batch.push({ id: p.account.id, shards, damage: dmg });
       who.push({ p, shards, dmg });
     }
     if (!batch.length) return;
     try {
       const totals = await this.vault().credit(this.global.season, batch);
-      for (const { p } of who) {
-        const total = totals[p.account!.id];
+      for (const { p, dmg } of who) {
+        p.dmgInFlight -= dmg;
+        const saved = totals[p.account!.id];
+        if (!saved) continue;
+        p.dmgDb = saved.damage;
         // 화면에는 이미 알려준 (아직 저장 전) 파편까지 더해서
-        if (total !== undefined && this.players.has(p.id)) this.sendJson(p, { type: 'shards', total: total + Math.floor(p.earnSent) });
+        if (this.players.has(p.id)) this.sendJson(p, { type: 'shards', total: saved.shards + Math.floor(p.earnSent) });
       }
     } catch (e) {
       // 실패하면 다음 저장 때 다시
       for (const { p, shards, dmg } of who) {
         p.earn += shards;
         p.earnSent += shards;
+        p.dmgInFlight -= dmg;
         p.dmgUnsaved += dmg;
       }
       console.error('credit failed', e);

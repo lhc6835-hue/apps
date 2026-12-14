@@ -342,6 +342,8 @@ export type ServerEvent =
   | { type: 'earn'; n: number; why?: string }
   /** 저장된 파편 잔액 */
   | { type: 'shards'; total: number }
+  /** 내 누적 피해 (계정에 저장된 것 + 아직 저장 전인 것) */
+  | { type: 'mine'; total: number }
   | { type: 'join'; id: number; name: string }
   | { type: 'leave'; id: number }
   | { type: 'action'; a: BossAction }

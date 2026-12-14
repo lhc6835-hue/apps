@@ -570,6 +570,11 @@ export class Game {
       case 'shards':
         this.onShards?.(m.total);
         break;
+      case 'mine':
+        // 서버가 확인한 내 누적 (계정에 저장돼서 다시 들어와도 이어져요)
+        this.myDamage = m.total;
+        this.hud.setMine(this.myDamage);
+        break;
       case 'leave':
         this.names.delete(m.id);
         this.avatars.remove(m.id);
