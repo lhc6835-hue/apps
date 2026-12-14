@@ -4,7 +4,7 @@
 // 다 닳은 큐브는 떨어져 나가 땅으로 굴러떨어져요.
 import * as THREE from 'three';
 import { BOSS_SCALE, CUBE_HALF, FACE_N } from '../../../shared/constants';
-import { MINION, SURGE } from '../../../shared/boss';
+import { SURGE } from '../../../shared/boss';
 import type { Pose } from '../../../shared/boss';
 import { type Body, VCOUNT, VN, VS, VSTATE, vCenter, vCoords, vIdx } from '../../../shared/body';
 import type { V3 } from '../../../shared/math';
@@ -63,7 +63,7 @@ export class BossView {
   private mask = new Uint8Array(VCOUNT);
   /** 큐브별 체력 (0~255) */
   hpq = new Uint8Array(VCOUNT).fill(255);
-  /** 큐블릿으로 떼어지기 직전 번쩍임 */
+  /** 큐블릿을 만들어 내보내기 직전 번쩍임 */
   private fxv = new Float32Array(VCOUNT);
   private fxList = new Set<number>();
   private rnd = new Float32Array(VCOUNT);
@@ -203,7 +203,7 @@ export class BossView {
             // 거의 부서진 큐브는 덜덜 떨어요
             float dmg = 1.0 - hp;
             disp += smoothstep(0.7, 1.0, dmg) * ${f(0.06 * T)} * sin(uTime * 47.0 + rnd * 90.0);
-            // 큐블릿으로 떼어지기 직전: 들썩이며 튀어나와요
+            // 큐블릿을 만들어 내보내기 직전: 그 자리가 들썩이며 부풀어요
             float fx = aInfo.z;
             disp += fx * ${f(0.8 * T)} * (0.6 + 0.4 * sin(uTime * 38.0 + rnd * 40.0));
             // 표면 전류: 띠가 지나가는 줄의 큐브가 솟구치며 번쩍
@@ -314,7 +314,7 @@ export class BossView {
             float dmg = bossDmg;
             float ck = bossCk;
             em += uHot * ck * top * (0.5 + 2.6 * dmg * dmg) * (0.75 + 0.25 * flow) * mix(1.0, 0.6, far) * mix(0.3, 1.0, nearK);
-            // 떼어지기 직전
+            // 큐블릿을 내보내기 직전
             em += uHot * vFx * (1.4 + 0.8 * sin(uTime * 30.0)) * (seam * 3.0 + hidden * 2.0 + 0.35);
             vec3 vd = normalize(vViewPosition);
             float fres = pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 4.0);
@@ -419,7 +419,7 @@ export class BossView {
     this.aInfo.needsUpdate = true;
   }
 
-  /** 떼어지기 직전 번쩍임 (0~1) */
+  /** 큐블릿을 내보내기 직전 번쩍임 (0~1) */
   setFx(idx: number, v: number) {
     if (this.fxv[idx] === v) return;
     this.fxv[idx] = v;
@@ -506,7 +506,6 @@ export class BossView {
 
 // ─────────────────────────────────────────── 떨어져 나가는 큐브
 interface Chunk {
-  mode: 0 | 1 | 2; // 0: 떨어짐, 1: 몸으로 돌아감, 2: 큐블릿으로 튀어나감
   p: THREE.Vector3;
   v: THREE.Vector3;
   q: THREE.Quaternion;
@@ -514,13 +513,8 @@ interface Chunk {
   scale: number;
   age: number;
   life: number;
-  hp: number;
   bounced: number;
-  // 돌아가기
-  idx: number;
-  from: THREE.Vector3;
-  dur: number;
-  done?: () => void;
+  seed: number;
 }
 
 export class VoxelDebris {
@@ -572,10 +566,8 @@ export class VoxelDebris {
   private add(c: Chunk) {
     if (this.list.length >= this.max) {
       // 가장 오래된 떨어진 큐브부터 정리
-      const i = this.list.findIndex((x) => x.mode === 0);
-      if (i < 0) return;
-      this.onShatter?.([this.list[i].p.x, this.list[i].p.y, this.list[i].p.z]);
-      this.list.splice(i, 1);
+      const old = this.list.shift()!;
+      this.onShatter?.([old.p.x, old.p.y, old.p.z]);
     }
     this.list.push(c);
   }
@@ -587,111 +579,48 @@ export class VoxelDebris {
     v.z += (Math.random() - 0.5) * 4;
     v.y += 3 + Math.random() * 4;
     const w = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(0.6 + Math.random() * 1.2);
-    this.add({ mode: 0, p: new THREE.Vector3(...p), v, q: rot.clone(), w, scale: 1, age: 0, life: 7 + Math.random() * 2, hp: 1, bounced: 0, idx: -1, from: new THREE.Vector3(), dur: 0 });
+    this.add({ p: new THREE.Vector3(...p), v, q: rot.clone(), w, scale: 1, age: 0, life: 7 + Math.random() * 2, bounced: 0, seed: Math.random() });
   }
 
-  /** 몸에서 큐블릿으로 튀어나가는 순간 (큐블릿 크기로 줄어들며 사라져요) */
-  pop(p: V3, out: V3, rot: THREE.Quaternion) {
-    const v = new THREE.Vector3(out[0], out[1], out[2]).multiplyScalar(22);
-    this.add({ mode: 2, p: new THREE.Vector3(...p), v, q: rot.clone(), w: new THREE.Vector3(1, 0.4, 0.2).multiplyScalar(3), scale: 1, age: 0, life: 0.3, hp: 0.6, bounced: 0, idx: -1, from: new THREE.Vector3(), dur: 0 });
-  }
-
-  /** 살아남은 큐블릿이 몸의 빈자리로 날아가 다시 붙어요 */
-  home(idx: number, from: V3, dur: number, done: () => void) {
-    this.add({
-      mode: 1,
-      p: new THREE.Vector3(...from),
-      v: new THREE.Vector3(),
-      q: new THREE.Quaternion(),
-      w: new THREE.Vector3(2, 1, 0.5),
-      scale: (MINION.radius * 2) / G,
-      age: 0,
-      life: dur,
-      hp: 0.3,
-      bounced: 0,
-      idx,
-      from: new THREE.Vector3(...from),
-      dur: Math.max(0.2, dur),
-      done,
-    });
-  }
-
-  /** 돌아가던 큐브를 취소 (시즌 변경 등) */
-  cancelHome() {
-    this.list = this.list.filter((c) => c.mode !== 1);
-  }
-
-  update(dt: number, time: number, pose: Pose, inner: THREE.Object3D) {
+  update(dt: number, time: number) {
     this.uTime.value = time;
     const m = new THREE.Matrix4();
     const tmpQ = new THREE.Quaternion();
-    const bossQ = new THREE.Quaternion(pose.rot[0], pose.rot[1], pose.rot[2], pose.rot[3]);
     const ia = this.aInfo.array as Float32Array;
     const keep: Chunk[] = [];
     for (const c of this.list) {
       c.age += dt;
-      let glow = 0;
-      let alive = true;
-      if (c.mode === 0) {
-        c.v.y -= 26 * dt;
-        c.p.addScaledVector(c.v, dt);
-        const half = (G / 2) * 1.2;
-        if (c.p.y < half) {
-          c.p.y = half;
-          if (c.v.y < -4) {
-            const k = Math.min(1, -c.v.y / 40);
-            if (c.bounced < 2) this.onLand?.([c.p.x, 0.5, c.p.z], k * (c.bounced ? 0.4 : 1));
-            c.bounced++;
-            c.v.y = -c.v.y * 0.22;
-            c.w.multiplyScalar(0.5).add(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(1.5 * k));
-          } else c.v.y = 0;
-          c.v.x *= Math.exp(-dt * 3);
-          c.v.z *= Math.exp(-dt * 3);
-          c.w.multiplyScalar(Math.exp(-dt * 2.5));
-        }
-        tmpQ.setFromAxisAngle(c.w.clone().normalize(), c.w.length() * dt);
-        if (c.w.lengthSq() > 1e-8) c.q.premultiply(tmpQ);
-        glow = Math.max(0, 1 - c.age / 2.5);
-        if (c.age > c.life - 0.6) c.scale = Math.max(0, (c.life - c.age) / 0.6);
-        if (c.age >= c.life) {
-          this.onShatter?.([c.p.x, c.p.y, c.p.z]);
-          alive = false;
-        }
-      } else if (c.mode === 2) {
-        c.p.addScaledVector(c.v, dt);
-        c.v.multiplyScalar(Math.exp(-dt * 4));
-        const k = c.age / c.life;
-        c.scale = 1 - k * (1 - (MINION.radius * 2) / G);
-        glow = 1;
-        if (c.age >= c.life) alive = false;
-      } else {
-        // 몸의 빈자리(큐브가 돌거나 움직여도 따라가요)로 휘어 들어가요
-        const target = new THREE.Vector3(...vCenter(c.idx)).applyMatrix4(inner.matrixWorld);
-        const k = Math.min(1, c.age / c.dur);
-        const e = k * k * (3 - 2 * k);
-        const mid = c.from.clone().lerp(target, 0.5);
-        mid.y += 30 * (1 - Math.abs(0.5 - 0.5) * 2) * 0.6;
-        // 2차 베지어
-        const a = c.from.clone().lerp(mid, e);
-        const b = mid.clone().lerp(target, e);
-        c.p.copy(a.lerp(b, e));
-        c.scale = (MINION.radius * 2) / G + (1 - (MINION.radius * 2) / G) * e;
-        tmpQ.setFromAxisAngle(new THREE.Vector3(1, 0.7, 0.3).normalize(), (1 - e) * 9);
-        c.q.copy(bossQ).multiply(tmpQ);
-        glow = 0.6 + 0.4 * (1 - e);
-        if (k >= 1) {
-          c.done?.();
-          alive = false;
-        }
+      c.v.y -= 26 * dt;
+      c.p.addScaledVector(c.v, dt);
+      const half = (G / 2) * 1.2;
+      if (c.p.y < half) {
+        c.p.y = half;
+        if (c.v.y < -4) {
+          const k = Math.min(1, -c.v.y / 40);
+          if (c.bounced < 2) this.onLand?.([c.p.x, 0.5, c.p.z], k * (c.bounced ? 0.4 : 1));
+          c.bounced++;
+          c.v.y = -c.v.y * 0.22;
+          c.w.multiplyScalar(0.5).add(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(1.5 * k));
+        } else c.v.y = 0;
+        c.v.x *= Math.exp(-dt * 3);
+        c.v.z *= Math.exp(-dt * 3);
+        c.w.multiplyScalar(Math.exp(-dt * 2.5));
       }
-      if (!alive) continue;
+      tmpQ.setFromAxisAngle(c.w.clone().normalize(), c.w.length() * dt);
+      if (c.w.lengthSq() > 1e-8) c.q.premultiply(tmpQ);
+      const glow = Math.max(0, 1 - c.age / 2.5);
+      if (c.age > c.life - 0.6) c.scale = Math.max(0, (c.life - c.age) / 0.6);
+      if (c.age >= c.life) {
+        this.onShatter?.([c.p.x, c.p.y, c.p.z]);
+        continue;
+      }
       const i = keep.length;
       m.compose(c.p, c.q, new THREE.Vector3(c.scale, c.scale, c.scale));
       this.mesh.setMatrixAt(i, m);
-      ia[i * 4] = c.mode === 0 ? 0.85 : 0.1;
+      ia[i * 4] = 0.85;
       ia[i * 4 + 1] = glow;
-      ia[i * 4 + 2] = c.mode === 0 ? 1 : 0;
-      ia[i * 4 + 3] = (c.idx * 0.137) % 1;
+      ia[i * 4 + 2] = 1;
+      ia[i * 4 + 3] = c.seed;
       keep.push(c);
     }
     this.list = keep;

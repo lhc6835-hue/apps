@@ -525,35 +525,21 @@ export class Game {
         for (const [id, n] of Object.entries(m.names)) this.names.set(Number(id), n);
         this.actions = m.actions;
         this.weak = m.weak;
-        this.loadBody(m.vox, m.away);
+        this.loadBody(m.vox);
         this.hud.feed(`${m.arena}에 입장했어요`);
         break;
       case 'vreset':
-        this.loadBody(m.vox, m.away);
+        this.loadBody(m.vox);
         break;
       case 'vox':
         for (let i = 0; i + 1 < m.u.length; i += 2) this.boss.setHp(m.u[i], m.u[i + 1]);
         break;
       case 'vbreak':
-        this.onVoxelBreak(m.i, m.by, !!m.quiet);
+        this.onVoxelBreak(m.i, m.by);
         break;
-      case 'vaway':
-        this.onVoxelAway(m.list);
+      case 'swarm':
+        this.onSwarmSpawn(m.list);
         break;
-      case 'vback': {
-        const idx = m.i;
-        const left = Math.max(0.2, m.at - this.net.serverNow());
-        this.boss.debris.home(idx, m.from, left, () => {
-          if (this.body.st[idx] !== VSTATE.AWAY) return;
-          this.body.set(idx, VSTATE.SOLID);
-          const pose = this.pose(this.net.serverNow());
-          const wp = toWorld(pose, vCenter(idx));
-          this.boss.addHit(vCenter(idx), 1.1, this.time);
-          this.fx.cubeHit(wp, dirToWorld(pose, voxelOut(this.body, idx)), false, true, false);
-          sfx.play('hit_heavy', { pos: wp, ref: 40, vol: 0.9, rate: 0.6 });
-        });
-        break;
-      }
       case 'join':
         this.names.set(m.id, m.name);
         break;
@@ -597,10 +583,8 @@ export class Game {
         sfx.play(m.boom ? 'slam_rubble' : 'hit_heavy', { pos: m.p, ref: 25, vol: m.boom ? 1 : 0.8, rate: m.boom ? 1.3 : 1.5 });
         if (m.boom) this.trauma = Math.min(1, this.trauma + Math.max(0, 0.5 - d / 40));
         if (m.by === this.myId) {
-          this.fx.numbers.spawn([m.p[0], m.p[1] + 1.5, m.p[2]], m.bonus, true, true, true);
           this.hud.hitMarker(true);
           sfx.play('crit', { vol: 0.7 });
-          this.addMyDamage(m.bonus);
           haptic(20);
         }
         break;
@@ -966,7 +950,7 @@ export class Game {
     const dmgRatio = 1 - this.global.hp / Math.max(1, this.global.maxHp);
     this.boss.update(this.time, vdt, { charge, beamDir: beamDirLocal, beamAmt, weak: this.weak, damage: dmgRatio, dead: this.global.state === 1, surge, open, rage });
     this.boss.inner.updateWorldMatrix(true, false);
-    this.boss.debris.update(vdt, this.time, pose, this.boss.inner);
+    this.boss.debris.update(vdt, this.time);
     this.updateTargetHud(pose);
 
     // ── 다른 플레이어 (100ms 과거로 보간)
@@ -1132,7 +1116,7 @@ export class Game {
     } else if (a.kind === ACTION.SWARM) {
       fire('start', a.start, () => {
         sfx.weakAppear(pose.pos);
-        this.hud.banner('큐블릿 출현', '몸에서 큐브를 떼어내요. 잡으면 그 큐브가 통째로 부서지고, 놓치면 다시 붙어요', 'info');
+        this.hud.banner('큐블릿 출현', '보스가 표면에서 큐블릿을 만들어 내보내요. 쫓아와 자폭하니 다가오기 전에 잡으세요', 'info');
         for (const idx of a.data ?? []) this.boss.addHit(vCenter(idx), 1.6, this.time);
       });
       fire('spawn', a.start + SWARM.tele, () => sfx.play('grapple', { pos: pose.pos, ref: 140, rate: 0.7, vol: 1, vary: 0 }));
@@ -1257,26 +1241,23 @@ export class Game {
 
   // ─────────────────────────────────────────── 보스 몸 (작은 큐브)
   /** 서버가 보낸 몸 전체 (큐브마다 체력 1바이트, 0 = 부서짐) */
-  private loadBody(vox: string, away: number[]) {
+  private loadBody(vox: string) {
     const hp = fromB64(vox);
-    const awaySet = new Set(away);
     for (let n = 0; n < hp.length; n++) {
-      this.body.set(n, hp[n] === 0 ? VSTATE.DEAD : awaySet.has(n) ? VSTATE.AWAY : VSTATE.SOLID);
+      this.body.set(n, hp[n] === 0 ? VSTATE.DEAD : VSTATE.SOLID);
       this.boss.hpq[n] = hp[n];
     }
-    this.boss.debris.cancelHome();
     this.boss.clearFx();
     // hpq를 바꿨으니 다시 그리기
     this.body.version++;
   }
 
   /** 큐브 하나가 다 닳아 떨어져 나가요 */
-  private onVoxelBreak(idx: number, by: number, quiet: boolean) {
-    const wasSolid = this.body.st[idx] === VSTATE.SOLID;
-    const out = wasSolid ? voxelOut(this.body, idx) : ([0, 1, 0] as V3);
+  private onVoxelBreak(idx: number, by: number) {
+    if (this.body.st[idx] !== VSTATE.SOLID) return;
+    const out = voxelOut(this.body, idx);
     this.body.set(idx, VSTATE.DEAD);
     this.boss.hpq[idx] = 0;
-    if (quiet || !wasSolid) return;
     const pose = this.pose(this.net.serverNow());
     const c = vCenter(idx);
     const wp = toWorld(pose, c);
@@ -1295,24 +1276,22 @@ export class Game {
     }
   }
 
-  /** 몸에서 큐브를 떼어내 큐블릿으로 */
-  private onVoxelAway(list: number[]) {
+  /** 보스가 표면에서 큐블릿을 만들어 내보내요: 그 자리 큐브가 번쩍이고 불꽃이 튀어요 (몸은 그대로) */
+  private onSwarmSpawn(list: number[]) {
     const pose = this.pose(this.net.serverNow());
-    const rot = new THREE.Quaternion(pose.rot[0], pose.rot[1], pose.rot[2], pose.rot[3]);
-    for (let i = 0; i + 1 < list.length; i += 2) {
-      const idx = list[i];
+    for (const idx of list) {
       if (this.body.st[idx] !== VSTATE.SOLID) continue;
+      const c = vCenter(idx);
       const out = dirToWorld(pose, voxelOut(this.body, idx));
-      const wp = toWorld(pose, vCenter(idx));
-      this.body.set(idx, VSTATE.AWAY);
+      const wp = toWorld(pose, c);
       this.boss.setFx(idx, 0);
-      this.boss.debris.pop(wp, out, rot);
+      this.boss.addHit(c, 1.2, this.time);
       this.fx.cubeHit(wp, out, false, true, false);
     }
-    sfx.play('slam_rubble', { pos: pose.pos, ref: 140, vol: 0.9, rate: 1.25 });
+    sfx.play('slam_rubble', { pos: pose.pos, ref: 140, vol: 0.8, rate: 1.4 });
   }
 
-  /** 큐블릿 소환 예고: 떼어질 큐브들이 들썩이며 달아올라요 */
+  /** 큐블릿 소환 예고: 큐블릿이 나올 자리가 들썩이며 달아올라요 */
   private updateSwarmTele(sn: number) {
     for (const a of this.actions) {
       if (a.kind !== ACTION.SWARM) continue;

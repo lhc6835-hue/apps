@@ -46,7 +46,7 @@ import {
 } from '../shared/constants';
 import { Minions, type Minion, type Target } from './minions';
 import { isWeak, rayBoxes, rayCube } from '../shared/combat';
-import { Body, VCOUNT, VN, VSTATE, cellOf, toB64, vCenter, vIdx, voxelMaxHp } from '../shared/body';
+import { Body, VCOUNT, VN, VS, VSTATE, cellOf, toB64, vCenter, vIdx, voxelMaxHp } from '../shared/body';
 import type { CoreReply } from './core';
 import {
   EARN,
@@ -173,10 +173,6 @@ export class Arena extends DurableObject<Env> {
   /** 체력이 바뀌어 다음 알림에 실어 보낼 큐브 */
   private vDirty = new Set<number>();
   private lastVoxNotice = 0;
-  /** 큐블릿이 되어 나가 있는 큐브 → 큐블릿 id */
-  private away = new Map<number, number>();
-  /** 몸으로 돌아오는 중인 큐브 */
-  private returning: { idx: number; at: number }[] = [];
   private lastReport = 0;
   private reporting = false;
   private global: GlobalState = { hp: 0, maxHp: 1, dps: 0, online: 0, season: 1, state: 0 };
@@ -281,7 +277,6 @@ export class Arena extends DurableObject<Env> {
       weak: this.weak,
       loadout: this.loadoutInfo(p),
       vox: this.packVox(),
-      away: [...this.away.keys()],
     });
     this.sendMine(p);
     this.broadcast({ type: 'join', id, name: p.name }, id);
@@ -315,7 +310,6 @@ export class Arena extends DurableObject<Env> {
       this.timer = null;
       this.actions = [];
       this.minions.clear();
-      this.recallAll();
       this.nextRageAt = 0;
       this.coreAt = 0;
       this.rageRewarded.clear();
@@ -487,11 +481,11 @@ export class Arena extends DurableObject<Env> {
   }
 
   /** 큐브가 부서져 떨어져 나가요 */
-  private breakVoxel(idx: number, p: SP | null, quiet = false) {
+  private breakVoxel(idx: number, p: SP | null) {
     this.vhp[idx] = 0;
     this.body.set(idx, VSTATE.DEAD);
     this.vDirty.delete(idx);
-    this.broadcast({ type: 'vbreak', i: idx, by: p ? p.id : 0, quiet });
+    this.broadcast({ type: 'vbreak', i: idx, by: p ? p.id : 0 });
     // 화면에 "큐브 격파!"가 따로 떠서, 파편은 조용히 쌓아요
     if (p) this.addEarn(p, EARN.voxelBreak, 0);
     if (idx === this.weak) {
@@ -518,13 +512,6 @@ export class Arena extends DurableObject<Env> {
     for (const idx of this.vDirty) u.push(idx, Math.max(1, Math.min(255, Math.ceil(this.hpFrac(idx) * 255))));
     this.vDirty.clear();
     this.broadcast({ type: 'vox', u });
-  }
-
-  /** 나가 있던 큐블릿 큐브를 전부 몸으로 (경기장이 비거나 시즌이 바뀔 때) */
-  private recallAll() {
-    for (const idx of this.away.keys()) if (this.body.st[idx] === VSTATE.AWAY) this.body.set(idx, this.vhp[idx] > 0 ? VSTATE.SOLID : VSTATE.DEAD);
-    this.away.clear();
-    this.returning = [];
   }
 
   private splash(p: SP, c: V3, radius: number, dmg: number, skip = -1) {
@@ -661,7 +648,6 @@ export class Arena extends DurableObject<Env> {
     this.updateShockwave(now);
     this.updateHazards(now, prev);
     this.updateMinions(now, prev);
-    this.updateReturns(now);
     this.flushVox(now);
 
     // 3) 스냅샷 전송
@@ -744,17 +730,15 @@ export class Arena extends DurableObject<Env> {
       if (newEpoch && this.coreEpoch !== 0) {
         // 새 시즌: 큐블릿도 정리
         this.minions.clear();
-        this.recallAll();
       }
       this.coreEpoch = rep.epoch;
       for (let n = 0; n < VCOUNT; n++) {
         const hp = rep.full[n] - (this.pend.get(n) ?? 0);
         this.vhp[n] = Math.max(0, hp);
-        const want = hp <= 0.5 ? VSTATE.DEAD : this.away.has(n) ? VSTATE.AWAY : VSTATE.SOLID;
-        this.body.set(n, want);
+        this.body.set(n, hp <= 0.5 ? VSTATE.DEAD : VSTATE.SOLID);
       }
       this.vDirty.clear();
-      this.broadcast({ type: 'vreset', vox: this.packVox(), away: [...this.away.keys()] });
+      this.broadcast({ type: 'vreset', vox: this.packVox() });
       return;
     }
     const u = rep.upd ?? [];
@@ -936,13 +920,13 @@ export class Arena extends DurableObject<Env> {
     return out;
   }
 
-  /** 몸에서 떼어낼 큐브들 (겉으로 드러난 것, 아랫면 쪽 제외) */
+  /** 큐블릿이 만들어져 나올 자리: 겉으로 드러난 큐브들 (아랫면 쪽 제외). 몸은 그대로예요 */
   private swarmData(people: number, raging: boolean): number[] {
     const n = Math.min(MINION.max - this.minions.count, 4 + Math.min(6, people) + (raging ? 3 : 0));
     const pick = new Set<number>();
     for (let i = 0; i < n * 2 && pick.size < n; i++) {
       const idx = this.randomSurfaceVoxel(1, pick);
-      if (idx >= 0 && !this.away.has(idx)) pick.add(idx);
+      if (idx >= 0) pick.add(idx);
     }
     return [...pick];
   }
@@ -1043,10 +1027,10 @@ export class Arena extends DurableObject<Env> {
       } else if (a.kind === ACTION.SWARM) {
         const at = a.start + SWARM.tele;
         if (at <= prev || at > now) continue;
-        // 몸에서 큐브를 떼어내 큐블릿으로
+        // 보스가 표면에서 큐블릿을 만들어 내보내요 (몸은 그대로)
         const list: number[] = [];
         for (const idx of a.data ?? []) {
-          if (!this.body.isSolid(idx) || this.away.has(idx)) continue;
+          if (!this.body.isSolid(idx)) continue;
           const mask = this.body.openMask(idx);
           if (!mask) continue;
           const c = vCenter(idx);
@@ -1061,13 +1045,12 @@ export class Arena extends DurableObject<Env> {
             }
           }
           const n = dirToWorld(pose, FACE_N[bf]);
-          const id = this.minions.spawn(toWorld(pose, c), scale3(n, 22), now, idx);
-          if (id < 0) break;
-          this.body.set(idx, VSTATE.AWAY);
-          this.away.set(idx, id);
-          list.push(idx, id);
+          // 표면 바로 바깥에서 태어나 튀어나가요
+          const at = toWorld(pose, madd3(c, FACE_N[bf], VS * 0.5 + MINION.radius + 0.4));
+          if (this.minions.spawn(at, scale3(n, 22), now) < 0) break;
+          list.push(idx);
         }
-        if (list.length) this.broadcast({ type: 'vaway', list });
+        if (list.length) this.broadcast({ type: 'swarm', list });
       }
     }
   }
@@ -1090,32 +1073,9 @@ export class Arena extends DurableObject<Env> {
         this.knock(p, m.p, 10, 6);
         this.damagePlayer(p, MINION.dmg, '큐블릿 자폭', m.p);
       }
-      this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, bonus: 0, boom: true });
-      this.sendBack(m, now);
+      this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, boom: true });
     }
-    for (const m of expired) {
-      this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, bonus: 0, boom: false });
-      this.sendBack(m, now);
-    }
-  }
-
-  /** 살아남은 큐블릿은 몸으로 날아가 다시 붙어요 */
-  private sendBack(m: Minion, now: number) {
-    if (m.vox < 0 || this.away.get(m.vox) !== m.id) return;
-    this.away.delete(m.vox);
-    if (this.body.st[m.vox] !== VSTATE.AWAY) return;
-    const at = now + SWARM.back;
-    this.returning.push({ idx: m.vox, at });
-    this.broadcast({ type: 'vback', i: m.vox, from: m.p, at });
-  }
-
-  private updateReturns(now: number) {
-    if (!this.returning.length) return;
-    this.returning = this.returning.filter((r) => {
-      if (now < r.at) return true;
-      if (this.body.st[r.idx] === VSTATE.AWAY) this.body.set(r.idx, this.vhp[r.idx] > 0.5 ? VSTATE.SOLID : VSTATE.DEAD);
-      return false;
-    });
+    for (const m of expired) this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: 0, boom: false });
   }
 
   private damageMinion(p: SP, m: Minion, dmg: number, at: V3) {
@@ -1124,20 +1084,9 @@ export class Arena extends DurableObject<Env> {
     this.sendJson(p, { type: 'minionHit', id: m.id, dmg, p: at });
     if (m.hp > 0) return;
     this.minions.list.delete(m.id);
-    // 큐블릿을 잡으면 그 큐브는 영영 부서져요: 남은 체력만큼 보스 피해
-    let bonus = 0;
-    if (m.vox >= 0 && this.away.get(m.vox) === m.id) {
-      this.away.delete(m.vox);
-      bonus = this.vhp[m.vox];
-      if (bonus > 0) {
-        this.pend.set(m.vox, (this.pend.get(m.vox) ?? 0) + bonus);
-        p.damageDealt += bonus;
-        this.addEarn(p, 0, bonus);
-      }
-      this.breakVoxel(m.vox, null, true);
-    }
-    this.addEarn(p, EARN.minionKill + 1, 0);
-    this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: p.id, bonus: Math.round(bonus), boom: false });
+    // 큐블릿은 보스가 만든 잡몹이라, 잡아도 보스 체력은 안 깎여요 (파편만)
+    this.addEarn(p, EARN.minionKill, 0);
+    this.broadcast({ type: 'minionDie', id: m.id, p: m.p, by: p.id, boom: false });
   }
 
   private updateBeam(now: number) {

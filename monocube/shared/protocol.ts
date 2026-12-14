@@ -335,8 +335,8 @@ export function readMessage(buf: ArrayBuffer | Uint8Array): { type: number; r: R
 
 // ───────────── JSON 이벤트
 export type ServerEvent =
-  /** vox: 작은 큐브마다 1바이트(0 = 부서짐, 1~255 = 체력) base64 / away: 큐블릿이 되어 나가 있는 큐브 */
-  | { type: 'welcome'; id: number; arena: string; names: Record<number, string>; actions: BossAction[]; weak: number; loadout: LoadoutInfo; vox: string; away: number[] }
+  /** vox: 작은 큐브마다 1바이트(0 = 부서짐, 1~255 = 체력) base64 */
+  | { type: 'welcome'; id: number; arena: string; names: Record<number, string>; actions: BossAction[]; weak: number; loadout: LoadoutInfo; vox: string }
   | { type: 'loadout'; loadout: LoadoutInfo }
   /** 파편을 벌었어요 (why가 있으면 특별 보너스) */
   | { type: 'earn'; n: number; why?: string }
@@ -353,21 +353,18 @@ export type ServerEvent =
   /** 작은 큐브 체력 변화: [번호, 체력(0~255)] 반복 */
   | { type: 'vox'; u: number[] }
   /** 작은 큐브가 부서져 떨어져 나감 (by: 마지막 일격, 0 = 다른 경기장) */
-  /** quiet: 큐블릿으로 나가 있던 큐브라 떨어지는 연출 없이 */
-  | { type: 'vbreak'; i: number; by: number; quiet?: boolean }
-  /** 몸에서 큐브를 떼어내 큐블릿으로: [큐브 번호, 큐블릿 id] 반복 */
-  | { type: 'vaway'; list: number[] }
-  /** 살아남은 큐블릿이 몸으로 돌아가 다시 붙음 (at: 붙는 시각) */
-  | { type: 'vback'; i: number; from: V3; at: number }
+  | { type: 'vbreak'; i: number; by: number }
+  /** 보스가 표면에서 큐블릿을 만들어 내보냄: 나온 자리의 큐브 번호들 */
+  | { type: 'swarm'; list: number[] }
   /** 몸 전체를 다시 받아요 (시즌 변경 등) */
-  | { type: 'vreset'; vox: string; away: number[] }
+  | { type: 'vreset'; vox: string }
   | { type: 'hurt'; amount: number; src: string; from: V3 | null }
   | { type: 'feed'; text: string; kind: string }
   | { type: 'respawn' }
   | { type: 'pong'; c: number; s: number }
   | { type: 'season'; season: number; maxHp: number; state: number }
   /** 큐블릿이 죽음 (by: 처치한 사람, 0이면 스스로 터짐 / boom: 사람 근처에서 자폭) */
-  | { type: 'minionDie'; id: number; p: V3; by: number; bonus: number; boom: boolean }
+  | { type: 'minionDie'; id: number; p: V3; by: number; boom: boolean }
   /** 내 공격이 큐블릿에 맞음 (서버 확인) */
   | { type: 'minionHit'; id: number; dmg: number; p: V3 };
 

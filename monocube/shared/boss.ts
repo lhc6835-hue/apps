@@ -131,9 +131,9 @@ export function surgeBands(a: BossAction, t: number): SurgeBand[] {
 }
 
 // ── 큐블릿 소환
-// 몸에서 큐브를 떼어내요. 큐블릿을 잡으면 그 큐브는 영영 부서지고(남은 체력만큼 보스 피해),
-// 못 잡으면 자폭하거나 시간이 다 된 뒤 몸으로 날아가 다시 붙어요.
-export const SWARM = { tele: 1.4, total: 2.2, back: 1.3 };
+// 보스가 표면에서 큐블릿을 새로 만들어 내보내요 (몸은 그대로).
+// 잡아도 보스 체력은 안 깎이고 파편만 받아요. 못 잡으면 자폭하거나 시간이 다 되면 사라져요.
+export const SWARM = { tele: 1.4, total: 2.2 };
 export const MINION = { hp: 90, speed: 19, radius: 2.0, explodeRange: 3.6, blast: 6, dmg: 18, life: 28, max: 24 };
 
 // ── 코어 노출: 한 면이 열리고 큐브가 조금 내려와요

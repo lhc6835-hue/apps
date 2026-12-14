@@ -4,7 +4,6 @@
 // 상태
 //  0 DEAD  : 체력이 다 닳아 떨어져 나감 (시즌이 바뀔 때까지 빈칸)
 //  1 SOLID : 붙어 있음
-//  2 AWAY  : 큐블릿이 되어 잠깐 몸에서 떨어져 나가 있음 (경기장마다 따로)
 
 import { CUBE_HALF, TILE, TILE_N, faceOf } from './constants';
 import type { V3 } from './math';
@@ -12,7 +11,7 @@ import type { V3 } from './math';
 export const VN = TILE_N;
 export const VS = TILE;
 export const VCOUNT = VN * VN * VN;
-export const VSTATE = { DEAD: 0, SOLID: 1, AWAY: 2 } as const;
+export const VSTATE = { DEAD: 0, SOLID: 1 } as const;
 
 const H = CUBE_HALF;
 
