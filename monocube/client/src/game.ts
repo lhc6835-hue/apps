@@ -35,7 +35,7 @@ import {
 } from '../../shared/boss';
 import { ARENA_RADIUS, BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, faceAxis, faceSign, serverClock } from '../../shared/constants';
 import { isWeak, rayBoxes, rayCube } from '../../shared/combat';
-import { Body, VSTATE, cellOf, fromB64, vCenter, vIdx, voxelMaxHp } from '../../shared/body';
+import { Body, VN, VS, VSTATE, cellOf, fromB64, vCenter, vIdx, vShift, voxelMaxHp } from '../../shared/body';
 import { type MeleeDef, type RangedDef, meleeDamage, meleeDef, nextComboFor, rangedDamage, rangedDef } from '../../shared/weapons';
 import { type V3, dist3, norm3 } from '../../shared/math';
 import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, hookTarget, newPhys, ropeAnchor, step, upWorld } from '../../shared/physics';
@@ -725,6 +725,9 @@ export class Game {
         break;
       case 'vbreak':
         this.onVoxelBreak(m.i, m.by);
+        break;
+      case 'vmove':
+        this.onIslandMove(m.cells, m.off);
         break;
       case 'swarm':
         this.onSwarmSpawn(m.list);
@@ -1656,6 +1659,59 @@ export class Game {
     this.boss.clearFx();
     // hpq를 바꿨으니 다시 그리기
     this.body.version++;
+  }
+
+  /** 떨어진 덩어리가 큰 덩어리 쪽으로 미끄러져 와서 붙어요 */
+  private onIslandMove(cells: number[], off: [number, number, number]) {
+    const moved = new Set(cells);
+    // 내가 그 덩어리 위에 서 있었으면 같이 옮겨가요 (서버도 똑같이 옮겨요)
+    if (this.phys.mode === MODE.CUBE) {
+      const n = FACE_N[this.phys.face];
+      for (const d of [0.3, 1.5, 3, 4.5]) {
+        const q = this.phys.p.map((v, a) => v - n[a] * d);
+        const i = cellOf(q[0]), j = cellOf(q[1]), k = cellOf(q[2]);
+        if (i < 0 || j < 0 || k < 0 || i >= VN || j >= VN || k >= VN) continue;
+        const idx = vIdx(i, j, k);
+        if (!this.body.isSolid(idx)) continue;
+        if (moved.has(idx)) for (let a = 0; a < 3; a++) this.phys.p[a] += off[a] * VS;
+        break;
+      }
+    }
+    const hp = cells.map((c) => this.boss.hpq[c]);
+    const st = cells.map((c) => this.body.st[c]);
+    for (const c of cells) {
+      this.body.set(c, VSTATE.DEAD);
+      this.boss.hpq[c] = 0;
+    }
+    cells.forEach((c, i) => {
+      const to = vShift(c, off);
+      this.body.set(to, st[i] === VSTATE.SOLID ? VSTATE.SOLID : VSTATE.DEAD);
+      this.boss.hpq[to] = hp[i];
+    });
+    this.body.version++;
+    const steps = Math.abs(off[0]) + Math.abs(off[1]) + Math.abs(off[2]);
+    const dur = Math.min(2.4, 0.7 + steps * 0.12);
+    this.boss.slide(cells, off, this.time, dur);
+    // 소리와 빛: 끌려오는 동안 우웅, 붙는 순간 쿵
+    const pose = this.pose(this.net.serverNow());
+    const from: V3 = [0, 0, 0];
+    for (const c of cells) {
+      const v = vCenter(c);
+      for (let a = 0; a < 3; a++) from[a] += v[a] / cells.length;
+    }
+    const to: V3 = [from[0] + off[0] * VS, from[1] + off[1] * VS, from[2] + off[2] * VS];
+    const big = Math.min(1, Math.sqrt(cells.length) / 12);
+    sfx.play('slam_charge', { pos: toWorld(pose, from), ref: 120, rate: 1.6 - big * 0.6, vol: 0.5 + big * 0.5, vary: 0 });
+    window.setTimeout(() => {
+      const p = this.pose(this.net.serverNow());
+      const wp = toWorld(p, to);
+      this.boss.addHit(to, 0.8 + big * 1.6, this.time);
+      this.boss.impact(0.15 + big * 0.5);
+      sfx.play('slam_rubble', { pos: wp, ref: 120, vol: 0.6 + big * 0.6, rate: 1.1 - big * 0.4 });
+      this.fx.particles.burst(wp, 30 + Math.round(big * 120), 16 + big * 30, this.boss.U.uSeam.value.clone().multiplyScalar(2.2), { life: 0.9, size: 0.9 + big * 1.2, drag: 2 });
+      const d = dist3(wp, arr(this.stage.camera.position));
+      this.trauma = Math.min(1, this.trauma + Math.max(0, (0.25 + big * 0.35) * (1 - d / 220)));
+    }, dur * 1000 * 0.92);
   }
 
   /** 큐브 하나가 다 닳아 떨어져 나가요 */

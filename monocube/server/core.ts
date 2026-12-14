@@ -5,7 +5,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { MAX_PLAYERS_PER_ARENA } from '../shared/constants';
 import type { GlobalState } from '../shared/protocol';
-import { VCOUNT, VN, vIdx, voxelMaxHp } from '../shared/body';
+import { type IslandMove, VCOUNT, VN, VSTATE, moveValues, settleIslands, vIdx, vShift, voxelMaxHp } from '../shared/body';
 import type { Env } from './env';
 
 interface Season {
@@ -47,6 +47,8 @@ export interface CoreReply {
   full?: Float32Array;
   /** 바뀐 큐브: [번호, 체력] 반복 */
   upd?: number[];
+  /** 떨어진 덩어리가 큰 덩어리 쪽으로 옮겨 붙은 기록 (upd 보다 먼저 반영) */
+  moves?: IslandMove[];
 }
 
 interface ArenaInfo {
@@ -69,6 +71,10 @@ export class BossCore extends DurableObject<Env> {
   private seq = 1;
   /** 아직 남아 있는 큐브 수 (0이 되면 격파) */
   private aliveCount = VCOUNT;
+  /** 덩어리 이동 기록 (순번과 함께). 경기장이 놓친 만큼 돌려줘요 */
+  private moveLog: { seq: number; mv: IslandMove }[] = [];
+  /** 이 순번까지의 기록은 버렸어요 (그보다 오래된 경기장은 전체를 다시 받아요) */
+  private moveFloor = 0;
 
   // 저장 키: 체력을 큐브마다 나누면서 새로 시작 (예전 'season' 키는 안 써요)
   private async load(): Promise<Season> {
@@ -80,6 +86,8 @@ export class BossCore extends DurableObject<Env> {
       this.vhp = new Float32Array(vhp);
       this.aliveCount = 0;
       for (let n = 0; n < VCOUNT; n++) if (this.vhp[n] > 0) this.aliveCount++;
+      // 예전에 떨어진 채 남아 있던 덩어리도 붙여 둬요
+      if (this.settle()) await this.save(true);
       return saved;
     }
     const maxHp = Number(this.env.SEASON1_HP || 100_000_000);
@@ -97,10 +105,34 @@ export class BossCore extends DurableObject<Env> {
     }
     this.changed.fill(0);
     this.seq = 1;
+    this.moveLog = [];
+    this.moveFloor = 0;
     this.aliveCount = VCOUNT;
     // 큐브마다 나누면 소수점 반올림 때문에 합이 1~2 어긋나요. 보스 체력은 정확히 maxHp 에서 시작
     void sum;
     if (this.s) this.s.hp = maxHp;
+  }
+
+  /** 떨어진 덩어리를 큰 덩어리 쪽으로 옮겨 붙여요. 옮긴 게 있으면 true */
+  private settle(): boolean {
+    if (this.aliveCount <= 1) return false;
+    const st = new Uint8Array(VCOUNT);
+    for (let n = 0; n < VCOUNT; n++) st[n] = this.vhp[n] > 0 ? VSTATE.SOLID : VSTATE.DEAD;
+    const moves = settleIslands(st);
+    if (!moves.length) return false;
+    this.seq++;
+    for (const mv of moves) {
+      moveValues(this.vhp, mv);
+      this.moveLog.push({ seq: this.seq, mv });
+      // 옮기기 전 칸과 옮긴 뒤 칸 모두 바뀐 것으로 (경기장이 체력을 다시 맞춰요)
+      for (const n of mv.cells) {
+        this.changed[n] = this.seq;
+        this.changed[vShift(n, mv.off)] = this.seq;
+      }
+    }
+    while (this.moveLog.length > 400) this.moveFloor = this.moveLog.shift()!.seq;
+    this.dirty = true;
+    return true;
   }
 
   private async save(force = false) {
@@ -185,6 +217,7 @@ export class BossCore extends DurableObject<Env> {
     if (cur.defeatedAt === null && hits.length) {
       this.seq++;
       let total = 0;
+      const aliveBefore = this.aliveCount;
       for (let i = 0; i + 1 < hits.length; i += 2) {
         const idx = hits[i] | 0;
         const dmg = hits[i + 1];
@@ -201,6 +234,8 @@ export class BossCore extends DurableObject<Env> {
       cur.hp = this.aliveCount > 0 ? Math.max(1, cur.hp - total) : 0;
       this.dmgAcc += total;
       this.dirty = true;
+      // 큐브가 부서져 덩어리가 끊겼으면 큰 덩어리 쪽으로 옮겨 붙여요
+      if (this.aliveCount < aliveBefore) this.settle();
       if (this.aliveCount <= 0) {
         cur.hp = 0;
         cur.defeatedAt = now;
@@ -226,9 +261,11 @@ export class BossCore extends DurableObject<Env> {
       reply.killer = cur.killer ?? null;
       reply.nextIn = Math.max(0, ((cur.nextAt ?? now) - now) / 1000);
     }
-    if (epoch !== cur.season || since <= 0) {
+    if (epoch !== cur.season || since <= 0 || since < this.moveFloor) {
       reply.full = this.vhp.slice();
     } else {
+      const moves = this.moveLog.filter((m) => m.seq > since).map((m) => m.mv);
+      if (moves.length) reply.moves = moves;
       const upd: number[] = [];
       for (let n = 0; n < VCOUNT; n++) if (this.changed[n] > since) upd.push(n, this.vhp[n]);
       reply.upd = upd;
@@ -278,6 +315,10 @@ export class BossCore extends DurableObject<Env> {
     };
   }
 
+  private async devSettle() {
+    if (this.settle()) await this.save(true);
+  }
+
   /** 지난 시즌 기록 (없으면 null) */
   async record(season: number): Promise<SeasonRecord | null> {
     await this.load();
@@ -288,10 +329,24 @@ export class BossCore extends DurableObject<Env> {
    * 개발용(DEV_TOOLS가 있을 때만 worker가 불러요): 체력을 ratio 비율만 남기거나,
    * keep 개만 남기고 나머지 큐브를 전부 부숴요. 페이즈와 격파를 빨리 확인하려고 써요.
    */
-  async devSet(opt: { ratio?: number; keep?: number }): Promise<GlobalState> {
+  async devSet(opt: { ratio?: number; keep?: number; cut?: 'slab' | 'corner' | 'half' }): Promise<GlobalState> {
     const s = await this.load();
     if (s.defeatedAt !== null) return this.globalState();
     this.seq++;
+    if (opt.cut) {
+      // 덩어리를 일부러 떼어내요: slab = x 방향 한 겹을 통째로, corner = 위 모서리 3×3×3 둘레를 파내기
+      for (let n = 0; n < VCOUNT; n++) {
+        const i = n % VN, j = Math.floor(n / VN) % VN, k = Math.floor(n / (VN * VN));
+        const cut = opt.cut === 'half' ? i === 12 : opt.cut === 'slab' ? i === VN - 6 : i >= VN - 5 && j >= VN - 5 && k >= VN - 5 && (i === VN - 5 || j === VN - 5 || k === VN - 5);
+        if (cut && this.vhp[n] > 0) {
+          this.vhp[n] = 0;
+          this.aliveCount--;
+          this.changed[n] = this.seq;
+        }
+      }
+      // 화면에서 끊긴 모습을 먼저 보도록 2.5초 뒤에 붙여요
+      setTimeout(() => void this.devSettle(), 2500);
+    }
     if (opt.keep !== undefined) {
       const keep = new Set<number>();
       const mid = Math.floor(VN / 2);

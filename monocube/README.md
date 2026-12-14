@@ -51,6 +51,8 @@ npx wrangler dev --port 8787 --persist-to .wrangler/test-state --var DEV_TOOLS:1
 curl -X POST localhost:8787/api/dev -H 'content-type: application/json' -d '{"ratio":0.74}'
 # 꼭대기 가운데 큐브 2개만 남기기 → 쏴서 부수면 격파
 curl -X POST localhost:8787/api/dev -H 'content-type: application/json' -d '{"keep":2}'
+# 덩어리를 일부러 떼어내서 다시 붙는 모습 보기: half(가운데를 잘라 반쪽), slab(옆 한 겹), corner(위 모서리)
+curl -X POST localhost:8787/api/dev -H 'content-type: application/json' -d '{"cut":"half"}'
 ```
 
 ## 구조

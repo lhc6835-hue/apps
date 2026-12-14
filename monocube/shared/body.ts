@@ -232,3 +232,125 @@ export function fromB64(s: string): Uint8Array {
   for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
   return u;
 }
+
+// ─────────────────────────────────────────── 떨어진 덩어리 붙이기
+/** 떨어진 덩어리 하나의 이동: 원래 칸 번호들과 칸 단위 이동량 */
+export interface IslandMove {
+  cells: number[];
+  off: [number, number, number];
+}
+
+/**
+ * 면으로 이어지지 않은 덩어리(섬)를 찾아, 가장 큰 덩어리 쪽으로 한 칸씩 밀어서 붙여요.
+ * st 를 직접 바꾸고, 바뀐 내용을 돌려줘요. (칸이 하나도 겹치지 않게, 큐브 범위 안에서만)
+ */
+export function settleIslands(st: Uint8Array): IslandMove[] {
+  const comp = new Int32Array(VCOUNT).fill(-1);
+  const sizes: number[] = [];
+  const lists: number[][] = [];
+  const queue = new Int32Array(VCOUNT);
+  for (let s = 0; s < VCOUNT; s++) {
+    if (st[s] !== VSTATE.SOLID || comp[s] >= 0) continue;
+    const id = sizes.length;
+    const list: number[] = [];
+    let h = 0;
+    let t = 0;
+    queue[t++] = s;
+    comp[s] = id;
+    while (h < t) {
+      const n = queue[h++];
+      list.push(n);
+      const i = n % VN;
+      const j = Math.floor(n / VN) % VN;
+      const k = Math.floor(n / (VN * VN));
+      for (const d of NB) {
+        const a = i + d[0], b = j + d[1], c = k + d[2];
+        if (a < 0 || b < 0 || c < 0 || a >= VN || b >= VN || c >= VN) continue;
+        const m = a + VN * (b + VN * c);
+        if (st[m] !== VSTATE.SOLID || comp[m] >= 0) continue;
+        comp[m] = id;
+        queue[t++] = m;
+      }
+    }
+    sizes.push(list.length);
+    lists.push(list);
+  }
+  if (sizes.length <= 1) return [];
+  let main = 0;
+  for (let c = 1; c < sizes.length; c++) if (sizes[c] > sizes[main]) main = c;
+  const mc: V3 = [0, 0, 0];
+  for (const n of lists[main]) {
+    const v = vCoords(n);
+    mc[0] += v[0];
+    mc[1] += v[1];
+    mc[2] += v[2];
+  }
+  for (let a = 0; a < 3; a++) mc[a] /= sizes[main];
+
+  // 작은 덩어리부터 (큰 덩어리가 먼저 움직여 길을 막지 않게)
+  const order = lists.map((_, c) => c).filter((c) => c !== main).sort((a, b) => sizes[a] - sizes[b]);
+  const out: IslandMove[] = [];
+  for (const c of order) {
+    const cells = lists[c];
+    const co = cells.map((n) => vCoords(n));
+    const own = new Set(cells);
+    const off: [number, number, number] = [0, 0, 0];
+    const at = (v: [number, number, number], e: V3) => {
+      const a = v[0] + off[0] + e[0], b = v[1] + off[1] + e[1], cc = v[2] + off[2] + e[2];
+      if (a < 0 || b < 0 || cc < 0 || a >= VN || b >= VN || cc >= VN) return -1;
+      return a + VN * (b + VN * cc);
+    };
+    const touching = () => {
+      for (const v of co)
+        for (const d of NB) {
+          const m = at(v, d);
+          if (m >= 0 && comp[m] === main && !own.has(m)) return true;
+        }
+      return false;
+    };
+    // 덩어리 자리를 잠시 비워 두고 (자기 자신과는 겹쳐도 돼요)
+    for (const n of cells) st[n] = VSTATE.DEAD;
+    const isFree = (m: number) => m >= 0 && st[m] !== VSTATE.SOLID;
+    for (let step = 0; step < VN * 2 && !touching(); step++) {
+      // 큰 덩어리 중심을 향해: 가장 많이 벌어진 축부터
+      const ic: V3 = [0, 0, 0];
+      for (const v of co) for (let a = 0; a < 3; a++) ic[a] += v[a] + off[a];
+      const dir: V3 = [mc[0] - ic[0] / co.length, mc[1] - ic[1] / co.length, mc[2] - ic[2] / co.length];
+      const axes = [0, 1, 2].filter((a) => Math.abs(dir[a]) >= 0.5).sort((a, b) => Math.abs(dir[b]) - Math.abs(dir[a]));
+      let moved = false;
+      for (const a of axes) {
+        const e: V3 = [0, 0, 0];
+        e[a] = Math.sign(dir[a]);
+        if (co.every((v) => isFree(at(v, e)))) {
+          off[a] += e[a];
+          moved = true;
+          break;
+        }
+      }
+      if (!moved) break;
+    }
+    // 새 자리에 놓기
+    const attached = touching();
+    for (const v of co) {
+      const m = at(v, [0, 0, 0]);
+      st[m] = VSTATE.SOLID;
+    }
+    for (const n of cells) if (st[n] !== VSTATE.SOLID) comp[n] = -1;
+    for (const v of co) comp[at(v, [0, 0, 0])] = attached ? main : c;
+    if (off[0] || off[1] || off[2]) out.push({ cells: [...cells], off });
+  }
+  return out;
+}
+
+/** 칸 번호를 이동량만큼 옮긴 칸 번호 */
+export const vShift = (idx: number, off: readonly number[]) => {
+  const [i, j, k] = vCoords(idx);
+  return vIdx(i + off[0], j + off[1], k + off[2]);
+};
+
+/** 덩어리 이동을 체력 배열에 그대로 반영 (원래 칸 → 새 칸, 겹쳐도 안전하게) */
+export function moveValues<T extends { [n: number]: number }>(arr: T, mv: IslandMove, empty = 0) {
+  const vals = mv.cells.map((n) => arr[n]);
+  for (const n of mv.cells) arr[n] = empty;
+  mv.cells.forEach((n, i) => (arr[vShift(n, mv.off)] = vals[i]));
+}

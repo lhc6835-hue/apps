@@ -51,6 +51,12 @@ const CRACK_GLSL = /* glsl */ `
   }
 `;
 
+/** 미끄러져 붙기: 천천히 끌려오다 빨라지고, 닿기 직전 살짝 눌러 붙어요 */
+function slideEase(k: number): number {
+  const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  return e + Math.sin(k * Math.PI) * 0.04 * k;
+}
+
 export class BossView {
   group = new THREE.Group();
   inner = new THREE.Group();
@@ -63,6 +69,8 @@ export class BossView {
   private mask = new Uint8Array(VCOUNT);
   /** 큐브별 체력 (0~255) */
   hpq = new Uint8Array(VCOUNT).fill(255);
+  /** 옮겨 붙는 중인 큐브: 새 칸 → (원래 자리까지의 차이, 시작 시각, 걸리는 시간) */
+  private slides = new Map<number, { o: V3; t0: number; dur: number }>();
   /** 큐블릿을 만들어 내보내기 직전 번쩍임 */
   private fxv = new Float32Array(VCOUNT);
   private fxList = new Set<number>();
@@ -412,6 +420,47 @@ export class BossView {
     this.edges.instanceMatrix.needsUpdate = true;
   }
 
+  /** 떨어진 덩어리가 큰 덩어리 쪽으로 미끄러져 와서 붙어요 (그리기만 늦게 따라가요) */
+  slide(cells: number[], off: readonly number[], time: number, dur: number) {
+    const o: V3 = [-off[0] * VS, -off[1] * VS, -off[2] * VS];
+    for (const n of cells) {
+      const [i, j, k] = vCoords(n);
+      const to = vIdx(i + off[0], j + off[1], k + off[2]);
+      // 이미 미끄러지던 큐브면 남은 거리에 이어서
+      const prev = this.slides.get(n);
+      let po: V3 = [0, 0, 0];
+      if (prev) {
+        const e = 1 - slideEase(Math.min(1, (time - prev.t0) / prev.dur));
+        po = [prev.o[0] * e, prev.o[1] * e, prev.o[2] * e];
+        this.slides.delete(n);
+      }
+      this.slides.set(to, { o: [o[0] + po[0], o[1] + po[1], o[2] + po[2]], t0: time, dur });
+    }
+  }
+
+  get sliding() {
+    return this.slides.size > 0;
+  }
+
+  private applySlides(time: number) {
+    if (!this.slides.size) return;
+    const mArr = this.mesh.instanceMatrix.array as Float32Array;
+    for (const [n, s] of this.slides) {
+      const k = Math.min(1, (time - s.t0) / s.dur);
+      const e = 1 - slideEase(k);
+      const c = this.slot[n];
+      if (c >= 0) {
+        const [i, j, kk] = vCoords(n);
+        const o = c * 16;
+        mArr[o + 12] = (i + 0.5) * VS - H + s.o[0] * e;
+        mArr[o + 13] = (j + 0.5) * VS - H + s.o[1] * e;
+        mArr[o + 14] = (kk + 0.5) * VS - H + s.o[2] * e;
+      }
+      if (k >= 1) this.slides.delete(n);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
   /** 큐브 체력 바뀜 (0~255) */
   setHp(idx: number, q: number) {
     this.hpq[idx] = q;
@@ -492,6 +541,7 @@ export class BossView {
     if (op) U.uOpen.value.set(op.face, op.k);
     else U.uOpen.value.y = 0;
     U.uFlash.value *= Math.exp(-dt * 8);
+    this.applySlides(time);
     U.uDead.value += ((opts.dead ? 1 : 0) - U.uDead.value) * Math.min(1, dt * 1.5);
 
     const seam = U.uSeam.value.clone().lerp(PALETTE.hot, U.uHeat.value);

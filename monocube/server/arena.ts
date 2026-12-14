@@ -52,7 +52,7 @@ import {
 } from '../shared/constants';
 import { Minions, type Minion, type Target } from './minions';
 import { isWeak, rayBoxes, rayCube } from '../shared/combat';
-import { Body, VCOUNT, VN, VS, VSTATE, cellOf, toB64, vCenter, vIdx, voxelMaxHp } from '../shared/body';
+import { Body, type IslandMove, VCOUNT, VN, VS, VSTATE, cellOf, moveValues, toB64, vCenter, vIdx, vShift, voxelMaxHp } from '../shared/body';
 import type { CoreReply } from './core';
 import { phaseDef, phaseOf, patternUnlocked } from '../shared/phase';
 import {
@@ -800,6 +800,7 @@ export class Arena extends DurableObject<Env> {
       this.broadcast({ type: 'vreset', vox: this.packVox() });
       return;
     }
+    for (const mv of rep.moves ?? []) this.applyMove(mv);
     const u = rep.upd ?? [];
     for (let i = 0; i + 1 < u.length; i += 2) {
       const idx = u[i];
@@ -809,6 +810,47 @@ export class Arena extends DurableObject<Env> {
         if (this.body.st[idx] !== VSTATE.DEAD) this.breakVoxel(idx, null);
       } else this.vDirty.add(idx);
     }
+  }
+
+  /** 떨어진 덩어리가 큰 덩어리 쪽으로 옮겨 붙어요. 그 위에 서 있던 사람도 같이 옮겨요 */
+  private applyMove(mv: IslandMove) {
+    const moved = new Set(mv.cells);
+    // 덩어리 위에 올라타 있던 사람 (발밑 큐브가 이 덩어리)
+    const riders: SP[] = [];
+    for (const p of this.players.values()) {
+      if (!p.alive || p.phys.mode !== MODE.CUBE) continue;
+      const n = FACE_N[p.phys.face];
+      for (const d of [0.3, 1.5, 3, 4.5]) {
+        const q = [p.phys.p[0] - n[0] * d, p.phys.p[1] - n[1] * d, p.phys.p[2] - n[2] * d];
+        const i = cellOf(q[0]), j = cellOf(q[1]), k = cellOf(q[2]);
+        if (i < 0 || j < 0 || k < 0 || i >= VN || j >= VN || k >= VN) continue;
+        const idx = vIdx(i, j, k);
+        if (!this.body.isSolid(idx)) continue;
+        if (moved.has(idx)) riders.push(p);
+        break;
+      }
+    }
+    const st = new Uint8Array(mv.cells.length);
+    mv.cells.forEach((n, i) => (st[i] = this.body.st[n]));
+    for (const n of mv.cells) this.body.set(n, VSTATE.DEAD);
+    mv.cells.forEach((n, i) => this.body.set(vShift(n, mv.off), st[i] || VSTATE.SOLID));
+    moveValues(this.vhp, mv);
+    // 아직 코어에 안 보낸 피해도 새 자리로
+    const pend = mv.cells.map((n) => this.pend.get(n) ?? 0);
+    for (const n of mv.cells) this.pend.delete(n);
+    mv.cells.forEach((n, i) => {
+      if (pend[i]) this.pend.set(vShift(n, mv.off), pend[i]);
+      this.vDirty.delete(n);
+      this.vDirty.add(vShift(n, mv.off));
+    });
+    if (mv.cells.includes(this.weak)) {
+      this.weak = vShift(this.weak, mv.off);
+      this.broadcast({ type: 'weak', w: this.weak });
+    }
+    for (const p of riders) {
+      for (let a = 0; a < 3; a++) p.phys.p[a] += mv.off[a] * VS;
+    }
+    this.broadcast({ type: 'vmove', cells: mv.cells, off: mv.off });
   }
 
   /** 겉으로 드러난 아무 큐브 (아랫면 쪽 제외). 없으면 -1 */

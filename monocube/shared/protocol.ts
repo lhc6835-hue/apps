@@ -365,6 +365,7 @@ export type ServerEvent =
   | { type: 'vox'; u: number[] }
   /** 작은 큐브가 부서져 떨어져 나감 (by: 마지막 일격, 0 = 다른 경기장) */
   | { type: 'vbreak'; i: number; by: number }
+  | { type: 'vmove'; cells: number[]; off: [number, number, number] }
   /** 보스가 표면에서 큐블릿을 만들어 내보냄: 나온 자리의 큐브 번호들 */
   | { type: 'swarm'; list: number[] }
   /** 몸 전체를 다시 받아요 (시즌 변경 등) */

@@ -79,7 +79,7 @@ async function api(req: Request, url: URL, env: Env, core: DurableObjectStub<imp
   }
   if (path === '/api/dev' && env.DEV_TOOLS && req.method === 'POST') {
     // 개발용: 체력을 줄이거나 큐브 몇 개만 남겨서 페이즈·격파를 빨리 확인 (배포엔 DEV_TOOLS가 없어요)
-    const b = await req.json<{ ratio?: number; keep?: number }>().catch(() => ({}));
+    const b = await req.json<{ ratio?: number; keep?: number; cut?: 'slab' | 'corner' | 'half' }>().catch(() => ({}));
     return json(await core.devSet(b));
   }
   const body = req.method === 'POST' ? await req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>) : {};
