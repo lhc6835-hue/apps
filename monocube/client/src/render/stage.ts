@@ -97,7 +97,7 @@ export class Stage {
   /** 후처리를 모두 끄면 합성 단계 없이 화면에 바로 그려요 (휴대폰에서 가장 큰 절약) */
   private direct = false;
   private gfx: Gfx | null = null;
-  /** 자동 해상도가 곱하는 값 (0.5~1) */
+  /** 자동 해상도가 곱하는 값 (0.7~1) */
   dynRes = 1;
   private overlay: { root: HTMLElement; red: HTMLElement; flash: HTMLElement; dead: HTMLElement } | null = null;
 
@@ -205,7 +205,7 @@ export class Stage {
   }
 
   setDynRes(k: number) {
-    const v = Math.max(0.5, Math.min(1, k));
+    const v = Math.max(0.7, Math.min(1, k));
     if (Math.abs(v - this.dynRes) < 0.01) return;
     this.dynRes = v;
     this.resize();

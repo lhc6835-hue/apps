@@ -69,10 +69,12 @@ sfx.setMusicVolume(Number(musicVol.value));
 const fpsEl = document.getElementById('fps')!;
 let gfx: Gfx = loadGfx();
 const applyGfx = (g: Gfx) => {
-  const resetRes = g.autoRes !== gfx.autoRes || g.scale !== gfx.scale;
   gfx = { ...g };
   saveGfx(gfx);
-  if (resetRes) game.stage.dynRes = 1;
+  // 설정을 바꾸면 자동 해상도가 낮춰 둔 것도 처음부터 (고른 화질 그대로)
+  game.stage.dynRes = 1;
+  gov.trial = null;
+  gov.cooldown = 0;
   game.stage.apply(gfx);
   game.fx.setBudget(PARTICLE_MUL[gfx.particles]);
   fpsEl.classList.toggle('hidden', !gfx.showFps);
@@ -175,16 +177,27 @@ function enterMobileFullscreen() {
 
 // ── 메인 루프
 /**
- * 자동 해상도: 1초마다 프레임을 재서, 목표보다 많이 모자라면 해상도를 10%씩 내리고
- * 넉넉한 상태가 몇 초 이어지면 5%씩 되돌려요. FPS 표시도 여기서 갱신해요.
+ * 자동 해상도: 1초마다 프레임을 재요.
+ * - 3초 연속 목표보다 많이 모자랄 때만 해상도를 10% 내려요 (한 번 끊긴 걸로는 안 내려요)
+ * - 내린 뒤 2초 동안 프레임이 실제로 좋아지지 않으면 (저전력 모드처럼 해상도 탓이 아닐 때) 바로 되돌리고 한동안 안 건드려요
+ * - 3초 연속 넉넉하면 10%씩 되돌려요. 가장 낮아도 70%까지만
+ * - 죽어 있을 때, 되살아난 직후, 설정·상점이 열려 있을 때는 재지 않아요
  */
+const DYN_MIN = 0.7;
 const gov = {
   t: 0,
   n: 0,
+  bad: 0,
   good: 0,
-  hold: 0,
+  quiet: 0,
+  cooldown: 0,
+  /** 느렸던 구간들의 fps 합 (내리기 전 평균을 구하려고) */
+  badSum: 0,
+  /** 해상도를 내린 뒤 효과 확인 중: 내리기 전 평균 fps, 내린 뒤 fps 합, 남은 확인 초 */
+  trial: null as null | { before: number; sum: number; left: number },
+  wasAlive: true,
   reset() {
-    this.t = this.n = this.good = this.hold = 0;
+    this.t = this.n = this.bad = this.good = this.badSum = 0;
   },
   sample(dt: number) {
     // 탭 전환·로딩처럼 한 번 크게 멈춘 프레임은 판단에서 빼요
@@ -199,23 +212,48 @@ const gov = {
     this.t = this.n = 0;
     const st = game.stage;
     if (gfx.showFps) fpsEl.textContent = `${Math.round(fps)} FPS · 해상도 ${Math.round(st.pixelRatio() * 100)}%`;
-    if (!gfx.autoRes || settings.open || shop.open) return;
-    const target = gfx.fpsCap || 60;
-    if (this.hold > 0) {
-      this.hold--;
+    if (!gfx.autoRes) return;
+    // 죽음·부활 직후는 연출 때문에 잠깐 느려질 수 있어 잠시 쉬어요
+    if (game.alive !== this.wasAlive) {
+      this.wasAlive = game.alive;
+      this.quiet = 3;
+    }
+    if (!game.joined || !game.alive || settings.open || shop.open || this.quiet > 0) {
+      if (this.quiet > 0) this.quiet--;
+      this.bad = this.good = this.badSum = 0;
       return;
     }
-    if (fps < target * 0.85 && st.dynRes > 0.5) {
-      st.setDynRes(st.dynRes - 0.1);
-      this.good = 0;
-      this.hold = 2;
-    } else if (fps >= target * 0.95) {
-      if (++this.good >= 4 && st.dynRes < 1) {
-        st.setDynRes(st.dynRes + 0.05);
-        this.good = 0;
-        this.hold = 1;
+    if (this.cooldown > 0) this.cooldown--;
+    const target = gfx.fpsCap || 60;
+    if (this.trial) {
+      this.trial.sum += fps;
+      if (--this.trial.left > 0) return;
+      // 3초 평균으로 비교해요: 한두 프레임 출렁임에 속지 않게
+      const avg = this.trial.sum / 3;
+      const helped = avg >= this.trial.before * 1.12 || avg >= target * 0.9;
+      if (!helped) {
+        st.setDynRes(st.dynRes + 0.1);
+        this.cooldown = 40;
       }
-    } else this.good = 0;
+      this.trial = null;
+      this.bad = this.good = this.badSum = 0;
+      return;
+    }
+    if (fps < target * 0.85) {
+      this.good = 0;
+      this.badSum += fps;
+      if (++this.bad >= 3 && st.dynRes > DYN_MIN + 0.01 && this.cooldown <= 0) {
+        this.trial = { before: this.badSum / this.bad, sum: 0, left: 3 };
+        st.setDynRes(Math.max(DYN_MIN, st.dynRes - 0.1));
+        this.bad = this.badSum = 0;
+      }
+    } else if (fps >= target * 0.9) {
+      this.bad = this.badSum = 0;
+      if (++this.good >= 3 && st.dynRes < 1) {
+        st.setDynRes(st.dynRes + 0.1);
+        this.good = 0;
+      }
+    } else this.bad = this.good = this.badSum = 0;
   },
 };
 
