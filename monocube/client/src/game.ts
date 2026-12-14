@@ -382,7 +382,12 @@ export class Game {
     this.vm.setSlot(s);
     this.hud.setSlot(s);
     this.net.sendJson({ type: 'slot', slot: s });
-    sfx.uiClick();
+    // 꺼내는 동안엔 공격이 조금 늦게 나가요 (집어넣기 + 꺼내기 앞부분)
+    const tnow = performance.now() / 1000;
+    const ready = tnow + ViewModel.SWAP_LOCK;
+    this.nextSwingAt = Math.max(this.nextSwingAt, ready);
+    this.lastFire = Math.max(this.lastFire, ready - this.rangedW.interval);
+    sfx.weaponSwap(s === 0 ? 'gun' : this.meleeW.sound);
   }
 
   // ─────────────────────────────────────────── 좌표계 도우미

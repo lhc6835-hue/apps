@@ -279,6 +279,22 @@ export class Sfx {
     }
     if (crit) this.play('crit', { vol: 0.45, vary: 0.02 });
   }
+  /** 무기 교체: 집어넣는 바람 소리 → 꺼내는 소리 (칼은 스릉 하고 날에 빛이 붙는 소리, 총은 철컥) */
+  weaponSwap(kind: 'gun' | 'blade' | 'heavy' | 'fast') {
+    this.play('swing2', { vol: 0.28, rate: 1.6, vary: 0.05 });
+    if (kind === 'gun') {
+      this.play('ui_click', { vol: 0.5, rate: 0.75, delay: 0.16 });
+      this.play('attach', { vol: 0.45, rate: 1.7, delay: 0.34 });
+    } else if (kind === 'heavy') {
+      this.play('swing3', { vol: 0.75, rate: 0.6, delay: 0.14 });
+      this.play('attach', { vol: 0.55, rate: 0.85, delay: 0.32 });
+      this.play('beam_zap', { vol: 0.12, rate: 1.1, delay: 0.2 });
+    } else {
+      this.play('swing1', { vol: 0.6, rate: kind === 'fast' ? 1.7 : 1.45, delay: 0.14 });
+      this.play('weak', { vol: 0.16, rate: 2.6, delay: 0.17 });
+      this.play('beam_zap', { vol: 0.12, rate: 1.9, delay: 0.19 });
+    }
+  }
   dash() {
     this.play('dash', { vol: 0.6 });
   }

@@ -46,12 +46,17 @@ interface Style {
   trail: [[number, number, number], [number, number, number]];
   /** 궤적 밝기 (넓적한 무기는 어둡게 해야 화면이 번지지 않아요) */
   trailK?: number;
+  /** 꺼내기: 화면 밖(허리춤)에서 뽑아 올려 기본 자세로 */
+  draw: SwingDef;
+  drawTiming: SwingTiming;
 }
 
 type V3 = [number, number, number];
 const T = (windup: number, slash: number, follow: number, recover: number, hold = 0): SwingTiming => ({ windup, hold, slash, follow, recover });
 const P = (p: V3, r: V3): Pose => ({ p, r });
 
+const EUL = new THREE.Euler(0, 0, 0, 'YXZ');
+const quatOf = (r: [number, number, number], out = new THREE.Quaternion()) => out.setFromEuler(EUL.set(r[0], r[1], r[2], 'YXZ'));
 const _m = new THREE.Matrix4();
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _x = new THREE.Vector3();
@@ -84,7 +89,17 @@ function arc(p: [V3, V3, V3], d: [V3, V3, V3], lean: [number, number], o: { flip
   return { wind: pose(0), hit: pose(1), end: pose(2), lean, at: o.at };
 }
 
-const STYLES: Record<string, Style> = {
+/** 꺼내기 동작: 준비(화면 밖) → 뽑아 올린 자세 → 기본 자세 */
+function drawArc(rest: Pose, p: [V3, V3], d: [V3, V3], o: { flip?: boolean; up?: V3 } = {}): SwingDef {
+  const q = quatOf(rest.r);
+  const rd = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+  const a = arc([p[0], p[1], rest.p], [d[0], d[1], [rd.x, rd.y, rd.z]], [0, 0], { ...o, at: 0.5 });
+  return { ...a, end: rest };
+}
+
+type StyleDef = Omit<Style, 'draw' | 'drawTiming'>;
+
+const BASE: Record<string, StyleDef> = {
   // 외날 검: 사선 베기 ↙ → 되베기 ↘ → 머리 위에서 내려베기
   blade: {
     rest: P([0.3, -0.32, -0.55], [0.15, 0.1, -0.25]),
@@ -163,6 +178,27 @@ const STYLES: Record<string, Style> = {
   },
 };
 
+const REST: Record<string, Pose> = Object.fromEntries(Object.entries(BASE).map(([k, v]) => [k, v.rest]));
+
+/** 무기별 꺼내기 */
+const DRAWS: Record<string, [SwingDef, SwingTiming]> = {
+  // 칼: 왼쪽 허리춤에서 몸을 가로질러 오른쪽 위로 뽑아 올려요
+  blade: [drawArc(REST.blade, [[-0.26, -0.44, -0.44], [0.2, -0.08, -0.52]], [[-0.55, -0.4, -0.73], [0.55, 0.78, -0.3]]), T(0, 0.2, 0.12, 0.16)],
+  twin: [drawArc(REST.twin, [[-0.22, -0.42, -0.42], [0.24, -0.1, -0.46]], [[-0.55, -0.4, -0.73], [0.55, 0.78, -0.3]]), T(0, 0.16, 0.1, 0.14)],
+  // 낫: 아래에서 갈고리를 앞세워 크게 돌려 올려요
+  scythe: [drawArc(REST.scythe, [[0.46, -0.56, -0.48], [0.34, -0.2, -0.58]], [[0.5, -0.35, -0.8], [0.25, 0.55, -0.8]], { flip: true }), T(0, 0.22, 0.12, 0.18)],
+  // 해머: 아래에서 끌어 올려 어깨 높이에 무겁게 얹어요
+  hammer: [drawArc(REST.hammer, [[0.4, -0.6, -0.44], [0.36, -0.12, -0.46]], [[0.25, -0.2, -0.95], [0.35, 0.9, 0.15]]), T(0, 0.26, 0.14, 0.2)],
+  // 창: 아래에서 창끝을 들어 올려 앞을 겨눠요
+  spear: [drawArc(REST.spear, [[0.34, -0.52, -0.2], [0.28, -0.3, -0.36]], [[0.1, -0.2, -0.97], [0, 0.65, -0.76]], { up: [0, 0, 1] }), T(0, 0.2, 0.12, 0.16)],
+  // 건틀릿: 아래에서 주먹을 들어 올리며 꽉 쥐어요
+  gauntlet: [drawArc(REST.gauntlet, [[0.3, -0.56, -0.42], [0.26, -0.24, -0.46]], [[0.1, 0.85, 0.45], [0.15, 0.97, -0.2]], { up: [0, 0, 1] }), T(0, 0.18, 0.1, 0.16)],
+};
+
+const STYLES: Record<string, Style> = Object.fromEntries(
+  Object.entries(BASE).map(([k, v]) => [k, { ...v, draw: DRAWS[k][0], drawTiming: DRAWS[k][1] }]),
+);
+
 export const STYLE_NAMES = Object.keys(STYLES);
 
 export function styleOf(model: string): Style {
@@ -175,8 +211,6 @@ export function swingTiming(model: string, combo: number): SwingTiming {
   return t[combo % t.length];
 }
 
-const EUL = new THREE.Euler(0, 0, 0, 'YXZ');
-const quatOf = (r: [number, number, number], out = new THREE.Quaternion()) => out.setFromEuler(EUL.set(r[0], r[1], r[2], 'YXZ'));
 
 const smooth = (u: number) => u * u * (3 - 2 * u);
 const smoother = (u: number) => u * u * u * (u * (u * 6 - 15) + 10);
@@ -220,8 +254,9 @@ export class SwingClip {
   private h: number;
 
   constructor(style: Style, combo: number, fromP: THREE.Vector3, fromQ: THREE.Quaternion) {
-    this.def = style.swings[combo % style.swings.length];
-    const tm = style.timing[combo % style.timing.length];
+    // combo가 -1이면 꺼내기 동작
+    this.def = combo < 0 ? style.draw : style.swings[combo % style.swings.length];
+    const tm = combo < 0 ? style.drawTiming : style.timing[combo % style.timing.length];
     this.tm = { ...tm, hold: tm.hold ?? 0 };
     this.startP.copy(fromP);
     this.startQ.copy(fromQ);
