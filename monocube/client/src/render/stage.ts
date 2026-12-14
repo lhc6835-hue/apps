@@ -231,6 +231,13 @@ export class Stage {
   }
 
   private buildSky() {
+    // 은하수 띠: 이 법선에 수직인 큰 원을 따라 하늘을 가로질러요 (가장 높은 곳이 약 45°)
+    const bn = new THREE.Vector3(0.3, 0.7, -0.65).normalize();
+    const side = new THREE.Vector3().crossVectors(bn, new THREE.Vector3(0, 1, 0)).normalize();
+    const upOnBand = new THREE.Vector3(0, 1, 0).addScaledVector(bn, -bn.y).normalize();
+    // 은하 중심: 띠 위, 지평선에서 18° 정도 올라온 곳
+    const gc = side.clone().multiplyScalar(Math.cos(0.5)).addScaledVector(upOnBand, Math.sin(0.5)).normalize();
+    const v3 = (v: THREE.Vector3) => `vec3(${v.x.toFixed(4)}, ${v.y.toFixed(4)}, ${v.z.toFixed(4)})`;
     // 깔끔한 하늘: 위는 깊은 남색, 지평선으로 내려올수록 은은하게 밝아지는 띠.
     // 얼룩진 성운 대신 아주 부드러운 빛 덩어리 하나와 희미한 은하수 띠만 둬요.
     const geo = new THREE.SphereGeometry(2800, 48, 24);
@@ -248,6 +255,15 @@ export class Stage {
         uniform float uTime;
         uniform vec3 uHorizon;
         varying vec3 vDir;
+        #if DETAIL == 1
+        float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }
+        float n3d(vec3 p){
+          vec3 i = floor(p); vec3 f = fract(p); f = f*f*(3.0-2.0*f);
+          return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x), mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x), f.y),
+                     mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x), mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x), f.y), f.z);
+        }
+        float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * n3d(p); p *= 2.07; a *= 0.5; } return s / 0.9375; }
+        #endif
         void main(){
           vec3 d = normalize(vDir);
           float h = d.y;
@@ -260,12 +276,43 @@ export class Stage {
           vec3 dawnDir = normalize(vec3(-0.55, 0.0, 0.83));
           float dawn = pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), dawnDir), 0.0), 3.0) * exp(-max(h, 0.0) * 4.0);
           col += vec3(0.030, 0.034, 0.070) * dawn;
-          #if DETAIL == 1
-          // 은하수: 하늘을 비스듬히 가로지르는 아주 희미한 띠
-          vec3 bn = normalize(vec3(0.35, 0.55, -0.76));
-          float band = exp(-pow(dot(d, bn) / 0.2, 2.0)) * smoothstep(0.02, 0.4, h);
-          col += vec3(0.011, 0.014, 0.026) * band;
-          #endif
+          // ── 은하수
+          {
+            vec3 BN = ${v3(bn)};
+            vec3 GC = ${v3(gc)};
+            float t = dot(d, BN);
+            float lift = smoothstep(-0.02, 0.32, h);
+            float toCore = dot(normalize(d - BN * t), GC);       // 1: 은하 중심, -1: 반대편
+            float core = pow(max(toCore, 0.0), 6.0);
+            #if DETAIL == 1
+            vec3 q = d * 3.2;
+            float n1 = fbm(q);
+            float n2 = fbm(d * 7.5 + vec3(3.1, 0.0, 1.7));
+            float n3 = fbm(d * 22.0 + vec3(0.0, 5.3, 0.0));
+            float w = 0.13 + 0.07 * n1 + 0.06 * core;
+            float tt = t + (n1 - 0.5) * 0.05;
+            float glow = exp(-pow(tt / w, 2.0));
+            float clump = mix(0.35, 1.35, smoothstep(0.25, 0.75, n2));
+            // 별구름의 자잘한 결
+            float grain = 0.75 + 0.6 * smoothstep(0.45, 0.8, n3);
+            // 가운데를 따라 흐르는 어두운 먼지띠
+            float lane = 1.0 - 0.78 * exp(-pow((tt - (n2 - 0.5) * 0.04) / (0.028 + 0.02 * core), 2.0)) * smoothstep(0.3, 0.65, n1 + 0.2);
+            float b = glow * clump * grain * lane;
+            #else
+            float glow = exp(-pow(t / 0.15, 2.0));
+            float b = glow * (1.0 - 0.6 * exp(-pow(t / 0.03, 2.0)));
+            #endif
+            // 색: 바깥은 푸른빛과 보랏빛, 중심으로 갈수록 따뜻한 복숭아빛
+            vec3 cBlue = vec3(0.050, 0.085, 0.20);
+            vec3 cViolet = vec3(0.115, 0.060, 0.175);
+            vec3 cWarm = vec3(0.30, 0.19, 0.13);
+            float vio = 0.5 + 0.5 * sin(toCore * 3.0 + t * 20.0);
+            vec3 bc = mix(cBlue, cViolet, vio * 0.55);
+            bc = mix(bc, cWarm, core * 0.85);
+            col += bc * b * (0.75 + 1.6 * core) * lift;
+            // 띠 둘레의 넓고 아주 옅은 후광
+            col += vec3(0.010, 0.013, 0.030) * exp(-pow(t / 0.42, 2.0)) * lift;
+          }
           // 지평선 아래는 바닥이 녹아드는 색 그대로
           col = mix(col, uHorizon, smoothstep(0.0, -0.06, h));
           gl_FragColor = vec4(col, 1.0);
@@ -278,15 +325,31 @@ export class Stage {
     this.scene.add(sky);
 
     // 별: 수는 줄이고, 대부분은 아주 희미하게, 몇 개만 또렷하게
-    const n = 900;
+    // 그리고 은하수 띠를 따라 자잘한 별을 더 촘촘하게
+    const nSky = 900;
+    const nBand = 2600;
+    const n = nSky + nBand;
     const pos = new Float32Array(n * 3);
     const info = new Float32Array(n * 2);
+    const gauss = () => Math.sqrt(-2 * Math.log(Math.random() + 1e-9)) * Math.cos(Math.random() * 6.283);
+    const v = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
-      const y = 0.1 + Math.pow(Math.random(), 0.8) * 0.9;
-      const th = Math.random() * Math.PI * 2;
-      const rr = Math.sqrt(1 - y * y);
-      pos.set([Math.cos(th) * rr * 2600, y * 2600, Math.sin(th) * rr * 2600], i * 3);
-      const b = Math.pow(Math.random(), 3.2);
+      let b: number;
+      if (i < nSky) {
+        const y = 0.1 + Math.pow(Math.random(), 0.8) * 0.9;
+        const th = Math.random() * Math.PI * 2;
+        const rr = Math.sqrt(1 - y * y);
+        v.set(Math.cos(th) * rr, y, Math.sin(th) * rr);
+        b = Math.pow(Math.random(), 3.2);
+      } else {
+        // 띠 위의 한 점 + 띠 폭만큼 흩뿌림 (중심 쪽에 더 많이)
+        let a = Math.random() * Math.PI * 2;
+        if (Math.random() < 0.45) a = 0.5 + gauss() * 0.6;
+        v.copy(side).multiplyScalar(Math.cos(a)).addScaledVector(upOnBand, Math.sin(a)).addScaledVector(bn, gauss() * 0.075).normalize();
+        if (v.y < 0.04) { i--; continue; }
+        b = Math.pow(Math.random(), 4.5) * 0.7;
+      }
+      pos.set([v.x * 2600, v.y * 2600, v.z * 2600], i * 3);
       info.set([b, Math.random() * 6.283], i * 2);
     }
     const sg = new THREE.BufferGeometry();
