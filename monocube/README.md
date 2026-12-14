@@ -33,13 +33,24 @@ npm run test:net -- --bots 4 --lag 150 --jitter 40 --secs 20   # 서버 켠 상�
 # 첫 폭주 5초 뒤, 큐블릿(6) → 회전 레이저(4) 순서로 강제, 플레이어 무적
 npx wrangler dev --port 8787 --var DEV_FIRST_RAGE:5 --var DEV_PATTERNS:6,4 --var DEV_GOD:1
 ```
-패턴 번호: 1 내려찍기, 2 조준 광선, 3 타일 폭격, 4 회전 레이저, 5 표면 전류, 6 큐블릿
+패턴 번호: 1 내려찍기, 2 조준 광선, 3 타일 폭격, 4 회전 레이저, 5 표면 전류, 6 큐블릿, 9 격자 폭발(페이즈 2부터), 10 삼중 파동(페이즈 3부터)
 
 큐브가 부서지는 모습을 빨리 보고 싶으면 보스 체력을 확 낮춰요 (큐브 하나 체력이 십여 정도가 돼요).
 `--persist-to`로 새 폴더를 주면 이전에 저장된 보스 상태 없이 새로 시작해요.
 
 ```bash
 npx wrangler dev --port 8787 --persist-to .wrangler/test-state --var SEASON1_HP:300000 --var DEV_GOD:1
+```
+
+페이즈 전환과 시즌 끝(격파 → 보상 → 결과 화면 → 다음 시즌)을 빨리 보려면 `DEV_TOOLS`를 켜고 `/api/dev`로 보스 체력을 조절해요.
+`DEV_TOOLS`가 없으면(배포) 이 주소는 막혀 있어요.
+
+```bash
+npx wrangler dev --port 8787 --persist-to .wrangler/test-state --var DEV_TOOLS:1 --var INTERMISSION_SEC:120 --var DEV_GOD:1
+# 체력을 74%로 → 페이즈 2 전환 연출
+curl -X POST localhost:8787/api/dev -H 'content-type: application/json' -d '{"ratio":0.74}'
+# 꼭대기 가운데 큐브 2개만 남기기 → 쏴서 부수면 격파
+curl -X POST localhost:8787/api/dev -H 'content-type: application/json' -d '{"keep":2}'
 ```
 
 ## 구조

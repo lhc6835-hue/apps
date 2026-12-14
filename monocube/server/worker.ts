@@ -68,6 +68,20 @@ async function api(req: Request, url: URL, env: Env, core: DurableObjectStub<imp
     const st = await core.status();
     return json(await vault.top(st.season, 20));
   }
+  if (path === '/api/season') {
+    // 결과 화면: 지금 시즌이 격파됐으면 지금 시즌, 아니면 바로 전 시즌 (?s= 로 고를 수도 있어요)
+    const st = await core.status();
+    const want = Number(url.searchParams.get('s')) || (st.state === 1 ? st.season : st.season - 1);
+    if (want < 1 || want > st.season) return json({ error: '아직 끝난 시즌이 없어요' }, 404);
+    const rec = want === st.season ? { season: st.season, maxHp: st.maxHp, startedAt: st.startedAt, defeatedAt: st.defeatedAt, killer: st.killer } : await core.record(want);
+    const res = await vault.seasonResult(want, normalizeToken(req.headers.get('x-mc-token')));
+    return json({ ...res, record: rec, current: st.season, state: st.state, nextIn: st.nextIn });
+  }
+  if (path === '/api/dev' && env.DEV_TOOLS && req.method === 'POST') {
+    // 개발용: 체력을 줄이거나 큐브 몇 개만 남겨서 페이즈·격파를 빨리 확인 (배포엔 DEV_TOOLS가 없어요)
+    const b = await req.json<{ ratio?: number; keep?: number }>().catch(() => ({}));
+    return json(await core.devSet(b));
+  }
   const body = req.method === 'POST' ? await req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>) : {};
 
   if (path === '/api/account' && req.method === 'POST') {

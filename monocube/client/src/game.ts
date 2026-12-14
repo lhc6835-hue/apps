@@ -4,7 +4,10 @@ import {
   ACTION,
   BEAM,
   CORE,
+  GRID,
   MINION,
+  PHASE_FX,
+  PULSE,
   RAGE,
   SLAM,
   SURGE,
@@ -17,6 +20,9 @@ import {
   coreOpen,
   dirToLocal,
   dirToWorld,
+  gridLit,
+  gridWave,
+  pulseRingAt,
   rageAmount,
   rainImpacts,
   runningActions,
@@ -27,14 +33,16 @@ import {
   toLocal,
   toWorld,
 } from '../../shared/boss';
-import { BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, faceAxis, faceSign, serverClock } from '../../shared/constants';
+import { ARENA_RADIUS, BOSS_HOVER_Y, BTN, CUBE_HALF, DT, FACE_N, INPUTS_PER_PACKET, INTERP_DELAY, PLAYER, SERVER_TICK_HZ, faceAxis, faceSign, serverClock } from '../../shared/constants';
 import { isWeak, rayBoxes, rayCube } from '../../shared/combat';
 import { Body, VSTATE, cellOf, fromB64, vCenter, vIdx, voxelMaxHp } from '../../shared/body';
 import { type MeleeDef, type RangedDef, meleeDamage, meleeDef, nextComboFor, rangedDamage, rangedDef } from '../../shared/weapons';
 import { type V3, dist3, norm3 } from '../../shared/math';
 import { MODE, type InputCmd, type Phys, type StepEvents, clonePhys, eyeWorld, feetWorld, hookTarget, newPhys, ropeAnchor, step, upWorld } from '../../shared/physics';
 import { MSG, PF, type MinionRec, type RemotePlayer, type ServerEvent, type Snapshot, WEAPON_ID, decodeSnapshot, encodeAttack, encodeInputs, quantizeInput, readMessage } from '../../shared/protocol';
+import { phaseDef, phaseOf } from '../../shared/phase';
 import { sfx } from './audio';
+import type { SeasonBoard } from './season';
 import { Hud } from './hud';
 import { Net } from './net';
 import { Avatars } from './render/avatars';
@@ -179,6 +187,14 @@ export class Game {
   /** 지금 화면에 그린 큐블릿 위치 (내 총알 판정용) */
   private minionDraw: { id: number; p: V3 }[] = [];
   private sweepCueAt = 0;
+  /** 화면에 보이는 페이즈 (전환 연출이 터지는 순간 바뀌어요) */
+  private phaseShown = 0;
+  private phaseSeason = 0;
+  private phaseLagSince = 0;
+  /** 시즌 결과·순위 창 (main 에서 넣어줘요) */
+  board: SeasonBoard | null = null;
+  /** 마지막으로 본 시즌 상태 (-1 = 아직 모름) */
+  private seenState = -1;
   private lastBeamDir: V3 = [0, 0, 1];
   private time = 0;
   private titleT = 0;
@@ -627,6 +643,15 @@ export class Game {
       this.localDmg = this.localDmg.filter((d) => now - d.at < 1.1);
     }
     this.global = g;
+    if (g.maxHp > 1 && g.state !== this.seenState) {
+      const first = this.seenState < 0;
+      this.seenState = g.state;
+      // 격파된 뒤에 들어왔으면 연출 없이 결과부터
+      if (g.state === 1 && first) {
+        this.board?.setIntermission(true);
+        void this.board?.autoResult(g.season);
+      } else if (g.state === 0) this.board?.setIntermission(false);
+    }
     this.hud.setGlobal(this.displayHp(), g.maxHp, g.dps, g.online, g.season, g.state === 1);
 
     // 3) 살았나 죽었나
@@ -788,8 +813,9 @@ export class Game {
         this.pending = [];
         break;
       case 'season':
-        if (m.state === 1) this.hud.warn('모노큐브 격파!', 5000);
-        else this.hud.feed(`시즌 ${m.season} 시작! 체력 ${m.maxHp.toLocaleString()}`);
+        this.seenState = m.state;
+        if (m.state === 1) this.onDefeat(m.season, m.killer ?? null, m.nextIn ?? 0);
+        else this.onNewSeason(m.season, m.maxHp);
         break;
       default:
         break;
@@ -1178,12 +1204,14 @@ export class Game {
 
     // ── 무대, 이펙트, 무기
     st.cubeLight.position.set(...pose.pos);
-    st.cubeLight.color.copy(PALETTE.seam).lerp(PALETTE.hot, Math.max(charge, beamAmt * 0.7, rage * 0.8)).lerp(PALETTE.gold, open ? open.k * 0.7 : 0);
+    st.cubeLight.color.copy(this.boss.U.uSeam.value).lerp(PALETTE.hot, Math.max(charge, beamAmt * 0.7, rage * 0.8)).lerp(PALETTE.gold, open ? open.k * 0.7 : 0);
     st.cubeLight.intensity = (120 + this.boss.pulse * 60 + charge * 400 + beamAmt * 250) * 22;
     st.floorU.uCubePos.value.set(...pose.pos);
     // 큐브가 땅에 가까울수록 바닥 빛 웅덩이가 진해져요
     st.floorU.uCubeGlow.value = (0.6 + this.boss.pulse * 0.4) * Math.min(1.8, 0.55 + 1.25 * (1 - Math.min(1, (pose.pos[1] - CUBE_HALF) / 30)));
-    st.floorU.uWarn.value = warn;
+    st.floorU.uWarn.value = Math.max(warn, this.updatePulse(sn, pose));
+    if (this.updateGrid(sn, pose)) danger = Math.max(danger, 1);
+    this.syncPhase(sn);
     st.update(this.time, dt);
     this.fx.update(vdt, cam, st.floorU.uWaves.value);
     this.avatars.updateTags(cam);
@@ -1313,8 +1341,207 @@ export class Game {
         this.hud.banner('코어 노출!', `열린 면을 때리면 피해 ×${CORE.mul}`, 'gold', 3200);
         this.boss.impact(0.6);
       });
+    } else if (a.kind === ACTION.PHASE) {
+      const n = a.data?.[0] ?? 2;
+      const def = phaseDef(n);
+      fire('start', a.start, () => {
+        sfx.play('slam_charge', { pos: pose.pos, ref: 400, rate: 0.38, vol: 1.3, vary: 0 });
+        this.hud.banner(`PHASE ${n} · ${def.name}`, def.desc, 'gold', 5200);
+        this.trauma = Math.min(1, this.trauma + 0.25);
+      });
+      fire('burst', a.start + PHASE_FX.burst, () => {
+        this.setPhase(n);
+        const col = new THREE.Color(...def.color);
+        this.fx.phaseBurst(pose.pos, col);
+        this.boss.impact(1);
+        this.boss.U.uFlash.value = 1;
+        sfx.slamImpact(dist * 0.6);
+        sfx.play('crit', { vol: 1, rate: 0.5, vary: 0 });
+        this.trauma = Math.min(1, this.trauma + 0.7);
+        this.ca = Math.max(this.ca, 1.3);
+        this.flash = 0.18;
+        this.fovKick = Math.max(this.fovKick, 1.5);
+        haptic(60);
+      });
+    } else if (a.kind === ACTION.GRID) {
+      fire('start', a.start, () => {
+        sfx.play('slam_charge', { pos: pose.pos, ref: 200, rate: 1.1, vol: 0.8, vary: 0 });
+        if (!riding) this.hud.banner('격자 폭발', '빛나는 칸이 터져요. 어두운 칸으로 옮기세요', 'danger', 2600);
+      });
+      for (let n = 0; n < 2; n++) {
+        fire(`boom${n}`, gridWave(a, n).at, () => this.gridBoom(a, n));
+      }
+    } else if (a.kind === ACTION.PULSE) {
+      fire('start', a.start, () => {
+        sfx.slamCharge(pose.pos);
+        if (!riding) this.hud.banner('삼중 파동', '충격파가 세 번 와요. 박자에 맞춰 점프!', 'danger', 2600);
+      });
+      for (let i = 0; i < PULSE.rings; i++) {
+        fire(`ring${i}`, pulseRingAt(a, i), () => {
+          const col = this.boss.U.uSeam.value.clone().lerp(PALETTE.hot, 0.55).multiplyScalar(1.2);
+          this.fx.waves.spawn(pose.pos[0], pose.pos[2], CUBE_HALF, PULSE.speed, PULSE.life, col);
+          this.boss.impact(0.35);
+          this.boss.U.uFlash.value = Math.max(this.boss.U.uFlash.value, 0.6);
+          sfx.play('slam_impact', { vol: Math.max(0.3, 0.9 - dist / 600), rate: 0.95 + i * 0.12, vary: 0 });
+          this.trauma = Math.min(1, this.trauma + Math.max(0.15, 0.4 - dist / 900));
+        });
+      }
     }
     if (this.seenActions.size > 400) this.seenActions.clear();
+  }
+
+  // ─────────────────────────────────────────── 시즌 끝과 시작
+  /** 격파: 마지막 큐브가 터지고, 빛의 구가 경기장을 삼키고, 큰 글씨 → 결과 화면 */
+  private onDefeat(season: number, killer: string | null, nextIn: number) {
+    const pose = bossPose(serverClock(), null);
+    const c: V3 = [pose.pos[0], pose.pos[1], pose.pos[2]];
+    const gold = PALETTE.gold.clone();
+    const white = new THREE.Color(1, 0.97, 0.9);
+    this.board?.setIntermission(true, nextIn);
+    this.hud.hideBanner();
+    this.hud.showDefeat(season, killer);
+    this.fx.phaseBurst(c, gold);
+    this.fx.lightSphere(c, gold.clone().lerp(white, 0.3).multiplyScalar(1.3), 320, 3.2);
+    this.boss.U.uFlash.value = 1;
+    this.boss.impact(1);
+    this.flash = 0.45;
+    this.trauma = 1;
+    this.ca = 2;
+    this.fovKick = Math.max(this.fovKick, 2);
+    sfx.slamImpact(0);
+    sfx.play('crit', { vol: 1.2, rate: 0.45, vary: 0 });
+    haptic(200);
+    // 여운: 빛의 벽이 몇 번 더 퍼지고, 하늘로 불꽃이 솟구쳐요
+    [0.45, 0.95, 1.6].forEach((t, i) =>
+      window.setTimeout(() => {
+        this.fx.waves.spawn(c[0], c[2], 6, 140 - i * 25, 3.4, (i % 2 ? white : gold).clone().multiplyScalar(1.4));
+        this.fx.particles.burst([c[0], c[1], c[2]], 160, 120, gold.clone().multiplyScalar(2.4), { life: 2.2, size: 2.4, spread: [0, 1, 0], cone: 1.6, grav: 14, drag: 0.6 });
+        sfx.play('slam_impact', { vol: 0.8 - i * 0.2, rate: 0.6 + i * 0.1, vary: 0 });
+        this.trauma = Math.min(1, this.trauma + 0.35);
+      }, t * 1000),
+    );
+    this.hud.feed(killer ? `${killer} 님이 마지막 일격으로 모노큐브를 격파했어요!` : '모노큐브 격파!', 'gold');
+    window.setTimeout(() => {
+      if (!this.joined || this.global.state !== 1) return;
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.mouseDown = this.rightDown = false;
+      void this.board?.autoResult(season);
+    }, 7200);
+  }
+
+  /** 새 시즌: 흩어졌던 큐브가 다시 모여들어요 (uDead 1 → 0) */
+  private onNewSeason(season: number, maxHp: number) {
+    this.board?.setIntermission(false);
+    if (this.board?.isOpen) this.board.close();
+    const pose = bossPose(serverClock(), null);
+    sfx.play('slam_charge', { pos: pose.pos, ref: 400, rate: 0.4, vol: 1.2, vary: 0 });
+    this.hud.banner(`SEASON ${season}`, `새 모노큐브가 나타났어요 · 체력 ${maxHp.toLocaleString()}`, 'gold', 5000);
+    window.setTimeout(() => {
+      const p = bossPose(serverClock(), null);
+      this.fx.phaseBurst(p.pos, PALETTE.seam.clone());
+      this.boss.impact(0.8);
+      this.boss.U.uFlash.value = 1;
+      this.trauma = Math.min(1, this.trauma + 0.5);
+      sfx.slamImpact(200);
+    }, 1800);
+  }
+
+  // ─────────────────────────────────────────── 페이즈
+  private setPhase(n: number) {
+    this.phaseShown = n;
+    this.phaseLagSince = 0;
+    const def = phaseDef(n);
+    this.boss.seamTarget.setRGB(...def.color);
+    this.stage.seamTarget.setRGB(...def.color);
+    this.hud.setPhase(n, def.name, def.color);
+  }
+
+  /** 처음 들어오거나 새 시즌이면 바로 맞추고, 그 뒤로는 전환 연출에 맞춰 바꿔요 */
+  private syncPhase(sn: number) {
+    const g = this.global;
+    if (g.maxHp <= 1) return;
+    const real = g.state === 0 ? phaseOf(g.hp, g.maxHp) : Math.max(1, this.phaseShown);
+    if (!this.phaseShown || g.season !== this.phaseSeason) {
+      this.phaseSeason = g.season;
+      this.setPhase(real);
+      return;
+    }
+    if (real > this.phaseShown) {
+      // 전환 연출을 놓쳤으면 (폭주 중이라 늦어지는 등) 조금 기다렸다가 맞춰요
+      const pending = this.actions.some((a) => a.kind === ACTION.PHASE && sn < a.start + PHASE_FX.burst + 1);
+      if (pending) this.phaseLagSince = 0;
+      else if (!this.phaseLagSince) this.phaseLagSince = sn;
+      else if (sn - this.phaseLagSince > 45) this.setPhase(real);
+    } else this.phaseLagSince = 0;
+  }
+
+  /** 격자 폭발 바닥 표시. 내가 터질 칸에 서 있으면 true */
+  private updateGrid(sn: number, pose: Pose): boolean {
+    const U = this.stage.floorU;
+    const list = runningActions(this.actions, sn, ACTION.GRID);
+    const a = list[list.length - 1];
+    if (!a) {
+      U.uGrid.value.w = 0;
+      return false;
+    }
+    const d = a.data ?? [0, 0, 0];
+    U.uGrid.value.set(d[0], d[1], d[2], 1);
+    const k = [0, 0, 0, 0];
+    let danger = false;
+    const f = feetWorld(this.phys, pose);
+    for (let n = 0; n < 2; n++) {
+      const w = gridWave(a, n);
+      if (sn >= w.warnAt && sn < w.at) {
+        k[n * 2] = 0.3 + 0.7 * ((sn - w.warnAt) / GRID.tele);
+        if (this.phys.mode !== MODE.CUBE && f[1] < GRID.height && gridLit(a, n, f[0], f[2])) danger = true;
+      }
+      if (sn >= w.at) k[n * 2 + 1] = Math.max(0, 1 - (sn - w.at) / GRID.boom);
+    }
+    U.uGridK.value.set(k[0], k[1], k[2], k[3]);
+    return danger;
+  }
+
+  /** 터지는 순간: 내 주변 칸에서 불꽃, 소리, 흔들림 */
+  private gridBoom(a: BossAction, n: number) {
+    const cam = this.stage.camera.position;
+    const d = a.data ?? [0, 0, 0];
+    const cx = Math.floor((cam.x - d[0]) / GRID.cell);
+    const cz = Math.floor((cam.z - d[1]) / GRID.cell);
+    const cells: V3[] = [];
+    for (let i = -3; i <= 3; i++) {
+      for (let j = -3; j <= 3; j++) {
+        const x = d[0] + (cx + i + 0.5) * GRID.cell;
+        const z = d[1] + (cz + j + 0.5) * GRID.cell;
+        if (Math.hypot(x, z) > ARENA_RADIUS - 6 || !gridLit(a, n, x, z)) continue;
+        cells.push([x, 0.4, z]);
+      }
+    }
+    this.fx.gridBoom(cells);
+    sfx.play('slam_impact', { vol: 0.7, rate: 1.35, vary: 0 });
+    sfx.play('slam_rubble', { vol: 0.5, rate: 1.2, delay: 0.04 });
+    const ground = this.phys.mode !== MODE.CUBE && cam.y < 40;
+    if (ground) this.trauma = Math.min(1, this.trauma + 0.3);
+  }
+
+  /** 삼중 파동: 고리가 다가오면 "삑", 예고 중엔 큐브 밑 경고 원. 경고 세기를 돌려줘요 */
+  private updatePulse(sn: number, pose: Pose): number {
+    let warn = 0;
+    for (const a of runningActions(this.actions, sn, ACTION.PULSE)) {
+      const el = sn - a.start;
+      if (el < PULSE.tele) warn = Math.max(warn, Math.min(1, el / 0.4));
+      if (this.phys.mode !== MODE.WORLD || this.phys.p[1] > 1.1) continue;
+      const dme = Math.hypot(this.phys.p[0] - pose.pos[0], this.phys.p[2] - pose.pos[2]);
+      for (let i = 0; i < PULSE.rings; i++) {
+        const r = (sn - pulseRingAt(a, i)) * PULSE.speed + CUBE_HALF;
+        const soon = (dme - r) / PULSE.speed;
+        const key = `${a.id}:cue${i}`;
+        if (soon > 0 && soon < 0.32 && !this.seenActions.has(key)) {
+          this.seenActions.add(key);
+          sfx.beep();
+        }
+      }
+    }
+    return warn;
   }
 
   // ─────────────────────────────────────────── 새 패턴 연출

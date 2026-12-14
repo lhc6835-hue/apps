@@ -35,7 +35,7 @@
       <div id="feed"></div>
 
       <div id="me">
-        <div id="shards"><i class="gem"></i><b id="shards-num">0</b><span>파편</span><em id="earn-pop"></em><button id="shop-btn" type="button">상점 <kbd>B</kbd></button><button id="set-btn" type="button">설정</button></div>
+        <div id="shards"><i class="gem"></i><b id="shards-num">0</b><span>파편</span><em id="earn-pop"></em><button id="shop-btn" type="button">상점 <kbd>B</kbd></button><button id="set-btn" type="button">설정</button><button id="rank-btn" type="button">순위</button></div>
         <div class="hp-row"><span class="lbl">HP</span><div id="hp-bar"><i id="hp-fill"></i></div><span id="hp-num">100</span></div>
         <div class="cd-row">
           <div class="cd" id="cd-dash"><i></i><span>대시 <kbd>Shift</kbd></span></div>
@@ -53,7 +53,8 @@
       <div id="paused" class="hidden"><p>화면을 클릭하면 계속해요</p></div>
       <div id="offline" class="hidden"><p><b>다시 연결하는 중…</b><small id="offline-sub">잠깐만 기다려 주세요</small></p><button id="offline-retry" type="button">지금 다시 연결</button></div>
       <div id="net" class="hidden"></div>
-      <div id="defeated" class="hidden"><h1>격파</h1><p>모두의 힘으로 모노큐브를 쓰러뜨렸어요. 다음 시즌을 기다려 주세요.</p></div>
+      <div id="defeated" class="hidden"><small id="defeated-season">SEASON 1</small><h1>격파</h1><p id="defeated-sub">모두의 힘으로 모노큐브를 쓰러뜨렸어요</p></div>
+      <button id="inter-chip" class="hidden" type="button"><span>다음 시즌까지</span><b id="inter-time">--:--:--</b><em>결과 보기</em></button>
     </div>
 
     <!-- 상점 -->
@@ -91,6 +92,14 @@
     </div>
     <div id="fps" class="hidden"></div>
 
+    <!-- 시즌 결과 · 순위 -->
+    <div id="board" class="hidden">
+      <div class="board-win">
+        <button id="board-close" type="button" aria-label="닫기">✕</button>
+        <div id="board-body"></div>
+      </div>
+    </div>
+
     <div id="rotate"><div>📱↻</div><p>화면을 가로로 돌려주세요</p></div>
 
     <!-- 시작 화면 -->
@@ -99,6 +108,7 @@
         <h1>MONOCUBE</h1>
         <p class="sub">모노큐브 · 전 세계가 함께 쓰러뜨리는 단 하나의 큐브</p>
         <div id="title-hp"><span>남은 체력</span><b id="title-hp-num">—</b></div>
+        <div id="title-inter" class="hidden">격파됨 · 다음 시즌까지 <b id="title-inter-time">--:--:--</b> <button id="title-result" type="button">시즌 결과</button></div>
         <form id="join">
           <input id="nick" maxlength="12" placeholder="닉네임" autocomplete="off" />
           <button type="submit">입장</button>
@@ -121,7 +131,7 @@
           <div><kbd>1</kbd><kbd>2</kbd> / 휠 무기 교체</div>
           <div><kbd>F3</kbd> 네트워크 정보</div>
         </div>
-        <div class="opts"><button id="title-settings" type="button">설정 · 그래픽</button></div>
+        <div class="opts"><button id="title-settings" type="button">설정 · 그래픽</button><button id="title-rank" type="button">순위</button></div>
         <p class="credit">효과음·음악: OpenGameArt CC0 에셋</p>
       </div>
     </div>

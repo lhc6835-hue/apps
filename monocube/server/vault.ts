@@ -94,6 +94,26 @@ function cryptoRng(): () => number {
 
 type Row = Record<string, SqlStorageValue>;
 
+/** 시즌 처치 보상 (파편) */
+export const SEASON_REWARD = { first: 3000, top3: 2000, top10: 1200, top50: 600, joined: 300, killer: 1000 };
+export function seasonReward(rank: number): number {
+  if (rank <= 0) return 0;
+  if (rank === 1) return SEASON_REWARD.first;
+  if (rank <= 3) return SEASON_REWARD.top3;
+  if (rank <= 10) return SEASON_REWARD.top10;
+  if (rank <= 50) return SEASON_REWARD.top50;
+  return SEASON_REWARD.joined;
+}
+
+export interface SeasonResult {
+  season: number;
+  players: number;
+  /** 보상을 이미 나눠줬는지 */
+  rewarded: boolean;
+  top: { rank: number; nick: string; damage: number; reward: number; killer: boolean }[];
+  me: { rank: number; damage: number; reward: number; killer: boolean } | null;
+}
+
 export class Vault extends DurableObject<Env> {
   private sql: SqlStorage;
   private createdBy = new Map<string, number[]>();
@@ -129,6 +149,20 @@ export class Vault extends DurableObject<Env> {
         PRIMARY KEY (season, account_id)
       );
       CREATE INDEX IF NOT EXISTS season_rank ON season_damage (season, damage DESC);
+      CREATE TABLE IF NOT EXISTS season_rewards (
+        season INTEGER NOT NULL,
+        account_id TEXT NOT NULL,
+        rank INTEGER NOT NULL,
+        damage INTEGER NOT NULL,
+        reward INTEGER NOT NULL,
+        killer INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (season, account_id)
+      );
+      CREATE TABLE IF NOT EXISTS seasons_done (
+        season INTEGER PRIMARY KEY,
+        ts INTEGER NOT NULL,
+        players INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS pulls (
         n INTEGER PRIMARY KEY AUTOINCREMENT,
         account_id TEXT NOT NULL,
@@ -273,6 +307,55 @@ export class Vault extends DurableObject<Env> {
       }
     });
     return out;
+  }
+
+  /** 시즌 처치 보상: 기여도 순위대로 파편을 나눠줘요. 같은 시즌은 한 번만 */
+  async finishSeason(season: number, killerAcc: string | null): Promise<{ players: number }> {
+    const done = this.sql.exec('SELECT players FROM seasons_done WHERE season = ?', season).toArray()[0];
+    if (done) return { players: Number(done.players) };
+    const rows = this.sql.exec('SELECT account_id, damage FROM season_damage WHERE season = ? AND damage > 0 ORDER BY damage DESC', season).toArray();
+    this.ctx.storage.transactionSync(() => {
+      rows.forEach((r, i) => {
+        const id = String(r.account_id);
+        const killer = id === killerAcc ? 1 : 0;
+        const reward = seasonReward(i + 1) + (killer ? SEASON_REWARD.killer : 0);
+        this.sql.exec('INSERT INTO season_rewards (season, account_id, rank, damage, reward, killer) VALUES (?, ?, ?, ?, ?, ?)', season, id, i + 1, Number(r.damage), reward, killer);
+        this.sql.exec('UPDATE accounts SET shards = shards + ? WHERE id = ?', reward, id);
+      });
+      this.sql.exec('INSERT INTO seasons_done (season, ts, players) VALUES (?, ?, ?)', season, Date.now(), rows.length);
+    });
+    return { players: rows.length };
+  }
+
+  /** 시즌 결과: 상위 10명과 (계정 코드가 있으면) 내 기록 */
+  async seasonResult(season: number, token: string | null): Promise<SeasonResult> {
+    const done = this.sql.exec('SELECT players FROM seasons_done WHERE season = ?', season).toArray()[0];
+    const players = done ? Number(done.players) : Number(this.sql.exec('SELECT COUNT(*) AS n FROM season_damage WHERE season = ? AND damage > 0', season).toArray()[0]?.n ?? 0);
+    const top = this.sql
+      .exec(
+        `SELECT a.nick AS nick, s.damage AS damage, COALESCE(r.reward, 0) AS reward, COALESCE(r.killer, 0) AS killer
+         FROM season_damage s JOIN accounts a ON a.id = s.account_id
+         LEFT JOIN season_rewards r ON r.season = s.season AND r.account_id = s.account_id
+         WHERE s.season = ? AND s.damage > 0 ORDER BY s.damage DESC LIMIT 10`,
+        season,
+      )
+      .toArray()
+      .map((r, i) => ({ rank: i + 1, nick: String(r.nick), damage: Number(r.damage), reward: Number(r.reward), killer: !!Number(r.killer) }));
+    let me: SeasonResult['me'] = null;
+    if (token) {
+      const acc = this.row(await hashToken(token));
+      if (acc) {
+        const id = String(acc.id);
+        const rw = this.sql.exec('SELECT rank, damage, reward, killer FROM season_rewards WHERE season = ? AND account_id = ?', season, id).toArray()[0];
+        if (rw) me = { rank: Number(rw.rank), damage: Number(rw.damage), reward: Number(rw.reward), killer: !!Number(rw.killer) };
+        else {
+          const d = Number(this.sql.exec('SELECT damage FROM season_damage WHERE season = ? AND account_id = ?', season, id).toArray()[0]?.damage ?? 0);
+          const ahead = d > 0 ? Number(this.sql.exec('SELECT COUNT(*) AS n FROM season_damage WHERE season = ? AND damage > ?', season, d).toArray()[0]?.n ?? 0) : 0;
+          me = { rank: d > 0 ? ahead + 1 : 0, damage: d, reward: 0, killer: false };
+        }
+      }
+    }
+    return { season, players, rewarded: !!done, top, me };
   }
 
   /** 시즌 피해 순위 */

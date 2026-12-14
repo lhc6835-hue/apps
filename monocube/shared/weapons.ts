@@ -292,4 +292,6 @@ export const EARN = {
   rageSurvive: 12,
   /** 작은 큐브에 마지막 일격을 넣어 떼어내면 */
   voxelBreak: 2,
+  /** 페이즈 경계를 넘는 순간 경기장에 있으면 */
+  phase: 30,
 };

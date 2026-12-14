@@ -6,6 +6,7 @@ import { Settings } from './settings';
 import { IS_TOUCH } from './touch';
 import { account } from './account';
 import { Shop } from './shop';
+import { SeasonBoard } from './season';
 
 if (IS_TOUCH) document.body.classList.add('touch');
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -18,6 +19,23 @@ const sens = document.getElementById('sens') as HTMLInputElement;
 const err = document.getElementById('join-err')!;
 const btn = document.querySelector('#join button') as HTMLButtonElement;
 const shop = new Shop();
+const board = new SeasonBoard();
+game.board = board;
+board.onClose = () => {
+  if (game.joined && !IS_TOUCH && !game.bot) canvas.requestPointerLock();
+};
+const freeMouse = () => {
+  game.mouseDown = game.rightDown = false;
+  game.keys.clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+};
+for (const id of ['rank-btn', 'title-rank', 'inter-chip', 'title-result']) {
+  document.getElementById(id)!.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    freeMouse();
+  });
+}
+document.getElementById('title-result')!.addEventListener('click', () => void board.showResult());
 const titleShards = document.querySelector('#title-shards b') as HTMLElement;
 
 // ── 계정과 파편
@@ -128,6 +146,7 @@ async function pollStatus() {
       const s = await r.json();
       game.global = { hp: s.hp, maxHp: s.maxHp, dps: s.dps, online: s.online, season: s.season, state: s.state };
       game.hud.setTitleHp(s.hp);
+      board.setIntermission(s.state === 1, s.nextIn);
     }
   } catch {
     /* 서버가 아직 안 떠 있음 */
@@ -218,7 +237,7 @@ const gov = {
       this.wasAlive = game.alive;
       this.quiet = 3;
     }
-    if (!game.joined || !game.alive || settings.open || shop.open || this.quiet > 0) {
+    if (!game.joined || !game.alive || settings.open || shop.open || board.isOpen || this.quiet > 0) {
       if (this.quiet > 0) this.quiet--;
       this.bad = this.good = this.badSum = 0;
       return;

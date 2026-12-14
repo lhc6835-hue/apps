@@ -73,6 +73,8 @@ export class BossView {
   private squash = 0;
   private squashV = 0;
   debris: VoxelDebris;
+  /** 페이즈마다 바뀌는 틈 색 (천천히 따라가요) */
+  seamTarget = PALETTE.seam.clone();
   U = {
     uTime: { value: 0 },
     uPulse: { value: 0 },
@@ -478,7 +480,9 @@ export class BossView {
       const [i, j, k] = vCoords(opts.weak);
       U.uWeak.value.set(i, j, k, 1);
     } else U.uWeak.value.w = 0;
-    U.uHeat.value = Math.max(Math.min(1, Math.max(0, (opts.damage - 0.7) / 0.1)), opts.charge * 0.6, (opts.rage ?? 0) * 0.85);
+    // 체력에 따른 색 변화는 페이즈 색이 맡아요. 여기선 기 모으기와 폭주만
+    U.uHeat.value = Math.max(opts.charge * 0.6, (opts.rage ?? 0) * 0.85);
+    U.uSeam.value.lerp(this.seamTarget, Math.min(1, dt * 2.5));
     for (let k = 0; k < 2; k++) {
       const b = opts.surge?.[k];
       if (b) U.uSurge.value[k].set(b.axis, b.pos, SURGE.halfWidth, 1);
@@ -490,7 +494,7 @@ export class BossView {
     U.uFlash.value *= Math.exp(-dt * 8);
     U.uDead.value += ((opts.dead ? 1 : 0) - U.uDead.value) * Math.min(1, dt * 1.5);
 
-    const seam = PALETTE.seam.clone().lerp(PALETTE.hot, U.uHeat.value);
+    const seam = U.uSeam.value.clone().lerp(PALETTE.hot, U.uHeat.value);
     this.edgeMat.color.copy(seam).multiplyScalar(1.8 + pulse * 0.8 + opts.charge * 2.5);
 
     // 스프링으로 찌그러졌다 돌아오기

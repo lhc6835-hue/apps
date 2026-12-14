@@ -19,4 +19,6 @@ export interface Env {
   DEV_PATTERNS?: string;
   /** 개발용(배포엔 없음): 플레이어가 피해를 받지 않음 */
   DEV_GOD?: string;
+  /** 개발용(배포엔 없음): /api/dev 로 보스 체력 조절 */
+  DEV_TOOLS?: string;
 }

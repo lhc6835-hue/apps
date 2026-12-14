@@ -5,7 +5,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { MAX_PLAYERS_PER_ARENA } from '../shared/constants';
 import type { GlobalState } from '../shared/protocol';
-import { VCOUNT, voxelMaxHp } from '../shared/body';
+import { VCOUNT, VN, vIdx, voxelMaxHp } from '../shared/body';
 import type { Env } from './env';
 
 interface Season {
@@ -15,7 +15,24 @@ interface Season {
   startedAt: number; // ms
   defeatedAt: number | null;
   nextAt: number | null;
+  /** 막타를 친 사람 */
+  killer?: string | null;
+  killerAcc?: string | null;
+  /** 처치 보상을 나눠줬는지 */
+  rewarded?: boolean;
 }
+
+/** 지난 시즌 기록 */
+export interface SeasonRecord {
+  season: number;
+  maxHp: number;
+  startedAt: number;
+  defeatedAt: number;
+  killer: string | null;
+}
+
+/** 격파 뒤 보상을 나눠주기까지 기다리는 시간 (모든 경기장이 남은 피해를 저장할 여유) */
+const REWARD_DELAY_MS = 20_000;
 
 /** 경기장이 받는 답 */
 export interface CoreReply {
@@ -23,6 +40,9 @@ export interface CoreReply {
   /** 몸 상태 판 번호 (시즌마다 바뀜). 다르면 full 을 받아요 */
   epoch: number;
   seq: number;
+  /** 격파됐으면 막타 친 사람과 다음 시즌까지 남은 초 */
+  killer?: string | null;
+  nextIn?: number;
   /** 전체 체력 (처음이거나 판이 바뀌었을 때) */
   full?: Float32Array;
   /** 바뀐 큐브: [번호, 체력] 반복 */
@@ -91,8 +111,42 @@ export class BossCore extends DurableObject<Env> {
     this.dirty = false;
   }
 
+  /** 격파 보상: 순위대로 파편을 나눠주고, 시즌 기록을 남겨요 (한 번만) */
+  private async finishSeason() {
+    const s = this.s;
+    if (!s || s.defeatedAt === null || s.rewarded) return;
+    const vault = this.env.VAULT.get(this.env.VAULT.idFromName('global'));
+    await vault.finishSeason(s.season, s.killerAcc ?? null);
+    s.rewarded = true;
+    const rec: SeasonRecord = { season: s.season, maxHp: s.maxHp, startedAt: s.startedAt, defeatedAt: s.defeatedAt, killer: s.killer ?? null };
+    await this.ctx.storage.put(`hist.${s.season}`, rec);
+    this.dirty = true;
+    await this.save(true);
+  }
+
+  async alarm() {
+    const s = await this.load();
+    try {
+      await this.finishSeason();
+    } catch (e) {
+      console.error('finishSeason failed', e);
+      await this.ctx.storage.setAlarm(Date.now() + 30_000);
+      return;
+    }
+    // 다음 시즌 시작 시각에 한 번 더 깨워서 넘어가게
+    if (s.nextAt && Date.now() < s.nextAt) await this.ctx.storage.setAlarm(s.nextAt + 500);
+    else await this.tickSeason(this.s!);
+  }
+
   private async tickSeason(s: Season) {
     const now = Date.now();
+    if (s.defeatedAt !== null && !s.rewarded && now - s.defeatedAt > REWARD_DELAY_MS) {
+      try {
+        await this.finishSeason();
+      } catch (e) {
+        console.error('finishSeason failed', e);
+      }
+    }
     if (s.defeatedAt !== null && s.nextAt !== null && now >= s.nextAt) {
       // 다음 시즌: 지난 시즌 처치 시간을 보고 체력을 자동 조정 (목표 기간에 맞추기)
       const tookSec = Math.max(60, (s.defeatedAt - s.startedAt) / 1000);
@@ -121,7 +175,7 @@ export class BossCore extends DurableObject<Env> {
    * 경기장 → 코어: 피해 보고 (RPC)
    * hits: [큐브 번호, 피해] 반복 / since·epoch: 그 경기장이 마지막으로 받은 순번과 판 번호
    */
-  async report(arenaId: string, hits: number[], players: number, since: number, epoch: number): Promise<CoreReply> {
+  async report(arenaId: string, hits: number[], players: number, since: number, epoch: number, who: { acc: string; name: string } | null = null): Promise<CoreReply> {
     const s = await this.load();
     await this.tickSeason(s);
     const cur = this.s!;
@@ -151,7 +205,11 @@ export class BossCore extends DurableObject<Env> {
         cur.hp = 0;
         cur.defeatedAt = now;
         cur.nextAt = now + Number(this.env.INTERMISSION_SEC || 86400) * 1000;
+        cur.killer = who?.name ?? null;
+        cur.killerAcc = who?.acc || null;
+        cur.rewarded = false;
         await this.save(true);
+        await this.ctx.storage.setAlarm(now + REWARD_DELAY_MS);
       }
     }
     const el = (now - this.lastDpsAt) / 1000;
@@ -164,6 +222,10 @@ export class BossCore extends DurableObject<Env> {
     await this.save();
 
     const reply: CoreReply = { g: this.globalState(), epoch: cur.season, seq: this.seq };
+    if (cur.defeatedAt !== null) {
+      reply.killer = cur.killer ?? null;
+      reply.nextIn = Math.max(0, ((cur.nextAt ?? now) - now) / 1000);
+    }
     if (epoch !== cur.season || since <= 0) {
       reply.full = this.vhp.slice();
     } else {
@@ -199,10 +261,63 @@ export class BossCore extends DurableObject<Env> {
     return best;
   }
 
-  async status(): Promise<GlobalState & { arenas: number; startedAt: number; nextAt: number | null }> {
+  async status(): Promise<GlobalState & { arenas: number; startedAt: number; defeatedAt: number | null; nextAt: number | null; nextIn: number; killer: string | null }> {
     const s = await this.load();
     await this.tickSeason(s);
     const g = this.globalState();
-    return { ...g, arenas: this.arenas.size, startedAt: this.s!.startedAt, nextAt: this.s!.nextAt };
+    const c = this.s!;
+    const now = Date.now();
+    return {
+      ...g,
+      arenas: this.arenas.size,
+      startedAt: c.startedAt,
+      defeatedAt: c.defeatedAt,
+      nextAt: c.nextAt,
+      nextIn: c.nextAt ? Math.max(0, (c.nextAt - now) / 1000) : 0,
+      killer: c.killer ?? null,
+    };
+  }
+
+  /** 지난 시즌 기록 (없으면 null) */
+  async record(season: number): Promise<SeasonRecord | null> {
+    await this.load();
+    return (await this.ctx.storage.get<SeasonRecord>(`hist.${season}`)) ?? null;
+  }
+
+  /**
+   * 개발용(DEV_TOOLS가 있을 때만 worker가 불러요): 체력을 ratio 비율만 남기거나,
+   * keep 개만 남기고 나머지 큐브를 전부 부숴요. 페이즈와 격파를 빨리 확인하려고 써요.
+   */
+  async devSet(opt: { ratio?: number; keep?: number }): Promise<GlobalState> {
+    const s = await this.load();
+    if (s.defeatedAt !== null) return this.globalState();
+    this.seq++;
+    if (opt.keep !== undefined) {
+      const keep = new Set<number>();
+      const mid = Math.floor(VN / 2);
+      for (let i = 0; keep.size < opt.keep && i < VN; i++) {
+        const ii = mid + (i % 2 ? -1 : 1) * Math.ceil(i / 2);
+        for (let k = mid - 1; k <= mid && keep.size < opt.keep; k++) keep.add(vIdx(ii, VN - 1, k));
+      }
+      this.aliveCount = 0;
+      for (let n = 0; n < VCOUNT; n++) {
+        if (!keep.has(n)) this.vhp[n] = 0;
+        else if (this.vhp[n] > 0) this.aliveCount++;
+        this.changed[n] = this.seq;
+      }
+    } else if (opt.ratio !== undefined) {
+      const r = Math.max(0.0001, Math.min(1, opt.ratio)) / Math.max(1e-9, s.hp / s.maxHp);
+      for (let n = 0; n < VCOUNT; n++) {
+        if (this.vhp[n] <= 0) continue;
+        this.vhp[n] = Math.max(1, this.vhp[n] * r);
+        this.changed[n] = this.seq;
+      }
+    }
+    let sum = 0;
+    for (let n = 0; n < VCOUNT; n++) sum += this.vhp[n];
+    s.hp = Math.max(1, Math.round(sum));
+    this.dirty = true;
+    await this.save(true);
+    return this.globalState();
   }
 }

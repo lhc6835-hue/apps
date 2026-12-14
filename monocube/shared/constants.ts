@@ -100,6 +100,8 @@ export const BOSS_DMG = {
   rain: 28,
   sweep: 22,
   surge: 24,
+  grid: 26,
+  pulse: 20,
 };
 
 export const MAX_PLAYERS_PER_ARENA = 30;

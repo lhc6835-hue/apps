@@ -319,8 +319,8 @@ class Shockwaves {
     this.geo = new THREE.CylinderGeometry(1, 1, 1, 96, 1, true);
     this.geo.translate(0, 0.5, 0);
   }
-  spawn(cx: number, cz: number, r0: number, speed: number, life: number) {
-    const u = { uK: { value: 1 }, uColor: { value: PALETTE.hot.clone().lerp(new THREE.Color(1, 0.85, 0.6), 0.35) } };
+  spawn(cx: number, cz: number, r0: number, speed: number, life: number, color?: THREE.Color) {
+    const u = { uK: { value: 1 }, uColor: { value: color ? color.clone() : PALETTE.hot.clone().lerp(new THREE.Color(1, 0.85, 0.6), 0.35) } };
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -498,6 +498,8 @@ class DamageNumbers {
 }
 
 export class Effects {
+  private spheres: { m: THREE.Mesh; u: { uK: { value: number } }; t: number; life: number; maxR: number }[] = [];
+  private scene: THREE.Scene;
   particles: Particles;
   debris: Debris;
   tracers: Tracers;
@@ -512,6 +514,7 @@ export class Effects {
   }
 
   constructor(scene: THREE.Scene, dmgLayer: HTMLElement) {
+    this.scene = scene;
     this.particles = new Particles(scene);
     this.debris = new Debris(scene);
     this.tracers = new Tracers(scene);
@@ -560,6 +563,56 @@ export class Effects {
     this.debris.spawn(p, [0, 1, 0], boom ? 8 : 6, 12, 0.45);
   }
 
+  /** 페이즈 전환: 큐브에서 새 색의 빛이 사방으로 터지고, 빛의 벽이 경기장 끝까지 퍼져요 */
+  phaseBurst(c: V3, color: THREE.Color) {
+    const hot = color.clone().multiplyScalar(2.6);
+    const white = new THREE.Color(1.4, 1.4, 1.5);
+    this.particles.burst(c, 420, 110, hot, { life: 1.8, size: 2.6, drag: 1.1 });
+    this.particles.burst(c, 160, 60, white, { life: 1.2, size: 1.6, drag: 1.6 });
+    // 큐브 모서리 8곳에서 빛줄기
+    for (let i = 0; i < 8; i++) {
+      const s: V3 = [i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1];
+      const p: V3 = [c[0] + s[0] * CUBE_HALF, c[1] + s[1] * CUBE_HALF, c[2] + s[2] * CUBE_HALF];
+      this.particles.burst(p, 40, 140, hot, { life: 1.4, size: 2.2, spread: s, cone: 0.35, drag: 0.8 });
+    }
+    this.waves.spawn(c[0], c[2], CUBE_HALF, 130, 3.4, color.clone().lerp(white, 0.25));
+  }
+
+  /** 격파: 큐브 자리에서 빛의 구가 부풀어 오르며 경기장을 삼켰다가 사라져요 */
+  lightSphere(c: V3, color: THREE.Color, maxR = 260, life = 2.6) {
+    const u = { uK: { value: 1 }, uColor: { value: color.clone() } };
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: u,
+      vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV;
+        void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: screenFS(/* glsl */ `
+        uniform float uK; uniform vec3 uColor; varying vec3 vN; varying vec3 vV;
+        void main(){
+          // 가운데가 가장 밝고 가장자리로 갈수록 스르르 사라져요 (딱딱한 테두리 없이)
+          float f = abs(dot(normalize(vN), normalize(vV)));
+          float a = (pow(f, 1.6) * 0.75 + pow(f, 8.0) * 0.5) * uK;
+          gl_FragColor = vec4(uColor * a, 1.0);
+        }`),
+    });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), mat);
+    m.position.set(c[0], c[1], c[2]);
+    m.frustumCulled = false;
+    this.scene.add(m);
+    this.spheres.push({ m, u, t: 0, life, maxR });
+  }
+
+  /** 격자 폭발: 터지는 칸마다 바닥에서 불꽃이 솟구쳐요 (가까운 칸만) */
+  gridBoom(cells: V3[]) {
+    const col = PALETTE.hot.clone().lerp(new THREE.Color(1, 0.85, 0.6), 0.4).multiplyScalar(2.4);
+    for (const p of cells) {
+      this.particles.burst(p, 14, 26, col, { life: 0.9, size: 1.3, spread: [0, 1, 0], cone: 1.4, grav: 18, drag: 1.4 });
+    }
+  }
+
   /** 갈고리 일격: 벤 자리에서 금빛 불꽃이 베는 방향으로 쏟아지고, 조각이 흩어져요 */
   strike(p: V3, dir: V3, big = true) {
     const gold = PALETTE.gold.clone().multiplyScalar(2.6);
@@ -595,6 +648,22 @@ export class Effects {
   }
 
   update(dt: number, cam: THREE.Camera, waveOut: THREE.Vector2[]) {
+    if (this.spheres.length) {
+      this.spheres = this.spheres.filter((s) => {
+        s.t += dt;
+        const f = s.t / s.life;
+        if (f >= 1) {
+          this.scene.remove(s.m);
+          s.m.geometry.dispose();
+          (s.m.material as THREE.Material).dispose();
+          return false;
+        }
+        const r = 4 + s.maxR * (1 - Math.pow(1 - f, 3));
+        s.m.scale.setScalar(r);
+        s.u.uK.value = Math.min(1, f * 8) * (1 - f) * (1 - f);
+        return true;
+      });
+    }
     this.particles.update(dt);
     this.debris.update(dt);
     this.tracers.update(dt);

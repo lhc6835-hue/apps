@@ -9,6 +9,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ARENA_RADIUS, BOSS_SCALE, CUBE_HALF } from '../../../shared/constants';
 import { BOXES } from '../../../shared/map';
+import { GRID } from '../../../shared/boss';
 import type { Gfx } from '../gfx';
 import { screenFS } from './out';
 
@@ -87,10 +88,15 @@ export class Stage {
     uCubeGlow: { value: 1 },
     uWaves: { value: [new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2()] },
     uWarn: { value: 0 },
+    /** 격자 폭발: (x 기준, z 기준, 먼저 터지는 쪽, 켜짐) / (경고0, 폭발0, 경고1, 폭발1) */
+    uGrid: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uGridK: { value: new THREE.Vector4(0, 0, 0, 0) },
     uSeam: { value: PALETTE.seam.clone() },
     uHot: { value: PALETTE.hot.clone() },
     uHorizon: { value: PALETTE.horizon.clone() },
   };
+  /** 페이즈 색: 경기장 빛도 천천히 따라가요 */
+  seamTarget = PALETTE.seam.clone();
   private skyU = { uTime: { value: 0 }, uHorizon: { value: PALETTE.horizon.clone() }, uPx: { value: 1 } };
   private dust!: THREE.Points;
   private backdrop = new THREE.Group();
@@ -407,6 +413,7 @@ export class Stage {
           varying vec3 vWPos;
           uniform float uTime, uCubeGlow, uWarn;
           uniform vec3 uCubePos, uSeam, uHot, uHorizon;
+          uniform vec4 uGrid, uGridK;
           uniform vec2 uWaves[3];
           float lineAA(float v, float w){ return 1.0 - min(abs(v) / (fwidth(v) * w + 1e-4), 1.0); }
           float gridLine(vec2 p, float s){ vec2 q = p / s; vec2 g = abs(fract(q - 0.5) - 0.5) / fwidth(q); return 1.0 - min(min(g.x, g.y), 1.0); }`,
@@ -431,6 +438,19 @@ export class Stage {
             // 내려찍기 경고: 큐브 아래 붉은 원
             em += uHot * uWarn * smoothstep(${(CUBE_HALF * 1.2 + 4).toFixed(1)}, ${(CUBE_HALF * 1.2).toFixed(1)}, dc) * (0.6 + 0.4 * sin(uTime * 20.0)) * 1.5;
             em += uHot * uWarn * smoothstep(3.0, 0.0, abs(dc - ${(CUBE_HALF * 1.2 + 2).toFixed(1)})) * 2.0;
+            // 격자 폭발: 체스판 한쪽 칸이 깜빡이며 달아오르다 터지고, 이어서 반대쪽 칸
+            if (uGrid.w > 0.5 && r < ${R}) {
+              vec2 q = (p - uGrid.xy) / ${GRID.cell.toFixed(1)};
+              vec2 c = floor(q);
+              float first = 1.0 - abs(mod(c.x + c.y, 2.0) - uGrid.z);
+              vec2 fq = abs(fract(q) - 0.5);
+              float rim = smoothstep(0.43, 0.5, max(fq.x, fq.y));
+              float inner = smoothstep(0.5, 0.0, max(fq.x, fq.y));
+              vec2 wk = mix(uGridK.zw, uGridK.xy, first);
+              float blink = 0.55 + 0.45 * sin(uTime * (10.0 + wk.x * 26.0));
+              em += uHot * wk.x * (0.07 + rim * 1.1 + inner * 0.05) * blink;
+              em += mix(uHot, vec3(1.0, 0.85, 0.65), 0.45) * wk.y * (0.9 + rim * 2.5);
+            }
             // 충격파가 바닥을 훑고 지나감
             for (int i = 0; i < 3; i++) {
               float w = uWaves[i].y;
@@ -557,6 +577,7 @@ export class Stage {
   update(time: number, dt: number) {
     this.skyU.uTime.value = time;
     this.floorU.uTime.value = time;
+    this.floorU.uSeam.value.lerp(this.seamTarget, Math.min(1, dt * 2.5));
     this.dust.rotation.y += dt * 0.006;
     this.dust.position.y = Math.sin(time * 0.1) * 1.5;
     // 하늘과 별은 카메라를 따라다녀요 (먼 배경이 걸어가도 다가오지 않게)

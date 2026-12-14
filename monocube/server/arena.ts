@@ -10,7 +10,10 @@ import {
   BEAM,
   CORE,
   CORE_TOTAL,
+  GRID,
   MINION,
+  PHASE_FX,
+  PULSE,
   RAGE,
   RAIN,
   SLAM,
@@ -24,6 +27,9 @@ import {
   bossPose,
   coreOpen,
   dirToWorld,
+  gridLit,
+  gridWave,
+  pulseRingAt,
   rageAmount,
   rainImpacts,
   runningActions,
@@ -48,6 +54,7 @@ import { Minions, type Minion, type Target } from './minions';
 import { isWeak, rayBoxes, rayCube } from '../shared/combat';
 import { Body, VCOUNT, VN, VS, VSTATE, cellOf, toB64, vCenter, vIdx, voxelMaxHp } from '../shared/body';
 import type { CoreReply } from './core';
+import { phaseDef, phaseOf, patternUnlocked } from '../shared/phase';
 import {
   EARN,
   type MeleeDef,
@@ -191,6 +198,12 @@ export class Arena extends DurableObject<Env> {
   private lastEarnNotice = 0;
   private lastSave = 0;
   private rageRewarded = new Set<number>();
+  /** 지금 페이즈 (1~4). 체력 비율로 정해져요 */
+  private phase = 0;
+  /** 아직 연출을 못 보여준 새 페이즈 */
+  private pendingPhase = 0;
+  /** 이번 보고 사이에 마지막으로 보스를 때린 사람 (막타 기록용) */
+  private lastHitter: { acc: string; name: string } | null = null;
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -472,6 +485,7 @@ export class Arena extends DurableObject<Env> {
     for (const [idx, raw] of per) dmg += this.hurtVoxel(p, idx, raw);
     if (dmg <= 0) return;
     p.damageDealt += dmg;
+    this.lastHitter = { acc: p.account?.id ?? '', name: p.name };
     this.hits.push({ by: p.id, local, dmg: Math.round(dmg), crit, melee });
     this.addEarn(p, dmg / EARN.perDamage, dmg);
     // 코어 노출 보너스: 열린 면을 한 번이라도 때리면
@@ -725,21 +739,45 @@ export class Arena extends DurableObject<Env> {
     this.pend = new Map();
     const hits: number[] = [];
     for (const [idx, d] of sent) hits.push(idx, d);
+    const who = this.lastHitter;
+    this.lastHitter = null;
     try {
       const core = this.env.CORE.get(this.env.CORE.idFromName('global'));
       const prevSeason = this.global.season;
       const prevState = this.global.state;
-      const rep = (await core.report(this.arenaId, hits, this.players.size, this.coreSeq, this.coreEpoch)) as CoreReply;
+      const rep = (await core.report(this.arenaId, hits, this.players.size, this.coreSeq, this.coreEpoch, who)) as CoreReply;
       this.global = rep.g;
       this.applyCore(rep);
+      this.trackPhase(prevSeason);
       if (this.global.season !== prevSeason || this.global.state !== prevState) {
-        this.broadcast({ type: 'season', season: this.global.season, maxHp: this.global.maxHp, state: this.global.state });
+        if (this.global.state === 1) {
+          // 격파! 이 경기장에서 쌓인 피해·파편을 바로 저장해서 순위에 빠짐없이 들어가게
+          void this.saveEarnings([...this.players.values()]);
+          this.minions.clear();
+          this.broadcast({ type: 'minionClear' });
+        }
+        this.broadcast({ type: 'season', season: this.global.season, maxHp: this.global.maxHp, state: this.global.state, killer: rep.killer ?? null, nextIn: rep.nextIn ?? 0 });
       }
     } catch (e) {
       for (const [idx, d] of sent) this.pend.set(idx, (this.pend.get(idx) ?? 0) + d);
       console.error('report failed', e);
     } finally {
       this.reporting = false;
+    }
+  }
+
+  /** 체력이 페이즈 경계를 넘으면 전환 연출을 예약해요 */
+  private trackPhase(prevSeason: number) {
+    const n = this.global.state === 0 ? phaseOf(this.global.hp, this.global.maxHp) : this.phase || 1;
+    if (!this.phase || this.global.season !== prevSeason) {
+      // 처음 받았거나 새 시즌: 연출 없이 바로 맞춰요
+      this.phase = n;
+      this.pendingPhase = 0;
+      return;
+    }
+    if (n > this.phase) {
+      this.phase = n;
+      this.pendingPhase = n;
     }
   }
 
@@ -799,7 +837,7 @@ export class Arena extends DurableObject<Env> {
     this.actions.push(a);
     if (this.actions.length > 40) this.actions.shift();
     this.broadcast({ type: 'action', a });
-    if (kind !== ACTION.RAGE && kind !== ACTION.CORE) this.lastKind = kind;
+    if (kind !== ACTION.RAGE && kind !== ACTION.CORE && kind !== ACTION.PHASE) this.lastKind = kind;
     return a;
   }
 
@@ -830,11 +868,22 @@ export class Arena extends DurableObject<Env> {
       }
       return;
     }
+    const ph = phaseDef(this.phase);
+    // 페이즈 전환: 떠올라 돌며 색이 바뀌어요. 폭주·코어 노출 중이 아닐 때
+    if (this.pendingPhase && !raging && !this.coreAt && !poseBusy(now + 0.5) && !poseBusy(now + 0.5 + PHASE_FX.total)) {
+      const n = this.pendingPhase;
+      this.pendingPhase = 0;
+      const a = this.pushAction(ACTION.PHASE, now + 0.5, [n]);
+      for (const p of this.players.values()) this.addEarn(p, EARN.phase, 0, `페이즈 ${n} 돌파`);
+      this.nextActionAt = a.start + PHASE_FX.total + 1.5;
+      this.nextRageAt = Math.max(this.nextRageAt, this.nextActionAt + 20);
+      return;
+    }
     // 폭주 시작
     if (!raging && !this.coreAt && now >= this.nextRageAt && !poseBusy(now + 0.5)) {
       const a = this.pushAction(ACTION.RAGE, now + 0.5);
       this.coreAt = a.start + RAGE.total + 0.3;
-      this.nextRageAt = this.coreAt + CORE_TOTAL + ARENA_PATTERN.rageEvery + Math.random() * 60;
+      this.nextRageAt = this.coreAt + CORE_TOTAL + (ARENA_PATTERN.rageEvery + Math.random() * 60) * ph.rageMul;
       this.nextActionAt = a.start + 1.6;
       return;
     }
@@ -852,6 +901,8 @@ export class Arena extends DurableObject<Env> {
       if (poseFree) opts.push([ACTION.SLAM, 1.4], [ACTION.BEAM, 1.5]);
       if (!running(ACTION.SWEEP)) opts.push([ACTION.SWEEP, 1.4]);
       if (!running(ACTION.RAIN) || raging) opts.push([ACTION.RAIN, 1.8]);
+      if (patternUnlocked(ACTION.GRID, this.phase) && !running(ACTION.GRID)) opts.push([ACTION.GRID, 1.5]);
+      if (patternUnlocked(ACTION.PULSE, this.phase) && !running(ACTION.PULSE)) opts.push([ACTION.PULSE, 1.4]);
     }
     if (riders.length) {
       if (!running(ACTION.SURGE)) opts.push([ACTION.SURGE, 1.2 + (riders.length / alive.length) * 3]);
@@ -882,38 +933,46 @@ export class Arena extends DurableObject<Env> {
       }
     }
 
-    let a: BossAction;
+    const a = this.startPattern(kind, start, ground, alive, raging);
+    // 페이즈가 깊어지면 다른 패턴이 하나 더 겹쳐서 나와요 (자세 패턴은 빼고)
+    if (ph.double > 0 && Math.random() < ph.double) {
+      const extra = opts.filter((o) => o[0] !== kind && o[0] !== ACTION.SLAM && o[0] !== ACTION.BEAM);
+      if (extra.length) {
+        const k2 = extra[Math.floor(Math.random() * extra.length)][0];
+        this.startPattern(k2, start + 0.9, ground, alive, raging);
+      }
+    }
+    const gap = (2.2 + Math.random() * 2.8) * ph.gapMul;
+    this.nextActionAt = raging ? now + (1.3 + Math.random() * 1.5) * ph.gapMul : a.start + actionDuration(a) + gap;
+  }
+
+  private startPattern(kind: number, start: number, ground: SP[], alive: SP[], raging: boolean): BossAction {
     switch (kind) {
       case ACTION.BEAM:
-        a = this.pushAction(kind, start, undefined, ground[Math.floor(Math.random() * ground.length)].id);
-        break;
+        return this.pushAction(kind, start, undefined, ground[Math.floor(Math.random() * ground.length)].id);
       case ACTION.RAIN:
-        a = this.pushAction(kind, start, this.rainData(ground, raging));
-        break;
+        return this.pushAction(kind, start, this.rainData(ground, raging));
       case ACTION.SWEEP:
-        a = this.pushAction(kind, start, [Math.random() * Math.PI * 2, Math.random() < 0.5 ? 1 : -1]);
-        break;
+        return this.pushAction(kind, start, [Math.random() * Math.PI * 2, Math.random() < 0.5 ? 1 : -1]);
       case ACTION.SURGE: {
         const ax1 = Math.floor(Math.random() * 3);
         const ax2 = (ax1 + 1 + Math.floor(Math.random() * 2)) % 3;
-        a = this.pushAction(kind, start, [ax1, Math.random() < 0.5 ? 1 : -1, ax2, Math.random() < 0.5 ? 1 : -1]);
-        break;
+        return this.pushAction(kind, start, [ax1, Math.random() < 0.5 ? 1 : -1, ax2, Math.random() < 0.5 ? 1 : -1]);
       }
       case ACTION.SWARM:
-        a = this.pushAction(kind, start, this.swarmData(alive.length, raging));
-        break;
+        return this.pushAction(kind, start, this.swarmData(alive.length, raging));
       case ACTION.SLAM:
         // 아래쪽이 부서져 나갔으면 그만큼 더 내려와서 땅에 닿게
-        a = this.pushAction(kind, start, [+(-this.body.lowestY()).toFixed(3)]);
-        break;
+        return this.pushAction(kind, start, [+(-this.body.lowestY()).toFixed(3)]);
+      case ACTION.GRID:
+        return this.pushAction(kind, start, [+(Math.random() * GRID.cell).toFixed(2), +(Math.random() * GRID.cell).toFixed(2), Math.random() < 0.5 ? 0 : 1]);
       default:
-        a = this.pushAction(kind, start);
+        return this.pushAction(kind, start);
     }
-    this.nextActionAt = raging ? now + 1.3 + Math.random() * 1.5 : a.start + actionDuration(a) + 2.2 + Math.random() * 2.8;
   }
 
   private rainData(ground: SP[], raging: boolean): number[] {
-    const n = raging ? RAIN.count + 6 : RAIN.count;
+    const n = (raging ? RAIN.count + 6 : RAIN.count) + phaseDef(this.phase).rainExtra;
     const out: number[] = [];
     const pose = bossPose(serverClock(), activeAction(this.actions, serverClock()));
     for (let i = 0; i < n; i++) {
@@ -943,7 +1002,7 @@ export class Arena extends DurableObject<Env> {
 
   /** 큐블릿이 만들어져 나올 자리: 겉으로 드러난 큐브들 (아랫면 쪽 제외). 몸은 그대로예요 */
   private swarmData(people: number, raging: boolean): number[] {
-    const n = Math.min(MINION.max - this.minions.count, 4 + Math.min(6, people) + (raging ? 3 : 0));
+    const n = Math.min(MINION.max - this.minions.count, 4 + Math.min(6, people) + (raging ? 3 : 0) + phaseDef(this.phase).swarmExtra);
     const pick = new Set<number>();
     for (let i = 0; i < n * 2 && pick.size < n; i++) {
       const idx = this.randomSurfaceVoxel(1, pick);
@@ -1043,6 +1102,36 @@ export class Arena extends DurableObject<Env> {
             if (Math.abs(p.phys.p[b.axis] - b.pos) > SURGE.halfWidth) continue;
             if (!this.hitOnce(`su${a.id}:${b.idx}:${p.id}`, now, 99)) continue;
             this.damagePlayer(p, BOSS_DMG.surge, '표면 전류', toWorld(pose, p.phys.p));
+          }
+        }
+      } else if (a.kind === ACTION.GRID) {
+        for (let n = 0; n < 2; n++) {
+          const at = gridWave(a, n).at;
+          if (at <= prev || at > now) continue;
+          for (const p of this.players.values()) {
+            if (!p.alive || p.phys.mode === MODE.CUBE) continue;
+            const f = feetWorld(p.phys, pose);
+            if (f[1] > GRID.height || Math.hypot(f[0], f[2]) > ARENA_RADIUS) continue;
+            if (!gridLit(a, n, f[0], f[2])) continue;
+            p.phys.v = [p.phys.v[0] * 0.4, 11, p.phys.v[2] * 0.4];
+            p.phys.ground = false;
+            this.damagePlayer(p, BOSS_DMG.grid, '격자 폭발', [f[0], 0.5, f[2]]);
+          }
+        }
+      } else if (a.kind === ACTION.PULSE) {
+        for (let i = 0; i < PULSE.rings; i++) {
+          const el = now - pulseRingAt(a, i);
+          if (el < 0 || el > PULSE.life) continue;
+          const r = el * PULSE.speed + CUBE_HALF;
+          const pr = Math.max(0, el - (now - prev) - TICK * 0.5) * PULSE.speed + CUBE_HALF;
+          for (const p of this.players.values()) {
+            if (!p.alive || p.phys.mode !== MODE.WORLD) continue;
+            if (p.phys.p[1] > 1.1) continue; // 점프하면 넘어요
+            const d = Math.hypot(p.phys.p[0] - pose.pos[0], p.phys.p[2] - pose.pos[2]);
+            if (d < pr - PULSE.width || d > r + PULSE.width) continue;
+            if (!this.hitOnce(`pu${a.id}:${i}:${p.id}`, now, 99)) continue;
+            this.knock(p, [pose.pos[0], 0, pose.pos[2]], 11, 7);
+            this.damagePlayer(p, BOSS_DMG.pulse, '삼중 파동', [pose.pos[0], 0, pose.pos[2]]);
           }
         }
       } else if (a.kind === ACTION.SWARM) {
@@ -1202,6 +1291,7 @@ export class Arena extends DurableObject<Env> {
   private damagePlayer(p: SP, amount: number, src: string, from: V3 | null) {
     if (!p.alive) return;
     if (this.env.DEV_GOD) return; // 개발용 화면 확인 (배포엔 없음)
+    amount = Math.round(amount * phaseDef(this.phase).dmgMul);
     p.hp = Math.max(0, p.hp - amount);
     this.sendJson(p, { type: 'hurt', amount, src, from });
     if (p.hp <= 0) {

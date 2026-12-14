@@ -24,21 +24,26 @@ export interface PhaseDef {
   unlock: number[];
   /** 전환 때 보여줄 설명 */
   desc: string;
+  /** 큐브 틈과 경기장 빛 색 (선형 RGB) */
+  color: [number, number, number];
 }
 
 export const PHASES: PhaseDef[] = [
-  { n: 1, name: '정적', at: 1, gapMul: 1, dmgMul: 1, rageMul: 1, rainExtra: 0, swarmExtra: 0, double: 0, unlock: [], desc: '' },
+  { n: 1, name: '정적', at: 1, gapMul: 1, dmgMul: 1, rageMul: 1, rainExtra: 0, swarmExtra: 0, double: 0, unlock: [], desc: '', color: [0.55, 0.85, 1.0] },
   {
     n: 2, name: '공명', at: 0.75, gapMul: 0.85, dmgMul: 1.1, rageMul: 0.9, rainExtra: 3, swarmExtra: 1, double: 0, unlock: [ACTION.GRID],
     desc: '새 패턴 「격자 폭발」: 바닥 칸이 번갈아 폭발해요. 빛나는 칸에서 벗어나세요',
+    color: [0.66, 0.5, 1.0],
   },
   {
     n: 3, name: '붕괴', at: 0.5, gapMul: 0.72, dmgMul: 1.2, rageMul: 0.8, rainExtra: 5, swarmExtra: 2, double: 0.15, unlock: [ACTION.PULSE],
     desc: '새 패턴 「삼중 파동」: 충격파가 세 번 연달아 퍼져요. 박자에 맞춰 점프',
+    color: [1.0, 0.62, 0.24],
   },
   {
     n: 4, name: '특이점', at: 0.25, gapMul: 0.6, dmgMul: 1.3, rageMul: 0.65, rainExtra: 7, swarmExtra: 3, double: 0.4, unlock: [],
     desc: '패턴이 둘씩 겹쳐서 나와요. 마지막까지 버텨내세요',
+    color: [1.0, 0.3, 0.52],
   },
 ];
 

@@ -373,7 +373,8 @@ export type ServerEvent =
   | { type: 'feed'; text: string; kind: string }
   | { type: 'respawn' }
   | { type: 'pong'; c: number; s: number }
-  | { type: 'season'; season: number; maxHp: number; state: number }
+  | { type: 'season'; season: number; maxHp: number; state: number; killer?: string | null; nextIn?: number }
+  | { type: 'minionClear' }
   /** 큐블릿이 죽음 (by: 처치한 사람, 0이면 스스로 터짐 / boom: 사람 근처에서 자폭) */
   | { type: 'minionDie'; id: number; p: V3; by: number; boom: boolean }
   /** 갈고리 일격: 플레이어 id, 벤 큐블릿, 자리, 근접 무기 모양 */

@@ -99,10 +99,33 @@ export class Hud {
     this.targetHp = hp;
     this.maxHp = maxHp || 1;
     if (this.shownHp < 0) this.shownHp = hp;
-    put(this.el.season, 'text', `SEASON ${season}`);
+    put(this.el.season, 'text', `SEASON ${season}${this.phaseLabel}`);
     put(this.el.dps, 'text', commas(Math.round(dps)));
     put(this.el.online, 'text', commas(online));
-    this.el.defeated.classList.toggle('hidden', !defeated);
+    void defeated; // 격파 화면은 showDefeat 가 잠깐만 띄워요
+  }
+
+  private defeatTimer = 0;
+  /** 격파 순간 큰 글씨: 시즌, 막타 친 사람 */
+  showDefeat(season: number, killer: string | null, ms = 6500) {
+    const el = this.el.defeated;
+    document.getElementById('defeated-season')!.textContent = `SEASON ${season}`;
+    const sub = document.getElementById('defeated-sub')!;
+    sub.textContent = '';
+    if (killer) {
+      sub.append('막타 ');
+      const b = document.createElement('b');
+      b.textContent = killer;
+      sub.append(b);
+      sub.append(' · 모두의 힘으로 모노큐브를 쓰러뜨렸어요');
+    } else sub.textContent = '모두의 힘으로 모노큐브를 쓰러뜨렸어요';
+    el.classList.remove('hidden');
+    requestAnimationFrame(() => el.classList.add('show'));
+    clearTimeout(this.defeatTimer);
+    this.defeatTimer = window.setTimeout(() => {
+      el.classList.remove('show');
+      this.defeatTimer = window.setTimeout(() => el.classList.add('hidden'), 900);
+    }, ms);
   }
 
   setTitleHp(hp: number) {
@@ -213,6 +236,11 @@ export class Hud {
 
   private bannerTimer: ReturnType<typeof setTimeout> | null = null;
   /** 패턴 이름을 화면 위쪽에 크게 (kind: danger 붉은색, gold 보상, info 파란색) */
+  hideBanner() {
+    if (this.bannerTimer) clearTimeout(this.bannerTimer);
+    document.getElementById('banner')!.classList.remove('on');
+  }
+
   banner(title: string, sub: string, kind: 'danger' | 'gold' | 'info' = 'danger', ms = 2400) {
     const el = document.getElementById('banner')!;
     el.querySelector('h3')!.textContent = title;
@@ -224,6 +252,22 @@ export class Hud {
   }
 
   private rageOn = false;
+  private phaseLabel = '';
+  /** 페이즈: 시즌 옆에 이름, 체력 막대 눈금과 글자 빛이 페이즈 색으로 */
+  setPhase(n: number, name: string, color: [number, number, number]) {
+    this.phaseLabel = ` · P${n} ${name}`;
+    const css = `rgb(${color.map((c) => Math.round(Math.pow(Math.min(1, c), 1 / 2.2) * 255)).join(',')})`;
+    const boss = document.getElementById('boss')!;
+    boss.style.setProperty('--phase', css);
+    boss.dataset.phase = String(n);
+    const marks = boss.querySelectorAll<HTMLElement>('#boss-bar b');
+    // 눈금은 75%, 50%, 25% 순서가 아니라 왼쪽부터 25, 50, 75 → 지난 경계만 빛나요
+    marks.forEach((b) => {
+      const at = parseFloat(b.style.left) / 100;
+      b.classList.toggle('done', n >= 2 && at >= [1, 0.75, 0.5, 0.25][n - 1]);
+    });
+  }
+
   setRage(k: number) {
     const on = k > 0.02;
     if (on === this.rageOn) return;
