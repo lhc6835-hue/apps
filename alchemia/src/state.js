@@ -14,12 +14,14 @@ export function fresh() {
 export let S = fresh();
 export function setState(s) { S = s; }
 
-export function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
-export function hasSave() { return !!localStorage.getItem(KEY); }
-export function load() { const s = localStorage.getItem(KEY); if (s) S = { ...fresh(), ...JSON.parse(s) }; return S; }
-export function checkpoint() { localStorage.setItem(CKEY, JSON.stringify(S)); }
-export function loadCheckpoint() { const s = localStorage.getItem(CKEY); S = s ? { ...fresh(), ...JSON.parse(s) } : fresh(); save(); return S; }
-export function wipe() { localStorage.removeItem(KEY); localStorage.removeItem(CKEY); S = fresh(); }
+// storage can be missing or refuse (private mode, sandboxed frames): the game still runs, it just forgets
+const LS = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, del: (k) => { try { localStorage.removeItem(k); } catch {} } };
+export function save() { LS.set(KEY, JSON.stringify(S)); }
+export function hasSave() { return !!LS.get(KEY); }
+export function load() { const s = LS.get(KEY); if (s) S = { ...fresh(), ...JSON.parse(s) }; return S; }
+export function checkpoint() { LS.set(CKEY, JSON.stringify(S)); }
+export function loadCheckpoint() { const s = LS.get(CKEY); S = s ? { ...fresh(), ...JSON.parse(s) } : fresh(); save(); return S; }
+export function wipe() { LS.del(KEY); LS.del(CKEY); S = fresh(); }
 
 export const has = (u) => S.ups.includes(u);
 export const count = (id) => (ITEMS[id]?.free ? Infinity : S.inv[id] ?? 0);

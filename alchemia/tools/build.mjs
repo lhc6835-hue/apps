@@ -24,7 +24,7 @@ const after = ["Galmuri11", "Galmuri9", "Galmuri11-Bold"].reduce((a, f) => a + f
 
 const subset = { name: "subset-fonts", setup(b) { b.onResolve({ filter: /\.woff2$/ }, (a) => ({ path: path.resolve(tmp, path.basename(a.path)) })); } };
 const r = await build({ entryPoints: ["src/main.js"], bundle: true, write: false, format: "iife", loader: { ".woff2": "dataurl" }, minify: true, plugins: [subset], legalComments: "none" });
-const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a080a"><title>ALCHEMIA</title></head><body><script>${r.outputFiles[0].text}</script></body></html>`;
+const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a080a"><title>ALCHEMIA</title><meta name="claude:search" content="ALCHEMIA는 픽셀아트 연금술 공방 경영 게임이다. 채집터에서 재료를 직접 모으고, 절구와 증류기와 가마솥으로 섞어 112종의 물질과 물약을 만들어 손님의 의뢰를 해결한다. 잿빛 하늘 아래 어두운 공방, 중세풍 음악과 실제 녹음 효과음이 어우러진 포션 크래프팅 게임이다."></head><body><script>${r.outputFiles[0].text}</script></body></html>`;
 fs.writeFileSync(out + "/index.html", html);
 for (const f of fs.readdirSync("assets/audio")) fs.copyFileSync("assets/audio/" + f, out + "/audio/" + f);
 fs.copyFileSync("CREDITS.txt", out + "/CREDITS.txt");

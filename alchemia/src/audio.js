@@ -5,14 +5,15 @@ const SFX = ["click", "tab", "pick", "plop", "stir", "grind", "distill", "fire",
 const MUSIC = { title: 0.8, work: 0.7, market: 0.7, gather: 0.75, gather_dark: 0.8, evening: 0.8, ending: 0.8, clear_j: 0.9, fail_j: 0.9 };
 const BASE = "audio/";
 
-const pref = JSON.parse(localStorage.getItem("alchemia.audio") || '{"music":true,"sfx":true}');
+let pref = { music: true, sfx: true };
+try { pref = { ...pref, ...JSON.parse(localStorage.getItem("alchemia.audio") || "{}") }; } catch {}
 let ac = null, sfxGain, musicGain, buffers = {}, tracks = {}, current = null, ambient = null, duck = 1;
 
 export const audio = {
   on(k) { return pref[k]; },
   toggle(k) {
     pref[k] = !pref[k];
-    localStorage.setItem("alchemia.audio", JSON.stringify(pref));
+    try { localStorage.setItem("alchemia.audio", JSON.stringify(pref)); } catch {}
     if (!ac) return;
     const now = ac.currentTime;
     if (k === "music") musicGain.gain.setTargetAtTime(pref.music ? 1 : 0, now, 0.1);
