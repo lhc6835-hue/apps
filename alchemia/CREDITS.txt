@@ -1,0 +1,38 @@
+ALCHEMIA — CREDITS
+
+모든 소리는 OpenGameArt.org 페이지에서 라이선스(CC0 1.0 퍼블릭 도메인)를 직접 확인한 뒤 사용했습니다.
+길이를 자르고 음량을 맞춘 뒤 mp3로 다시 인코딩했습니다(효과음 64kbps 모노, 음악 80kbps).
+
+[음악]
+- Magic Town — controllerhead (CC0)
+  https://opengameart.org/content/magic-town                  → title.mp3 (타이틀)
+- Cozy Puzzle In-Game 1 — MintoDog (CC0)
+  https://opengameart.org/content/cozy-puzzle-in-game-1       → gather.mp3 (채집)
+- Cozy Puzzle In-Game 2 — MintoDog (CC0)
+  https://opengameart.org/content/cozy-puzzle-in-game-2       → work.mp3 (공방)
+- Item Shop — controllerhead (CC0)
+  https://opengameart.org/content/item-shop                   → market.mp3 (지도, 도구 상점)
+- Cozy Puzzle Jingle & Result — MintoDog (CC0)
+  https://opengameart.org/content/cozy-puzzle-jingle-result   → clear_j.mp3, clear.mp3, fail_j.mp3, fail_l.mp3 (하루 결과)
+
+[효과음]
+- The Essential Retro Video Game Sound Effects Collection [512 sounds] — Juhani Junkala / SubspaceAudio (CC0)
+  https://opengameart.org/content/512-sound-effects-8-bit-style
+  → light, discover, boom, coin, wrong, angry, warn, next, unlock, tab, sting, step
+- RPG Sound Pack — artisticdude (CC0)
+  https://opengameart.org/content/rpg-sound-pack
+  → click, pick, stir, shadow, life, buy, door, pluck, tap
+- 80 CC0 RPG SFX — rubberduck (CC0)
+  https://opengameart.org/content/80-cc0-rpg-sfx
+  → grind, fire, earth, air, metal, book, rare
+- 40 CC0 water / splash / slime SFX — rubberduck (CC0)
+  https://opengameart.org/content/40-cc0-water-splash-slime-sfx
+  → plop, distill, water, fail, brew(가마솥 끓는 소리)
+
+[글꼴]
+- Galmuri 2.40.3 — Lee Minseo (quiple), SIL Open Font License 1.1
+  https://github.com/quiple/galmuri  (게임에 쓰인 글자만 남겨 서브셋으로 포함)
+
+[그래픽과 이펙트]
+- 캐릭터, 재료, 물약, 이펙트, UI는 모두 이 게임을 위해 새로 그렸습니다.
+- 렌더링 코어: pixelfx (MIT) https://github.com/patch-gg/pixelfx — core 코드만 사용
