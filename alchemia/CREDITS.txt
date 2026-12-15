@@ -3,28 +3,36 @@ ALCHEMIA — CREDITS
 모든 소리는 OpenGameArt.org 페이지에서 라이선스(CC0 1.0 퍼블릭 도메인)를 직접 확인한 뒤 사용했습니다.
 길이를 자르고 음량을 맞춘 뒤 mp3로 다시 인코딩했습니다(효과음 64kbps 모노, 음악 80kbps).
 
-[음악]
-- Magic Town — controllerhead (CC0)
-  https://opengameart.org/content/magic-town                  → title.mp3 (타이틀)
-- Cozy Puzzle In-Game 1 — MintoDog (CC0)
-  https://opengameart.org/content/cozy-puzzle-in-game-1       → gather.mp3 (채집)
-- Cozy Puzzle In-Game 2 — MintoDog (CC0)
-  https://opengameart.org/content/cozy-puzzle-in-game-2       → work.mp3 (공방)
-- Item Shop — controllerhead (CC0)
-  https://opengameart.org/content/item-shop                   → market.mp3 (지도, 도구 상점)
-- Cozy Puzzle Jingle & Result — MintoDog (CC0)
-  https://opengameart.org/content/cozy-puzzle-jingle-result   → clear_j.mp3, clear.mp3, fail_j.mp3, fail_l.mp3 (하루 결과)
+[음악]  (8비트/칩튠이 아닌 실제 악기 녹음·샘플 곡만 골랐습니다)
+- Fantasy: Lament for a Warrior's Soul — RandomMind (CC0)
+  https://opengameart.org/content/fantasy-lament-for-a-warriors-soul  → title.mp3 (타이틀)
+- Medieval: The Old Tower Inn (Loop) — RandomMind (CC0)
+  https://opengameart.org/content/medieval-the-old-tower-inn          → work.mp3 (공방 영업)
+- Medieval: Market Day (Loop) — RandomMind (CC0)
+  https://opengameart.org/content/medieval-market-day                 → market.mp3 (지도, 도구 상점)
+- Medieval: Exploration — RandomMind (CC0)
+  https://opengameart.org/content/medieval-exploration                → gather.mp3 (채집, 150초로 자름)
+- Dark Forest Theme — cynicmusic (CC0)
+  https://opengameart.org/content/dark-forest-theme                   → gather_dark.mp3 (늪, 광산, 화산 채집)
+- Lush Mossy Grotto — Tarush Singhal (CC0)
+  https://opengameart.org/content/lush-mossy-grotto                   → evening.mp3 (저녁 결산)
+- Medieval: Harvest Season — RandomMind (CC0)
+  https://opengameart.org/content/medieval-harvest-season             → ending.mp3 (엔딩, 150초로 자름)
+- Medieval: Victory Theme — RandomMind (CC0)
+  https://opengameart.org/content/medieval-victory-theme              → clear_j.mp3 (결산 성공, 앞 7초)
+- Medieval: Defeat Theme — RandomMind (CC0)
+  https://opengameart.org/content/medieval-defeat-theme               → fail_j.mp3 (결산 실패, 앞 8초)
 
-[효과음]
-- The Essential Retro Video Game Sound Effects Collection [512 sounds] — Juhani Junkala / SubspaceAudio (CC0)
-  https://opengameart.org/content/512-sound-effects-8-bit-style
-  → light, discover, boom, coin, wrong, angry, warn, next, unlock, tab, sting, step
+[효과음]  (모두 실제로 녹음한 소리입니다)
+- 100 CC0 SFX — rubberduck (CC0)
+  https://opengameart.org/content/100-cc0-sfx
+  → tab(종이), light(유리), discover(종), boom(폭발), wrong(나무), door(문종), angry(문 쾅), warn(종), unlock(열쇠)
 - RPG Sound Pack — artisticdude (CC0)
   https://opengameart.org/content/rpg-sound-pack
-  → click, pick, stir, shadow, life, buy, door, pluck, tap
+  → click, pick, stir, shadow, life, buy, pluck, tap, sting
 - 80 CC0 RPG SFX — rubberduck (CC0)
   https://opengameart.org/content/80-cc0-rpg-sfx
-  → grind, fire, earth, air, metal, book, rare
+  → grind, fire, earth, air, metal, book, next, rare, coin
 - 40 CC0 water / splash / slime SFX — rubberduck (CC0)
   https://opengameart.org/content/40-cc0-water-splash-slime-sfx
   → plop, distill, water, fail, brew(가마솥 끓는 소리)
