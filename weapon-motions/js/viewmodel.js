@@ -12,6 +12,8 @@ import { Arm, PALETTES } from './arms.js';
 import { WEAPONS } from './weapons.js';
 
 const D2R = Math.PI / 180;
+// 동작 따라가기 스프링 [진동수, 감쇠, 초기 반응]
+const CLIP_SPRING = { pos: [5.2, 0.6, 1.25], rot: [4.4, 0.56, 1.25], cam: [3.6, 0.7, 1] };
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 function flashTexture() {
@@ -155,6 +157,15 @@ export class Viewmodel {
     this.trig = new SO(1, 22, 0.9, 0);
     this.slideS = new SO(1, 26, 0.85, 0);
     this.selS = new SO(1, 7, 0.55, 0); // 조정간 레버
+    // 키프레임 동작을 한 번 더 스프링으로 따라가게 해서 무게감(늦게 따라오고, 멈출 때 살짝 넘침)을 준다.
+    // 회전을 위치보다 조금 느리게 두면 총이 손을 따라 "휘둘리는" 겹침이 생긴다.
+    this.clipP = new SO(3, ...CLIP_SPRING.pos);
+    this.clipR = new SO(3, ...CLIP_SPRING.rot);
+    this.clipC = new SO(3, ...CLIP_SPRING.cam);
+    // 팔 방향(카메라 공간)도 살짝 늦게 따라가 팔이 무겁게 흔들린다
+    this.dirR = new SO(3, 9, 0.8, 0.4);
+    this.dirL = new SO(3, 8, 0.78, 0.4);
+    this.dirInit = false;
 
     this.layers = { sway: true, bob: true, idle: true, recoil: true };
     this.phase = 0;
@@ -260,6 +271,18 @@ export class Viewmodel {
     if (!c) return;
     if (this.cur) this.fadeOut(this.cur);
     this.cur = { c, t: 0, name };
+    const sp = c.spring || CLIP_SPRING;
+    this.clipP.set(...(sp.pos || CLIP_SPRING.pos));
+    this.clipR.set(...(sp.rot || CLIP_SPRING.rot));
+    if (!this.visible) {
+      // 안 보이던 상태에서 시작하면(꺼내기) 스프링을 첫 자세에 바로 놓는다
+      this.fading = [];
+      const g = c.gun ? c.gun.sample(0) : [0, 0, 0, 0, 0, 0];
+      this.clipP.reset(g.slice(0, 3));
+      this.clipR.reset(g.slice(3, 6));
+      this.clipC.reset(c.cam ? c.cam.sample(0) : 0);
+      this.dirInit = false;
+    }
     this.fireEvents(c, -1, 0);
   }
   fadeOut(inst) {
@@ -590,14 +613,17 @@ export class Viewmodel {
     rot[0] += cl[0] * 0.18 * (1 - 0.7 * clamp(a, 0, 1));
 
     // 키프레임 동작
-    const cam = [0, 0, 0];
     const parts = [];
     if (this.cur) parts.push({ s: this.sampleClip(this.cur), w: 1 });
     for (const f of this.fading) parts.push({ s: f.snap, w: 1 - smooth(f.t / f.dur) });
+    const gp = [0, 0, 0], gr = [0, 0, 0], gc = [0, 0, 0];
     for (const { s, w } of parts) {
-      if (s.gun) for (let i = 0; i < 3; i++) { pos[i] += s.gun[i] * w; rot[i] += s.gun[i + 3] * w; }
-      if (s.cam) for (let i = 0; i < 3; i++) cam[i] += s.cam[i] * w;
+      if (s.gun) for (let i = 0; i < 3; i++) { gp[i] += s.gun[i] * w; gr[i] += s.gun[i + 3] * w; }
+      if (s.cam) for (let i = 0; i < 3; i++) gc[i] += s.cam[i] * w;
     }
+    const fp = this.clipP.step(dt, gp), fr = this.clipR.step(dt, gr);
+    const cam = this.clipC.step(dt, gc);
+    for (let i = 0; i < 3; i++) { pos[i] += fp[i]; rot[i] += fr[i]; }
 
     // 적용
     const pose = W.pose;
@@ -666,6 +692,7 @@ export class Viewmodel {
     }
 
     // 팔
+    this.lastDt = dt;
     this.updateArms(parts);
 
     // 떨어지는 탄창
@@ -713,8 +740,7 @@ export class Viewmodel {
     const up = this._v2.set(0, 1, 0).transformDirection(root.matrixWorld).clone();
     // 오른손: 손잡이를 감싼 채 어깨 쪽으로(권총 재장전 땐 손목을 돌려 옆으로 비킨다)
     const rh = root.localToWorld(S.grip.clone());
-    const rdir = this.blendDir(W.shoulderR.clone().sub(rh).normalize(), parts, 'rhDir', 'rhW', root);
-    this.armR.pose(rh, rdir, up, this.def.armRollR);
+    let rdir = this.blendDir(W.shoulderR.clone().sub(rh).normalize(), parts, 'rhDir', 'rhW', root);
     this.armR.g.visible = this.visible;
 
     // 왼손: 기본은 받쳐 잡기, 동작 중엔 키프레임 위치·방향
@@ -725,7 +751,12 @@ export class Viewmodel {
     const lh = root.localToWorld(lhL);
     let dw = 0;
     for (const { s, w } of parts) dw += (s.lhW || 0) * w;
-    const dirL = this.blendDir(W.shoulderL.clone().sub(lh).normalize(), parts, 'lhDir', 'lhW', root);
+    let dirL = this.blendDir(W.shoulderL.clone().sub(lh).normalize(), parts, 'lhDir', 'lhW', root);
+    // 팔 방향은 스프링으로 따라간다(손끝 위치는 정확히 붙어 있고, 팔뚝만 살짝 늦게 휜다)
+    if (!this.dirInit || !this.visible) { this.dirR.reset(rdir.toArray()); this.dirL.reset(dirL.toArray()); this.dirInit = this.visible; }
+    rdir = new THREE.Vector3(...this.dirR.step(this.lastDt, rdir.toArray())).normalize();
+    dirL = new THREE.Vector3(...this.dirL.step(this.lastDt, dirL.toArray())).normalize();
+    this.armR.pose(rh, rdir, up, this.def.armRollR);
     this.armL.pose(lh, dirL, up, -10 * (1 - clamp(dw, 0, 1)));
     this.armL.g.visible = this.visible;
 
