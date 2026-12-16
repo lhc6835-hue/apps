@@ -1,0 +1,58 @@
+CUBEFALL 음원 출처
+==================
+모든 효과음과 배경음악은 OpenGameArt.org에서 받았고, 각 페이지의 라이선스 칸에서 CC0(퍼블릭 도메인)임을 확인했습니다.
+게임에 맞게 잘라 내고 음량을 맞춘 뒤 mp3로 바꿨습니다(audio/ 폴더).
+
+[배경음악]
+- m_title.mp3  "Cyberpunk Menu Music"  ZaninDevelopers
+  https://opengameart.org/content/cyberpunk-menu-music
+- m_run.mp3    "Cyber Runner Music"    ansimuz
+  https://opengameart.org/content/cyber-runner-music
+- m_brute.mp3  "Brute Force"           vitalezzz
+  https://opengameart.org/content/brute-force
+- m_march.mp3  "Cyber March"           iamoneabe
+  https://opengameart.org/content/cyber-march
+- m_over.mp3   "Corrupt Data Stream"   Tsorthan Grove (앞 64초, 끝부분 페이드)
+  https://opengameart.org/content/corrupt-data-stream
+
+[총성]
+- shot0~3.mp3 (Walther PPQ), rshot0~1.mp3 (AR-15)
+  "The Free Firearm Sound Library"  bart
+  https://opengameart.org/content/the-free-firearm-sound-library
+
+[재장전]
+- magOut1, magSeat1, slideRelease   "Gun reload sounds"  SpringySpringo
+  https://opengameart.org/content/gun-reload-sounds
+- slideBack, slideHome, boltHome    "2 Gun Reloads"  StarNinjas
+  https://opengameart.org/content/2-gun-reloads
+- magIn, grab                       "Gun Reload Sound Effects"  BMacZero
+  https://opengameart.org/content/gun-reload-sound-effects
+- magOut0, magSeat0                 "Handgun Reload Sound Effect"  zer0_sol
+  https://opengameart.org/content/handgun-reload-sound-effect
+
+[손, 발소리, 줍기, 피격, 천둥]
+- dry, cloth, pouch, casing0~1, hurt   "100 CC0 SFX"  rubberduck
+  https://opengameart.org/content/100-cc0-sfx
+- selector, step0~2, pickup, thunder  "100 CC0 SFX #2"  rubberduck
+  https://opengameart.org/content/100-cc0-sfx-2
+
+[큐브가 깨지고 쏟아지는 소리]
+- chip0~2, crumble0~1, pour0~2, shatter, coreHit
+  "75 CC0 breaking / falling / hit sfx"  rubberduck
+  https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+
+[폭발, 소환, 산성탄, UI]
+- boom, boomBig, spawn, spit, zap, beep, ui   "50 CC0 Sci-Fi SFX"  rubberduck
+  https://opengameart.org/content/50-cc0-sci-fi-sfx
+- slam   "Chunky Explosion"  Joth
+  https://opengameart.org/content/chunky-explosion
+
+[적 울음소리]
+- bug0~1, alien, charge, roar, growl   "80 CC0 creature SFX"  rubberduck
+  https://opengameart.org/content/80-cc0-creature-sfx
+
+[글꼴]
+- Black Han Sans, Chakra Petch, IBM Plex Sans KR (Google Fonts, SIL Open Font License)
+
+[3D 엔진]
+- three.js (MIT)

@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>CUBEFALL · 네온 교차로 7구역</title>
+<meta name="claude:search" content="A first-person shooter set on a rainy neon cyberpunk crossroads, where you fight waves of enemies made of hundreds of small floating cubes using a pistol and an assault rifle. Shots knock cubes off the enemies, and destroying the glowing core makes the whole body pour down onto the street. Wave-based PvE arena game with HUD, radar, ammo stations and synthwave music.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+<script>
+// 저장소가 막힌 환경에서도 돌도록 메모리 저장소로 대신한다
+try { localStorage.setItem('cf_t', '1'); localStorage.removeItem('cf_t'); } catch (e) {
+  const m = new Map();
+  try { Object.defineProperty(window, 'localStorage', { configurable: true, value: { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) } }); } catch (e2) {}
+}
+</script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+    "three-bvh-csg": "https://cdn.jsdelivr.net/npm/three-bvh-csg@0.0.18/build/index.module.js",
+    "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.7/build/index.module.js",
+    "wm/": "../weapon-motions/js/"
+  }
+}
+</script>
+<style>
+:root {
+  --cy: #2ef2ff; --mg: #ff2bd6; --ye: #ffd23a; --rd: #ff3b4e; --gr: #5dff6a;
+  --ink: #e9f4ff; --dim: #8b93b8; --bg: rgba(8, 6, 20, .72);
+  --mono: 'Chakra Petch', 'IBM Plex Sans KR', sans-serif;
+  --kr: 'IBM Plex Sans KR', 'Chakra Petch', sans-serif;
+  --head: 'Black Han Sans', 'Chakra Petch', sans-serif;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #07050f; color: var(--ink); font-family: var(--kr); user-select: none; -webkit-user-select: none; touch-action: none; }
+canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+.hide { display: none !important; }
+
+/* ───── HUD ───── */
+#hud { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s; }
+#hud.on { opacity: 1; }
+.panel { background: linear-gradient(135deg, rgba(10, 8, 26, .78), rgba(18, 8, 34, .55)); border: 1px solid rgba(46, 242, 255, .28); clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px)); backdrop-filter: blur(3px); }
+#tl { position: absolute; left: max(18px, env(safe-area-inset-left)); top: 16px; padding: 10px 16px 10px 14px; display: flex; gap: 18px; align-items: center; }
+#tl .k { font: 600 10px var(--mono); letter-spacing: .22em; color: var(--dim); }
+#tl .v { font: 700 26px/1 var(--mono); color: var(--ink); text-shadow: 0 0 12px rgba(46, 242, 255, .5); }
+#tl .v.mg { color: #ffd0f6; text-shadow: 0 0 12px rgba(255, 43, 214, .65); }
+#combo { font: 700 13px var(--mono); color: var(--ye); text-shadow: 0 0 10px rgba(255, 210, 58, .7); opacity: 0; transition: opacity .2s; }
+#combo.on { opacity: 1; }
+#left { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); padding: 8px 22px; text-align: center; }
+#left .k { font: 600 10px var(--mono); letter-spacing: .3em; color: var(--dim); }
+#left .v { font: 700 18px var(--mono); color: var(--mg); text-shadow: 0 0 10px rgba(255, 43, 214, .6); }
+#left .bar { height: 3px; width: 160px; margin-top: 6px; background: rgba(255, 255, 255, .1); }
+#left .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--mg), var(--cy)); box-shadow: 0 0 8px var(--mg); transition: width .25s; }
+#radar { position: absolute; right: max(18px, env(safe-area-inset-right)); top: 16px; width: 132px; height: 132px; }
+#hpbox { position: absolute; left: max(18px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom)); padding: 12px 18px 12px 16px; min-width: 280px; }
+#hpbox .row { display: flex; align-items: baseline; gap: 10px; }
+#hpbox .k { font: 600 10px var(--mono); letter-spacing: .25em; color: var(--dim); }
+#hpn { font: 700 34px/1 var(--mono); color: var(--cy); text-shadow: 0 0 14px rgba(46, 242, 255, .6); min-width: 64px; }
+#hpbar { display: flex; gap: 3px; margin-top: 8px; }
+#hpbar i { flex: 1; height: 9px; background: var(--cy); box-shadow: 0 0 8px rgba(46, 242, 255, .8); transform: skewX(-20deg); transition: background .2s, box-shadow .2s, opacity .2s; }
+#hpbar i.off { background: rgba(255, 255, 255, .08); box-shadow: none; }
+#hpbox.low #hpn { color: var(--rd); text-shadow: 0 0 14px rgba(255, 59, 78, .8); }
+#hpbox.low #hpbar i:not(.off) { background: var(--rd); box-shadow: 0 0 8px rgba(255, 59, 78, .9); }
+#ammo { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); padding: 12px 18px 12px 22px; text-align: right; min-width: 230px; }
+#wname { font: 700 12px var(--mono); letter-spacing: .2em; color: var(--dim); }
+#wname b { color: var(--ink); font-weight: 700; }
+#wmode { color: var(--ye); margin-left: 8px; }
+#ammo .row { display: flex; justify-content: flex-end; align-items: baseline; gap: 8px; margin-top: 2px; }
+#mag { font: 700 46px/1 var(--mono); color: var(--ink); text-shadow: 0 0 14px rgba(255, 255, 255, .35); }
+#ammo.low #mag { color: var(--rd); text-shadow: 0 0 14px rgba(255, 59, 78, .8); }
+#res { font: 600 20px var(--mono); color: var(--dim); }
+#slots { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+#slots span { font: 600 11px var(--mono); padding: 3px 8px; border: 1px solid rgba(255, 255, 255, .15); color: var(--dim); letter-spacing: .1em; }
+#slots span.on { border-color: var(--cy); color: var(--cy); box-shadow: 0 0 10px rgba(46, 242, 255, .35) inset; }
+
+#xh { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: opacity .12s; }
+#xh i { position: absolute; background: rgba(240, 252, 255, .92); box-shadow: 0 0 4px rgba(46, 242, 255, .9); }
+#xh i:nth-child(1), #xh i:nth-child(2) { width: 2px; height: 9px; left: -1px; }
+#xh i:nth-child(3), #xh i:nth-child(4) { width: 9px; height: 2px; top: -1px; }
+#xh b { position: absolute; width: 3px; height: 3px; left: -1.5px; top: -1.5px; background: var(--cy); box-shadow: 0 0 6px var(--cy); }
+#hitm { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; opacity: 0; }
+#hitm i { position: absolute; width: 10px; height: 2px; background: #fff; left: 10px; top: 14px; }
+#hitm i:nth-child(1) { transform: rotate(45deg) translateX(11px); }
+#hitm i:nth-child(2) { transform: rotate(135deg) translateX(11px); }
+#hitm i:nth-child(3) { transform: rotate(225deg) translateX(11px); }
+#hitm i:nth-child(4) { transform: rotate(315deg) translateX(11px); }
+#hitm.core i { background: var(--ye); box-shadow: 0 0 6px var(--ye); }
+#hitm.kill i { background: var(--rd); box-shadow: 0 0 8px var(--rd); width: 14px; }
+#vig { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 20, 60, .55) 100%); opacity: 0; }
+#lowhp { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 20, 60, .35) 100%); opacity: 0; animation: pulse 1s infinite; }
+@keyframes pulse { 50% { filter: brightness(1.6); } }
+#dmg { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+#dmg i { position: absolute; left: -70px; top: -150px; width: 140px; height: 40px; border-top: 4px solid var(--rd); border-radius: 50% 50% 0 0 / 100% 100% 0 0; filter: drop-shadow(0 0 6px var(--rd)); transform-origin: 70px 150px; opacity: 0; }
+#banner { position: absolute; left: 0; right: 0; top: 30%; text-align: center; opacity: 0; transition: opacity .35s, transform .35s; transform: translateY(8px); }
+#banner.on { opacity: 1; transform: none; }
+#banner .a { font: 600 13px var(--mono); letter-spacing: .5em; color: var(--cy); text-shadow: 0 0 10px var(--cy); }
+#banner .b { font: 400 56px/1.15 var(--head); color: #fff; text-shadow: 0 0 18px var(--mg), 0 0 2px #fff; margin-top: 6px; }
+#banner .c { font: 600 14px var(--kr); color: var(--dim); margin-top: 6px; }
+#hint { position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); font: 600 14px var(--kr); padding: 7px 16px; color: var(--ink); background: rgba(8, 6, 20, .6); border: 1px solid rgba(93, 255, 106, .45); opacity: 0; transition: opacity .2s; white-space: nowrap; }
+#hint.on { opacity: 1; }
+#hint kbd { font: 700 12px var(--mono); color: var(--gr); border: 1px solid var(--gr); padding: 0 5px; margin-right: 6px; }
+#pops { position: absolute; inset: 0; overflow: hidden; }
+.pop { position: absolute; font: 700 16px var(--mono); color: var(--ye); text-shadow: 0 0 8px rgba(255, 180, 30, .9), 0 1px 0 #000; white-space: nowrap; transform: translate(-50%, -50%); }
+.pop.big { font-size: 22px; color: #fff; text-shadow: 0 0 12px var(--mg); }
+#feed { position: absolute; right: max(18px, env(safe-area-inset-right)); top: 160px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+#feed div { font: 600 12px var(--mono); padding: 3px 10px; background: rgba(8, 6, 20, .6); border-right: 2px solid var(--mg); animation: fade 3s forwards; }
+@keyframes fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+#stat { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); font: 500 10px var(--mono); color: rgba(139, 147, 184, .55); letter-spacing: .12em; }
+
+/* ───── 화면들 ───── */
+.screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: radial-gradient(ellipse at 30% 20%, rgba(255, 43, 214, .14), transparent 60%), radial-gradient(ellipse at 80% 80%, rgba(46, 242, 255, .12), transparent 55%), rgba(5, 3, 14, .5); z-index: 5; }
+.card { width: min(880px, 100%); max-height: 100%; overflow: auto; padding: 30px 34px; position: relative; }
+.card::-webkit-scrollbar { width: 6px; } .card::-webkit-scrollbar-thumb { background: rgba(46, 242, 255, .3); }
+.logo { font: 700 clamp(46px, 9vw, 92px)/.9 var(--mono); letter-spacing: .04em; color: #fff; position: relative; text-shadow: 0 0 22px rgba(46, 242, 255, .65), 3px 0 0 rgba(255, 43, 214, .75), -3px 0 0 rgba(46, 242, 255, .7); }
+.logo span { color: var(--mg); text-shadow: 0 0 22px rgba(255, 43, 214, .8), 3px 0 0 rgba(46, 242, 255, .6); }
+.logo.glitch { animation: glitch 4s infinite steps(1); }
+@keyframes glitch { 0%, 92%, 100% { transform: none; clip-path: none; } 93% { transform: translateX(-4px); clip-path: inset(10% 0 55% 0); } 95% { transform: translateX(5px); clip-path: inset(50% 0 10% 0); } 97% { transform: translateX(-2px); } }
+.sub { font: 400 20px var(--head); color: var(--cy); letter-spacing: .08em; margin: 10px 0 4px; text-shadow: 0 0 10px rgba(46, 242, 255, .6); }
+.desc { color: var(--dim); font-size: 14px; line-height: 1.65; max-width: 560px; }
+.cols { display: grid; grid-template-columns: 1.1fr 1fr; gap: 26px; margin-top: 22px; }
+@media (max-width: 720px) { .cols { grid-template-columns: 1fr; } .card { padding: 22px 20px; } }
+h3 { font: 600 11px var(--mono); letter-spacing: .35em; color: var(--mg); margin: 0 0 10px; }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 13px; color: var(--ink); align-items: center; }
+.keys kbd { font: 700 11px var(--mono); color: var(--cy); border: 1px solid rgba(46, 242, 255, .45); padding: 2px 7px; text-align: center; background: rgba(46, 242, 255, .06); white-space: nowrap; }
+.foes { display: grid; gap: 8px; margin-top: 14px; }
+.foe { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--dim); }
+.foe b { color: var(--ink); font-weight: 600; min-width: 52px; }
+.foe i { width: 10px; height: 10px; flex: none; box-shadow: 0 0 8px currentColor; }
+.btn { pointer-events: auto; cursor: pointer; font: 700 16px var(--mono); letter-spacing: .18em; color: #07050f; background: var(--cy); border: 0; padding: 14px 34px; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); box-shadow: 0 0 24px rgba(46, 242, 255, .5); transition: transform .12s, filter .12s; }
+.btn:hover { filter: brightness(1.15); transform: translateY(-1px); }
+.btn:disabled { opacity: .5; cursor: wait; }
+.btn.alt { background: transparent; color: var(--ink); border: 1px solid rgba(255, 255, 255, .3); box-shadow: none; font-size: 13px; padding: 11px 20px; }
+.btn.mg { background: var(--mg); box-shadow: 0 0 24px rgba(255, 43, 214, .5); }
+.row2 { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 24px; }
+.best { font: 600 12px var(--mono); color: var(--dim); letter-spacing: .15em; }
+.best b { color: var(--ye); font-size: 15px; }
+.set { display: grid; grid-template-columns: 92px 1fr; gap: 10px 12px; align-items: center; font-size: 13px; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { pointer-events: auto; cursor: pointer; font: 600 12px var(--mono); color: var(--dim); background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .14); padding: 5px 10px; }
+.seg button.on { color: #07050f; background: var(--cy); border-color: var(--cy); }
+input[type=range] { width: 100%; accent-color: var(--mg); pointer-events: auto; }
+#load { font: 600 12px var(--mono); color: var(--dim); letter-spacing: .1em; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 20px 0 6px; }
+.stats > div { padding: 12px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .08); }
+.stats .k { font: 600 10px var(--mono); letter-spacing: .2em; color: var(--dim); }
+.stats .v { font: 700 26px var(--mono); margin-top: 4px; }
+@media (max-width: 560px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+.newbest { color: var(--ye); font: 700 13px var(--mono); letter-spacing: .2em; text-shadow: 0 0 10px var(--ye); }
+.credit { font-size: 11px; color: rgba(139, 147, 184, .7); margin-top: 18px; line-height: 1.6; }
+
+/* 터치 */
+#touch { position: fixed; inset: 0; pointer-events: none; z-index: 3; display: none; }
+body.touch.playing #touch { display: block; }
+#stick { position: absolute; left: 28px; bottom: 34px; width: 130px; height: 130px; border-radius: 50%; border: 1px solid rgba(46, 242, 255, .35); background: rgba(46, 242, 255, .05); pointer-events: auto; }
+#stick i { position: absolute; left: 40px; top: 40px; width: 50px; height: 50px; border-radius: 50%; background: rgba(46, 242, 255, .35); box-shadow: 0 0 14px rgba(46, 242, 255, .6); }
+.tb { position: absolute; pointer-events: auto; width: 62px; height: 62px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .3); background: rgba(8, 6, 20, .45); color: var(--ink); font: 700 12px var(--kr); display: flex; align-items: center; justify-content: center; }
+.tb.on { background: rgba(255, 43, 214, .45); }
+#tfire { right: 34px; bottom: 120px; width: 86px; height: 86px; border-color: var(--mg); box-shadow: 0 0 18px rgba(255, 43, 214, .45); }
+#tads { right: 136px; bottom: 150px; }
+#tjump { right: 136px; bottom: 72px; }
+#trl { right: 46px; bottom: 222px; }
+#tsw { right: 120px; bottom: 236px; }
+#tpause { right: 16px; top: 160px; width: 44px; height: 44px; }
+body.touch #hpbox { bottom: 180px; } body.touch #ammo { bottom: 316px; transform: scale(.8); transform-origin: right bottom; }
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0"></canvas>
+
+<div id="hud">
+  <div id="tl" class="panel">
+    <div><div class="k">WAVE</div><div class="v mg" id="wave">1</div></div>
+    <div><div class="k">SCORE</div><div class="v" id="score">0</div></div>
+    <div id="combo">×1</div>
+  </div>
+  <div id="left" class="panel"><div class="k">남은 큐브체</div><div class="v" id="leftn">0</div><div class="bar"><i id="leftbar"></i></div></div>
+  <canvas id="radar" width="264" height="264"></canvas>
+  <div id="feed"></div>
+  <div id="hpbox" class="panel"><div class="row"><span class="k">HP</span><span id="hpn">100</span></div><div id="hpbar"></div></div>
+  <div id="ammo" class="panel">
+    <div id="wname"><b>KP-9</b><span id="wmode"></span></div>
+    <div class="row"><span id="mag">13</span><span id="res">/ ∞</span></div>
+    <div id="slots"><span data-slot="0">1 권총</span><span data-slot="1">2 소총</span></div>
+  </div>
+  <div id="xh"><i></i><i></i><i></i><i></i><b></b></div>
+  <div id="hitm"><i></i><i></i><i></i><i></i></div>
+  <div id="vig"></div><div id="lowhp"></div>
+  <div id="dmg"></div>
+  <div id="pops"></div>
+  <div id="banner"><div class="a" id="ba"></div><div class="b" id="bb"></div><div class="c" id="bc"></div></div>
+  <div id="hint"></div>
+  <div id="stat"></div>
+</div>
+
+<div id="touch">
+  <div id="stick"><i></i></div>
+  <div class="tb" id="tfire">발사</div>
+  <div class="tb" id="tads">조준</div>
+  <div class="tb" id="tjump">점프</div>
+  <div class="tb" id="trl">장전</div>
+  <div class="tb" id="tsw">교체</div>
+  <div class="tb" id="tpause">Ⅱ</div>
+</div>
+
+<!-- 시작 화면 -->
+<div class="screen" id="title">
+  <div class="card panel">
+    <div class="logo glitch">CUBE<span>FALL</span></div>
+    <div class="sub">큐브폴 · 네온 교차로 7구역</div>
+    <div class="desc">비 내리는 밤, 교차로의 네 균열 문에서 큐브로 된 생명체들이 몰려와요. 껍질 큐브를 깎아 내고 가운데 빛나는 <b style="color:#ff8a3a">코어</b>를 부수면 몸이 우수수 무너져요. 권총과 소총 두 자루로 웨이브를 최대한 오래 버티세요.</div>
+    <div class="cols">
+      <div>
+        <h3>조작</h3>
+        <div class="keys">
+          <kbd>WASD</kbd><span>이동 · <b>Shift</b> 달리기 · <b>Space</b> 점프</span>
+          <kbd>좌클릭</kbd><span>사격 (소총은 누르고 있으면 연발)</span>
+          <kbd>우클릭</kbd><span>조준</span>
+          <kbd>R</kbd><span>재장전 · <b>F</b> 점검</span>
+          <kbd>1 / 2 · 휠</kbd><span>권총 / 소총 바꾸기 · <b>B</b> 단발·연발</span>
+          <kbd>Esc</kbd><span>일시정지</span>
+        </div>
+        <div class="foes">
+          <div class="foe"><i style="color:#ff7a2a;background:#ff7a2a"></i><b>크롤러</b>웅크렸다 덤벼들어요. 옆으로 피하세요.</div>
+          <div class="foe"><i style="color:#ff2bd6;background:#ff2bd6"></i><b>스피터</b>떠서 덩어리를 뱉어요. 눈 구멍 안이 코어예요. 날아오는 덩어리도 쏘아 떨어뜨릴 수 있어요.</div>
+          <div class="foe"><i style="color:#ff3b30;background:#ff3b30"></i><b>브루트</b>바닥이 빨갛게 빛나면 내려찍어요. 점프로 피하세요. 팔 이음새를 쏘면 팔이 떨어져요.</div>
+          <div class="foe"><i style="color:#ffb020;background:#ffb020"></i><b>골렘</b>다섯 번째 웨이브마다 나오는 거대 큐브체.</div>
+        </div>
+      </div>
+      <div>
+        <h3>설정</h3>
+        <div class="set">
+          <span>모션 프레임</span><div class="seg" id="sfps"><button data-fps="12">12fps</button><button data-fps="8">8fps</button><button data-fps="15">15fps</button><button data-fps="0">원본</button></div>
+          <span>그래픽</span><div class="seg" id="sgfx"><button data-gfx="high">높음</button><button data-gfx="low">낮음</button></div>
+          <span>음악</span><div class="seg" id="smus"><button data-mus="1">켜기</button><button data-mus="0">끄기</button></div>
+          <span>효과음</span><div class="seg" id="ssfx"><button data-sfx="1">켜기</button><button data-sfx="0">끄기</button></div>
+          <span>마우스 감도</span><input type="range" id="sens" min="0.4" max="2.5" step="0.05" value="1">
+        </div>
+        <div class="credit">음악·효과음: OpenGameArt의 CC0 음원 (ZaninDevelopers, ansimuz, vitalezzz, iamoneabe, Tsorthan Grove, rubberduck, The Free Firearm Sound Library, SpringySpringo, StarNinjas, BMacZero, zer0_sol, Joth). 자세한 출처는 CREDITS.txt.</div>
+      </div>
+    </div>
+    <div class="row2">
+      <button class="btn" id="go" disabled>불러오는 중…</button>
+      <span class="best" id="bestT"></span>
+      <span id="load"></span>
+    </div>
+  </div>
+</div>
+
+<!-- 일시정지 -->
+<div class="screen hide" id="pause">
+  <div class="card panel" style="width:min(520px,100%)">
+    <div class="logo" style="font-size:44px">PAUSED</div>
+    <div class="sub">일시정지</div>
+    <div class="set" style="margin-top:18px">
+      <span>모션 프레임</span><div class="seg" id="pfps"><button data-fps="12">12fps</button><button data-fps="8">8fps</button><button data-fps="15">15fps</button><button data-fps="0">원본</button></div>
+      <span>음악</span><div class="seg" id="pmus"><button data-mus="1">켜기</button><button data-mus="0">끄기</button></div>
+      <span>효과음</span><div class="seg" id="psfx"><button data-sfx="1">켜기</button><button data-sfx="0">끄기</button></div>
+      <span>마우스 감도</span><input type="range" id="psens" min="0.4" max="2.5" step="0.05" value="1">
+    </div>
+    <div class="row2"><button class="btn" id="resume">계속하기</button><button class="btn alt" id="quit">처음 화면으로</button></div>
+  </div>
+</div>
+
+<!-- 게임 끝 -->
+<div class="screen hide" id="over">
+  <div class="card panel" style="width:min(640px,100%)">
+    <div class="logo" style="font-size:52px">SYSTEM <span>DOWN</span></div>
+    <div class="sub">큐브체에게 밀려났어요</div>
+    <div class="stats">
+      <div><div class="k">WAVE</div><div class="v" id="oWave">1</div></div>
+      <div><div class="k">SCORE</div><div class="v" id="oScore">0</div></div>
+      <div><div class="k">KILLS</div><div class="v" id="oKills">0</div></div>
+      <div><div class="k">명중률</div><div class="v" id="oAcc">0%</div></div>
+    </div>
+    <div id="oBest" class="best"></div>
+    <div class="row2"><button class="btn mg" id="again">다시 하기</button><button class="btn alt" id="toTitle">처음 화면으로</button></div>
+  </div>
+</div>
+
+<script type="module" src="js/game.js"></script>
+</body>
+</html>
