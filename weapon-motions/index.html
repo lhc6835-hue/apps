@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KP-9 권총 모션</title>
+<meta name="claude:search" content="1인칭 슈팅 게임의 권총 뷰모델 모션 테스트장. 로블록스풍 직육면체 팔이 직접 디자인한 권총을 들고 사격, 조준, 재장전, 점검, 꺼내기와 넣기를 스프링 기반으로 부드럽게 보여 준다. 야외 사격장에서 강철 표적을 쏘고, 슬로모션과 측면 카메라로 동작을 자세히 살펴볼 수 있다. FPS viewmodel, weapon animation, gun sway and recoil demo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+    "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.7/build/index.module.js",
+    "three-bvh-csg": "https://cdn.jsdelivr.net/npm/three-bvh-csg@0.0.18/build/index.module.js"
+  }
+}
+</script>
+<style>
+:root{color-scheme:dark;--ink:#f2efe8;--dim:#a9b0b8;--panel:rgba(14,17,21,.78);--line:rgba(255,255,255,.1);--acc:#ff7a1a;--tan:#c7ad83;--num:"Chakra Petch","IBM Plex Sans KR",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#11151a;color:var(--ink);font:15px/1.5 "IBM Plex Sans KR",system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+#stage{position:fixed;inset:0;background:radial-gradient(120% 90% at 60% 40%,#3a434d 0%,#1a1f25 60%,#0e1114 100%)}
+canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
+button{font:inherit;color:inherit}
+.hud{position:fixed;pointer-events:none;z-index:2}
+#title{top:14px;left:16px;display:flex;align-items:baseline;gap:12px;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+#title b{font:700 22px/1 var(--num);letter-spacing:.02em}
+#title span{color:var(--dim);font-size:13px}
+#state{top:44px;left:16px;font:500 13px/1.3 var(--num);color:var(--tan);text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#fps{color:var(--dim);margin-left:8px}
+#xh{left:50%;top:50%;width:0;height:0;transition:opacity .12s}
+#xh i{position:absolute;background:#fff;box-shadow:0 0 2px rgba(0,0,0,.8);border-radius:1px}
+#xh i:nth-child(1),#xh i:nth-child(2){width:2px;height:9px;left:-1px}
+#xh i:nth-child(3),#xh i:nth-child(4){height:2px;width:9px;top:-1px}
+#xh .dot{width:3px!important;height:3px!important;left:-1.5px!important;top:-1.5px!important;border-radius:50%}
+#hit{left:50%;top:50%;width:22px;height:22px;margin:-11px;opacity:0}
+#hit::before,#hit::after{content:"";position:absolute;left:10px;top:-2px;width:2px;height:26px;background:#fff;transform:rotate(45deg);box-shadow:0 0 3px rgba(0,0,0,.6)}
+#hit::after{transform:rotate(-45deg)}
+#ammo{right:22px;bottom:20px;text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.55)}
+#ammo .w{font:600 13px/1 var(--num);color:var(--dim);letter-spacing:.04em}
+#ammo .n{font:700 56px/1 var(--num);display:flex;align-items:baseline;justify-content:flex-end;gap:6px;margin-top:4px}
+#ammo .n small{font:600 22px/1 var(--num);color:var(--dim)}
+#ammo.low .n>span{color:var(--acc)}
+#pips{display:flex;gap:3px;justify-content:flex-end;margin-top:8px}
+#pips i{width:5px;height:15px;border-radius:2px;background:#e8d3a4;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+#pips i.off{background:rgba(255,255,255,.14)}
+#pips i.ch{width:8px;margin-left:5px;background:var(--acc)}
+#pips i.ch.off{background:rgba(255,122,26,.18)}
+#prompt{left:50%;top:calc(50% + 46px);transform:translateX(-50%);font:600 15px/1 var(--num);padding:8px 12px;border-radius:6px;background:rgba(0,0,0,.45);opacity:0;transition:opacity .2s}
+#prompt kbd{font:700 13px/1 var(--num);background:var(--acc);color:#1a1006;padding:3px 6px;border-radius:3px;margin-right:6px}
+#keys{left:16px;bottom:16px;display:grid;grid-template-columns:auto auto;gap:3px 10px;font-size:12.5px;color:#d5d9de;background:rgba(10,12,15,.5);padding:10px 12px;border-radius:8px;backdrop-filter:blur(4px)}
+#keys kbd{font:600 11.5px/1 var(--num);background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.14);padding:3px 6px;border-radius:4px;justify-self:start;color:#fff}
+#lockhint{left:50%;top:18px;transform:translateX(-50%);font-size:13px;background:rgba(0,0,0,.5);padding:6px 12px;border-radius:20px;color:#dfe3e7;opacity:0;transition:opacity .3s}
+
+#panel{position:fixed;top:12px;right:12px;width:300px;max-height:calc(100% - 24px);overflow:auto;z-index:3;background:var(--panel);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(10px);padding:14px 14px 16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+#panel.closed{width:auto;padding:0}
+#panel.closed .body{display:none}
+#panel header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#panel h2{margin:0;font:700 16px/1.2 var(--num);letter-spacing:.02em}
+#ptoggle{min-height:36px;min-width:36px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.06);cursor:pointer}
+#panel.closed #ptoggle{border:0;background:transparent;padding:0 14px;min-height:44px;font:600 14px/1 var(--num)}
+#panel h3{margin:16px 0 8px;font:600 12.5px/1 "IBM Plex Sans KR",sans-serif;color:var(--dim)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.btn{min-height:40px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.07);cursor:pointer;font-size:13.5px;padding:6px 8px;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:6px;transition:background .12s,border-color .12s}
+.btn:hover{background:rgba(255,255,255,.13)}
+.btn:active{transform:translateY(1px)}
+.btn kbd{font:600 11px/1 var(--num);color:var(--dim)}
+.btn.on{border-color:var(--acc);background:rgba(255,122,26,.18)}
+.btn.main{background:var(--acc);color:#1b0f04;border-color:var(--acc);font-weight:600}
+.btn.main kbd{color:#5a2a05}
+.btn:focus-visible,#ptoggle:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.row{display:flex;align-items:center;gap:10px}
+.row input[type=range]{flex:1;accent-color:var(--acc);height:28px}
+.row output{font:600 13px/1 var(--num);width:44px;text-align:right}
+.seg{display:flex;gap:6px}
+.seg .btn{flex:1;justify-content:center}
+.checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;font-size:13.5px}
+.checks label{display:flex;align-items:center;gap:8px;min-height:34px;cursor:pointer}
+.checks input{width:18px;height:18px;accent-color:var(--acc)}
+.sw{display:flex;gap:8px}
+.sw button{flex:1;min-height:44px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.05);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px}
+.sw button.on{border-color:var(--acc)}
+.sw span{width:12px;height:22px;border-radius:2px;display:inline-block}
+.note{font-size:12px;color:var(--dim);margin:10px 0 0}
+
+#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:linear-gradient(180deg,rgba(10,12,15,.35),rgba(10,12,15,.78));padding:20px}
+#start .card{max-width:560px;text-align:left;background:rgba(12,14,18,.74);border:1px solid var(--line);padding:30px 32px 26px;border-radius:16px;backdrop-filter:blur(8px);box-shadow:0 20px 60px rgba(0,0,0,.4)}
+#start h1{margin:0;font:700 clamp(40px,7vw,64px)/1 var(--num);letter-spacing:.01em}
+#start h1 em{font-style:normal;color:var(--acc)}
+#start p{margin:12px 0 0;color:#d4d8dd;font-size:16px}
+#start ul{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:4px;color:#c3c9cf;font-size:14px}
+#start li::before{content:"";display:inline-block;width:6px;height:6px;background:var(--acc);border-radius:1px;margin:0 10px 2px 0}
+#go{margin-top:22px;min-height:52px;padding:0 26px;border-radius:10px;border:0;background:var(--acc);color:#1b0f04;font:700 18px/1 var(--num);cursor:pointer;box-shadow:0 8px 24px rgba(255,122,26,.3)}
+#go:focus-visible{outline:2px solid #fff;outline-offset:3px}
+#loading{margin-top:14px;font-size:13px;color:var(--dim)}
+
+#touch{position:fixed;inset:0;z-index:2;display:none;pointer-events:none}
+#touch .stick{position:absolute;left:22px;bottom:26px;width:120px;height:120px;border-radius:50%;border:2px solid rgba(255,255,255,.22);background:rgba(0,0,0,.18);pointer-events:auto}
+#touch .stick i{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px;border-radius:50%;background:rgba(255,255,255,.35)}
+#touch .tb{position:absolute;pointer-events:auto;border-radius:50%;border:2px solid rgba(255,255,255,.3);background:rgba(0,0,0,.3);font:700 14px/1 var(--num);color:#fff;display:grid;place-items:center}
+#touch .fire{right:26px;bottom:120px;width:84px;height:84px;background:rgba(255,122,26,.55);border-color:var(--acc)}
+#touch .ads{right:122px;bottom:150px;width:58px;height:58px}
+#touch .rl{right:126px;bottom:78px;width:52px;height:52px}
+#touch .ins{right:34px;bottom:222px;width:50px;height:50px}
+body.touch #touch{display:block}
+body.touch #keys{display:none}
+body.touch #ammo{bottom:auto;top:62px;right:auto;left:16px;text-align:left}
+body.touch #ammo .n{justify-content:flex-start;font-size:40px}
+body.touch #pips{justify-content:flex-start}
+@media (max-width:760px){#panel{width:calc(100% - 24px);max-height:58%}#keys{display:none}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" tabindex="0"></canvas></div>
+
+<div class="hud" id="title"><b>KP-9</b><span>권총 모션 테스트</span></div>
+<div class="hud" id="state"><span id="st">대기</span><span id="fps"></span></div>
+<div class="hud" id="xh"><i></i><i></i><i></i><i></i><i class="dot"></i></div>
+<div class="hud" id="hit"></div>
+<div class="hud" id="prompt"><kbd>R</kbd>재장전</div>
+<div class="hud" id="lockhint">화면을 클릭하면 마우스로 시점을 돌려요 · Esc로 해제</div>
+<div class="hud" id="ammo"><div class="w">KP-9 · 9×19mm</div><div class="n"><span id="mag">13</span><small>/ <span id="res">60</span></small></div><div id="pips"></div></div>
+<div class="hud" id="keys">
+  <kbd>WASD</kbd><span>이동 · <b>Shift</b> 달리기 · <b>Space</b> 점프</span>
+  <kbd>좌클릭</kbd><span>사격</span>
+  <kbd>우클릭</kbd><span>조준(누르고 있기)</span>
+  <kbd>R</kbd><span>재장전</span>
+  <kbd>F</kbd><span>점검</span>
+  <kbd>Q</kbd><span>넣기 / 꺼내기</span>
+  <kbd>T</kbd><span>슬로모션 · <b>V</b> 측면 보기</span>
+</div>
+
+<aside id="panel">
+  <header><h2 id="ph">모션 패널</h2><button id="ptoggle" aria-expanded="true" aria-controls="pbody">접기</button></header>
+  <div class="body" id="pbody">
+    <h3>동작</h3>
+    <div class="grid">
+      <button class="btn main" data-a="fire">사격 <kbd>클릭</kbd></button>
+      <button class="btn" data-a="burst">3발 연사</button>
+      <button class="btn" data-a="ads" id="bads">조준 <kbd>우클릭</kbd></button>
+      <button class="btn" data-a="reload">재장전 <kbd>R</kbd></button>
+      <button class="btn" data-a="empty">빈 탄창 재장전</button>
+      <button class="btn" data-a="inspect">점검 <kbd>F</kbd></button>
+      <button class="btn" data-a="holster">넣기 / 꺼내기 <kbd>Q</kbd></button>
+      <button class="btn" data-a="refill">탄 채우기</button>
+    </div>
+    <h3>제자리 이동</h3>
+    <div class="seg">
+      <button class="btn" data-m="">멈춤</button>
+      <button class="btn" data-m="walk">걷기</button>
+      <button class="btn" data-m="run">달리기</button>
+    </div>
+    <h3>재생 속도</h3>
+    <div class="row"><input type="range" id="speed" min="0.05" max="1" step="0.05" value="1" aria-label="재생 속도"><output id="speedv">100%</output></div>
+    <div class="seg" style="margin-top:6px">
+      <button class="btn" data-s="0.1">10%</button><button class="btn" data-s="0.25">25%</button><button class="btn" data-s="1">100%</button>
+    </div>
+    <h3>카메라</h3>
+    <div class="seg">
+      <button class="btn on" data-v="fp">1인칭</button>
+      <button class="btn" data-v="side">측면 보기 <kbd>V</kbd></button>
+    </div>
+    <h3>움직임 레이어</h3>
+    <div class="checks">
+      <label><input type="checkbox" data-l="sway" checked>시선 관성</label>
+      <label><input type="checkbox" data-l="bob" checked>걸음 흔들림</label>
+      <label><input type="checkbox" data-l="idle" checked>호흡</label>
+      <label><input type="checkbox" data-l="recoil" checked>반동</label>
+    </div>
+    <h3>팔 색</h3>
+    <div class="sw" id="sw"></div>
+    <h3>소리</h3>
+    <div class="seg"><button class="btn on" id="snd">효과음 켜짐</button></div>
+    <p class="note">측면 보기에서는 화면을 끌어서 돌려 볼 수 있어요.</p>
+  </div>
+</aside>
+
+<div id="touch">
+  <div class="stick" id="stick"><i></i></div>
+  <button class="tb fire" id="tfire">사격</button>
+  <button class="tb ads" id="tads">조준</button>
+  <button class="tb rl" id="trl">R</button>
+  <button class="tb ins" id="tins">F</button>
+</div>
+
+<div id="start">
+  <div class="card">
+    <h1>KP-9 <em>모션</em></h1>
+    <p>직육면체 팔로 쥔 권총이 쏘고, 조준하고, 탄창을 갈고, 슬라이드를 당기는 움직임을 사격장에서 확인해 보세요.</p>
+    <ul>
+      <li>모든 움직임은 스프링과 곡선 보간으로 이어져 끊기지 않아요</li>
+      <li>오른쪽 패널에서 슬로모션과 측면 카메라로 자세히 볼 수 있어요</li>
+      <li>마지막 탄을 쏘면 슬라이드가 뒤로 멈추고, 재장전 때 당겨서 놓아요</li>
+    </ul>
+    <button id="go" disabled>불러오는 중…</button>
+    <div id="loading">3D 엔진을 받는 중이에요</div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
