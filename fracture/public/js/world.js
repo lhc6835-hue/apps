@@ -1,5 +1,6 @@
 // 방(room)으로 이루어진 지역: 전역 타일 격자, 충돌, 지형 그리기
-import { clamp, rgba, TAU, rand } from './math.js';
+import { clamp, rgba, TAU, rand, rng } from './math.js';
+import { CrackNet, CRACK_STYLE } from './crack.js';
 import { glow } from './render.js';
 
 export const TS = 16;
@@ -187,6 +188,17 @@ export class World {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const [tx, ty] of tiles) { x0 = Math.min(x0, tx); y0 = Math.min(y0, ty); x1 = Math.max(x1, tx); y1 = Math.max(y1, ty); }
         c.x = x0 * TS; c.y = y0 * TS; c.w = (x1 - x0 + 1) * TS; c.h = (y1 - y0 + 1) * TS;
+        // 처음부터 가는 실금이 몇 줄 나 있다 (부술 수 있다는 표시)
+        const hw = c.w / 2, hh = c.h / 2;
+        c.net = new CrackNet([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]], { rng: rng(x0 * 7919 + y0 * 104729), w: 0.9 });
+        const R0 = c.net.rng;
+        for (let k = 0; k < 2; k++) {
+          const a = R0() * Math.PI * 2;
+          c.net.hit(Math.cos(a) * hw, Math.sin(a) * hh, 0.6, a + Math.PI + (R0() - 0.5));
+        }
+        for (const b of c.net.br) b.ws = b.ws.map((w) => w * 0.4);
+        c.net.chips = []; c.net.impacts = [];
+        c.net.t = 10;
         if (save && save.broken && save.broken.includes(id)) {
           c.broken = true;
           for (const [tx, ty] of tiles) this.setTile(tx, ty, T.EMPTY);
@@ -454,29 +466,21 @@ export class World {
   }
 
   _drawCrack(ctx, c, th) {
-    const shake = c.flash > 0 ? (Math.random() - 0.5) * 2 * c.flash : 0;
+    const shake = c.flash > 0 ? Math.sin(c.flash * 40) * 1.2 * c.flash : 0;
     ctx.save();
     ctx.translate(shake, 0);
     ctx.fillStyle = th.crackFill;
     ctx.fillRect(c.x, c.y, c.w, c.h);
-    // 블록 테두리와 금
-    ctx.strokeStyle = rgba(th.edge, 0.5);
+    // 위쪽이 살짝 밝은 돌 면
+    const grd = ctx.createLinearGradient(0, c.y, 0, c.y + c.h);
+    grd.addColorStop(0, 'rgba(116,244,226,0.07)'); grd.addColorStop(1, 'rgba(0,0,0,0.15)');
+    ctx.fillStyle = grd; ctx.fillRect(c.x, c.y, c.w, c.h);
+    ctx.strokeStyle = rgba(th.edge, 0.45);
     ctx.lineWidth = 1;
     ctx.strokeRect(c.x + 0.5, c.y + 0.5, c.w - 1, c.h - 1);
-    const dmg = 3 - c.hp;
-    ctx.strokeStyle = th.crackLine;
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    let s = c.seed;
-    const rr = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
-    const lines = 3 + dmg * 3;
-    for (let i = 0; i < lines; i++) {
-      let x = c.x + rr() * c.w, y = c.y + rr() * c.h;
-      ctx.moveTo(x, y);
-      for (let k = 0; k < 3; k++) { x += (rr() - 0.5) * 14; y += (rr() - 0.5) * 14; ctx.lineTo(clamp(x, c.x, c.x + c.w), clamp(y, c.y, c.y + c.h)); }
-    }
-    ctx.stroke();
-    if (c.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${c.flash * 0.5})`; ctx.fillRect(c.x, c.y, c.w, c.h); }
+    c.net.draw(ctx, c.x + c.w / 2, c.y + c.h / 2, 0, 1, CRACK_STYLE.rock, { glowMul: 1 + (3 - c.hp) * 0.4 });
+    if (c.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${c.flash * 0.35})`; ctx.fillRect(c.x, c.y, c.w, c.h); }
     ctx.restore();
   }
+
 }

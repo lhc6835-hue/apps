@@ -477,6 +477,7 @@ class Game {
 
   hitCrack(c, dir, x, y) {
     c.hp--; c.flash = 1;
+    c.net.hit(x - (c.x + c.w / 2), y - (c.y + c.h / 2), 1.3 + (3 - c.hp) * 0.4, Math.atan2(dir[1], dir[0]));
     this.hitstop(0.05);
     this.fx.shake(0.15, dir);
     this.fx.sparks(x, y, 8, Math.atan2(-dir[1], -dir[0]), 1, 200, '#bff7f0');
@@ -816,7 +817,7 @@ class Game {
       } else f.update(gdt);
     }
     this.pickups = this.pickups.filter((f) => f.alive);
-    for (const c of this.world.cracks) c.flash = Math.max(0, c.flash - dt * 6);
+    for (const c of this.world.cracks) { c.flash = Math.max(0, c.flash - dt * 6); c.net.update(dt); }
     this.updateArena(gdt);
     this.updateBossTrigger();
     this.updateSecrets();

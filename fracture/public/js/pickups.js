@@ -1,5 +1,6 @@
 // 파편(성장 에너지), 회복 조각, 그리고 방 안의 상호작용 물체들
 import { TAU, rand, len, damp, clamp, ease, rgba, lerp, transformPoly, regPoly } from './math.js';
+import { CrackNet, CRACK_STYLE } from './crack.js';
 import { glow, facetPoly, pathPoly, text, diamond } from './render.js';
 
 export class Fragment {
@@ -108,6 +109,7 @@ export class Cache {
   constructor(game, x, y, opt) {
     this.game = game; this.x = x; this.y = y - 9; this.n = opt.n ?? 12; this.key = opt.key;
     this.r = 9; this.hp = 3; this.alive = true; this.t = 0; this.flash = 0;
+    this.net = new CrackNet(regPoly(5, 9), { w: 0.5 });
     this.minor = true;
   }
   hurtTest(ox, oy, ang, half, range) {
@@ -119,6 +121,10 @@ export class Cache {
   takeHit(dmg, dx, dy, ix, iy) {
     const g = this.game;
     this.hp -= 1; this.flash = 1;
+    {
+      const rot = this.t * 0.3, lx = ix - this.x, ly = iy - this.y, k1 = Math.cos(-rot), k2 = Math.sin(-rot);
+      this.net.hit(lx * k1 - ly * k2, lx * k2 + ly * k1, 1 + (3 - this.hp) * 0.4, Math.atan2(dy, dx) - rot);
+    }
     g.fx.sparks(this.x, this.y, 6, Math.atan2(dy, dx), 1, 160, '#bff7f0');
     g.audio.play('hit1', { rate: 1.3 });
     g.spawnFrags(this.x, this.y, 2);
@@ -132,17 +138,14 @@ export class Cache {
     } else g.hitstop(0.03);
     return 'hit';
   }
-  update(dt) { this.t += dt; this.flash = Math.max(0, this.flash - dt * 6); }
+  update(dt) { this.t += dt; this.flash = Math.max(0, this.flash - dt * 6); this.net.update(dt); }
   draw(ctx) {
     const y = this.y + Math.sin(this.t * 2) * 1.2;
     glow(ctx, this.x, y, 26, '#46e0d0', 0.35);
     const pts = transformPoly(regPoly(5, 9), this.x, y, this.t * 0.3);
     facetPoly(ctx, this.x, y, pts, '#0f4b52', '#c9fff6', { edge: '#e6fffb', edgeW: 0.8, spokes: 'rgba(255,255,255,0.3)' });
+    this.net.draw(ctx, this.x, y, this.t * 0.3, 1, CRACK_STYLE.crystal);
     if (this.flash) { ctx.fillStyle = `rgba(255,255,255,${this.flash})`; pathPoly(ctx, pts); ctx.fill(); }
-    for (let i = 0; i < 3 - this.hp; i++) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 0.6;
-      ctx.beginPath(); ctx.moveTo(this.x - 4 + i * 3, y - 6); ctx.lineTo(this.x - 1 + i * 2, y); ctx.lineTo(this.x - 3 + i * 3, y + 6); ctx.stroke();
-    }
   }
 }
 

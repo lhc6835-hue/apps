@@ -2,6 +2,7 @@
 import { TAU, clamp, lerp, rand, sign, len, damp, dampAngle, angDiff, regPoly, transformPoly, sectorCircle, circleRect, ease, rgba } from './math.js';
 import { glow, facetPoly, pathPoly } from './render.js';
 import { TS } from './world.js';
+import { CrackNet, CRACK_STYLE } from './crack.js';
 
 export const EC = { base: '#1a2331', light: '#eef3f6', edge: '#ffffff', core: '#ff6b5a', crack: '#ff7a63', crackHot: '#ffd2c4' };
 
@@ -13,7 +14,7 @@ export class Enemy {
     this.uid = nextId++;
     this.x = x; this.y = y; this.vx = 0; this.vy = 0;
     this.r = 8; this.rot = 0; this.scale = 1;
-    this.crack = 0; this.crackMax = 3; this.cracks = [];
+    this.crack = 0; this.crackMax = 3; this.net = null;
     this.flash = 0; this.punch = 0;
     this.alive = true; this.state = 'idle'; this.st = 0; this.t = rand(0, 10);
     this.aggro = false;
@@ -45,7 +46,7 @@ export class Enemy {
     this.crack += dmg;
     this.aggro = true;
     this.flash = 1; this.punch = 1;
-    this.addCracks(ix, iy, dmg);
+    this.addCracks(ix, iy, dmg, dx, dy);
     const kb = (heavy ? 1.6 : 1) * this.kbMul();
     this.vx += dx * 120 * kb; this.vy += dy * 120 * kb - (this.flying ? 0 : 30 * kb);
     this.onHurt(heavy);
@@ -59,30 +60,17 @@ export class Enemy {
   kbMul() { return 1; }
   onHurt() {}
 
-  addCracks(ix, iy, dmg) {
+  addCracks(ix, iy, dmg, dx = 0, dy = 0) {
     // 월드 충격점을 몸의 로컬 좌표로 (회전 되돌리기)
+    if (!this.net) this.net = new CrackNet(this.shape.map((q) => [q[0], q[1]]));
     const c = Math.cos(-this.rot), s = Math.sin(-this.rot);
     const wx = (ix - this.x) / this.scale, wy = (iy - this.y) / this.scale;
-    let px = wx * c - wy * s, py = wx * s + wy * c;
-    const n = Math.max(1, Math.round(dmg * 1.5));
-    for (let k = 0; k < n; k++) {
-      const pts = [[px + rand(-1.5, 1.5), py + rand(-1.5, 1.5)]];
-      let x = pts[0][0], y = pts[0][1];
-      const toC = Math.atan2(-y, -x);
-      const steps = 3 + Math.floor(Math.random() * 2);
-      const stepL = this.r * 0.32;
-      let a = toC + rand(-0.6, 0.6);
-      for (let i = 0; i < steps; i++) {
-        a += rand(-0.55, 0.55);
-        x += Math.cos(a) * stepL; y += Math.sin(a) * stepL;
-        pts.push([x, y]);
-        if (Math.random() < 0.35 && i > 0) {
-          const ba = a + (Math.random() < 0.5 ? 1 : -1) * rand(0.7, 1.2);
-          this.cracks.push({ pts: [[x, y], [x + Math.cos(ba) * stepL * 0.8, y + Math.sin(ba) * stepL * 0.8]], t: 0 });
-        }
-      }
-      this.cracks.push({ pts, t: 0 });
-    }
+    const px = wx * c - wy * s, py = wx * s + wy * c;
+    const dirA = dx || dy ? Math.atan2(dy, dx) - this.rot : null;
+    // 체력이 적은 적도 한 대마다 확실히 금이 번지도록, 남은 비율로 세기를 정한다
+    const ratio = clamp(this.crack / this.crackMax, 0, 1);
+    const power = 0.9 + 2.1 * ratio + (dmg > 1.5 ? 0.4 : 0);
+    this.net.hit(px, py, power, dirA);
   }
 
   kill(dx, dy, ix, iy) {
@@ -99,7 +87,7 @@ export class Enemy {
     this.punch = Math.max(0, this.punch - dt * 6);
     this.stun = Math.max(0, this.stun - dt);
     if (this.spawnT > 0) this.spawnT = Math.max(0, this.spawnT - dt);
-    for (const c of this.cracks) c.t += dt;
+    if (this.net) this.net.update(dt);
     // 접촉 피해
     const p = this.player;
     if (this.contact && this.alive && this.spawnT <= 0 && p && !p.dead && circleRect(this.x, this.y, this.r * 0.85, p.x - p.hw, p.y - p.hh, p.hw * 2, p.hh * 2)) {
@@ -124,10 +112,10 @@ export class Enemy {
       glow(ctx, this.x, this.y, this.r * 3 * (1.5 - sp), EC.crackHot, (1 - sp));
     }
     const ratio = this.crack / this.crackMax;
-    // 금이 많이 갈수록 조각이 살짝 어긋난다
-    if (ratio > 0.5 && this.alive) {
-      const j = (ratio - 0.5) * 1.2;
-      for (const q of poly) { q[0] += rand(-j, j) * 0.6; q[1] += rand(-j, j) * 0.6; }
+    // 거의 부서질 때는 몸 전체가 가늘게 떨린다
+    if (ratio > 0.6 && this.alive) {
+      const j = (ratio - 0.6) * 1.1, ox = Math.sin(this.t * 53) * j, oy = Math.cos(this.t * 47) * j * 0.6;
+      for (const q of poly) { q[0] += ox; q[1] += oy; }
     }
     glow(ctx, this.x, this.y, this.r * 2.6, opt.coreColor ?? EC.core, 0.18 + 0.25 * ratio + (opt.coreBoost ?? 0));
     facetPoly(ctx, this.x, this.y, poly, opt.base ?? EC.base, opt.light ?? EC.light, { edge: opt.edge ?? 'rgba(255,255,255,0.85)', edgeW: 0.9, spokes: 'rgba(255,255,255,0.12)', contrast: 1 });
@@ -144,28 +132,9 @@ export class Enemy {
   }
 
   drawCracks(ctx) {
-    if (!this.cracks.length) return;
-    const c = Math.cos(this.rot), s = Math.sin(this.rot), k = this.scale;
-    const tf = (p) => [this.x + (p[0] * c - p[1] * s) * k, this.y + (p[0] * s + p[1] * c) * k];
-    ctx.save();
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const cr of this.cracks) {
-      const grow = clamp(cr.t / 0.08, 0, 1);
-      const n = Math.max(2, Math.ceil(cr.pts.length * grow));
-      ctx.beginPath();
-      for (let i = 0; i < n; i++) {
-        const [x, y] = tf(cr.pts[i]);
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      const hot = Math.max(0, 1 - cr.t * 3);
-      ctx.strokeStyle = rgba(EC.crack, 0.45);
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-      ctx.strokeStyle = hot > 0 ? `rgba(255,${210 + 45 * hot | 0},${196 + 59 * hot | 0},1)` : EC.crackHot;
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-    }
-    ctx.restore();
+    if (!this.net) return;
+    const ratio = this.crack / this.crackMax;
+    this.net.draw(ctx, this.x, this.y, this.rot, this.scale * (1 + this.punch * 0.12), CRACK_STYLE.ember, { clip: this.localShape(), glowMul: 0.7 + ratio * 0.8 });
   }
 }
 

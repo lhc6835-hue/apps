@@ -4,6 +4,7 @@ import { TAU, clamp, lerp, rand, len, damp, dampAngle, angDiff, ease, sectorCirc
 import { glow, facetPoly, pathPoly } from './render.js';
 import { Bolt, EC } from './enemies.js';
 import { TS } from './world.js';
+import { CrackNet, CRACK_STYLE } from './crack.js';
 
 const R_IN = 17, R_OUT = 34, SPAN = 0.46;
 
@@ -16,6 +17,10 @@ function platePoly(cx, cy, th, rin = R_IN, rout = R_OUT, span = SPAN) {
   pts.push([cx + Math.cos(th + span * 0.82) * rin, cy + Math.sin(th + span * 0.82) * rin]);
   return pts;
 }
+// 판 하나의 로컬 모양 (판 위치 = 중심에서 25만큼 떨어진 곳)
+const PLATE_LOCAL = platePoly(0, 0, 0).map(([x, y]) => [x - 25, y]);
+const CORE_LOCAL = regPoly(10, 15);
+const PLATE_C = PLATE_LOCAL.reduce((a, q) => [a[0] + q[0] / PLATE_LOCAL.length, a[1] + q[1] / PLATE_LOCAL.length], [0, 0]);
 
 // 바닥을 따라 달리는 충격파
 class GroundWave {
@@ -57,8 +62,8 @@ export class Collapsed {
     this.left = (room.gx + 2) * TS; this.right = (room.gx + room.w - 2) * TS;
     this.ringA = 0; this.ringV = 0.5;
     this.plates = [];
-    for (let i = 0; i < 6; i++) this.plates.push({ i, hp: 5, max: 5, alive: true, cracks: [], flash: 0, free: false, fx: 0, fy: 0, fa: 0, asm: rand(0, 1) });
-    this.core = { crack: 0, max: 16, cracks: [], flash: 0 };
+    for (let i = 0; i < 6; i++) this.plates.push({ i, hp: 5, max: 5, alive: true, net: new CrackNet(PLATE_LOCAL, { R: 13, w: 0.75 }), flash: 0, free: false, fx: 0, fy: 0, fa: 0, asm: rand(0, 1) });
+    this.core = { crack: 0, max: 16, net: new CrackNet(CORE_LOCAL, { R: 15, w: 0.8 }), flash: 0 };
     this.phase = 0; // 0 등장 전, 1 껍질, 2 코어, 3 쓰러짐
     this.state = 'dormant'; this.st = 0; this.t = 0;
     this.alive = true;
@@ -92,6 +97,16 @@ export class Collapsed {
     }
     return platePoly(this.x + this.offset.x, this.y + this.offset.y, this.plateAngle(p));
   }
+
+  plateRot(p) { return p.free ? p.fa : this.plateAngle(p); }
+  // 판 로컬 좌표의 원점 (떨어져 나간 판은 무게중심 기준으로 돌기 때문에 보정)
+  plateOrigin(p) {
+    if (!p.free) return this.platePos(p);
+    const c = Math.cos(p.fa), s = Math.sin(p.fa);
+    return [p.fx - PLATE_C[0] * c + PLATE_C[1] * s, p.fy - PLATE_C[0] * s - PLATE_C[1] * c];
+  }
+  coreScale() { return this.phase >= 2 ? 1 : 13 / 15; }
+  coreSpin() { return this.spinA || 0; }
 
   // ---- 등장 ----
   awaken() {
@@ -154,7 +169,9 @@ export class Collapsed {
     if (part === 'core') {
       const c = this.core;
       c.crack += dmg; c.flash = 1;
-      addCracks(c.cracks, ix - this.x, iy - this.y, 15, dmg, 0);
+      const spin = this.coreSpin(), cs = this.coreScale();
+      const lx = (ix - this.x) / cs, ly = (iy - this.y) / cs, k1 = Math.cos(-spin), k2 = Math.sin(-spin);
+      c.net.hit(lx * k1 - ly * k2, lx * k2 + ly * k1, dmg * (1 + c.crack / c.max), Math.atan2(dy, dx) - spin);
       if (c.crack >= c.max) { this.defeat(dx, dy, ix, iy); return 'kill'; }
       g.onEnemyHit(this, dx, dy, ix, iy, heavy, true);
       return 'hit';
@@ -162,7 +179,10 @@ export class Collapsed {
     const p = part;
     p.hp -= dmg; p.flash = 1;
     const [px, py] = this.platePos(p);
-    addCracks(p.cracks, ix - px, iy - py, 12, dmg, p.free ? p.fa : this.plateAngle(p));
+    {
+      const rot = this.plateRot(p), [ox, oy] = this.plateOrigin(p), lx = ix - ox, ly = iy - oy, k1 = Math.cos(-rot), k2 = Math.sin(-rot);
+      p.net.hit(lx * k1 - ly * k2, lx * k2 + ly * k1, dmg * (1 + 0.5 * (1 - p.hp / p.max)), Math.atan2(dy, dx) - rot);
+    }
     if (p.hp <= 0) { this.breakPlate(p, dx, dy, ix, iy); return 'kill'; }
     g.onEnemyHit(this, dx, dy, ix, iy, heavy, true);
     return 'hit';
@@ -223,10 +243,11 @@ export class Collapsed {
   update(dt) {
     const g = this.game, p = this.player;
     this.t += dt; this.st += dt;
+    this.spinA = (this.spinA || 0) + dt * (this.phase >= 2 ? 1.4 : 0.6);
     this.offset.x = damp(this.offset.x, 0, 10, dt); this.offset.y = damp(this.offset.y, 0, 10, dt);
-    for (const pl of this.plates) { pl.flash = Math.max(0, pl.flash - dt * 7); for (const c of pl.cracks) c.t += dt; }
+    for (const pl of this.plates) { pl.flash = Math.max(0, pl.flash - dt * 7); pl.net.update(dt); }
     this.core.flash = Math.max(0, this.core.flash - dt * 7);
-    for (const c of this.core.cracks) c.t += dt;
+    this.core.net.update(dt);
     for (let i = this.markers.length - 1; i >= 0; i--) { const m = this.markers[i]; m.t += dt; if (m.t > m.life) this.markers.splice(i, 1); }
     if (this.phase === 0) { this.ringA += dt * 0.1; return; }
     this.ringA += dt * this.ringV;
@@ -263,7 +284,7 @@ export class Collapsed {
       case 'dying': {
         // 금이 퍼지며 떨린다
         this.offset.x = rand(-3, 3) * (1 + this.st); this.offset.y = rand(-3, 3) * (1 + this.st);
-        if (Math.random() < 0.4) addCracks(this.core.cracks, rand(-12, 12), rand(-12, 12), 15, 1, 0);
+        if (Math.random() < 0.4) { const a = rand(0, TAU); this.core.net.hit(Math.cos(a) * 14, Math.sin(a) * 14, 1.2, a + Math.PI); }
         if (Math.random() < 0.5) g.fx.sparks(this.x, this.y, 2, rand(0, TAU), 1, 200, '#ffd98a');
         if (this.st > 1.6 && this.alive) { this.finishDeath(); g.bossDefeated(this); }
         break;
@@ -543,21 +564,21 @@ export class Collapsed {
         } else pts = this.platePolyWorld(p);
         const [px, py] = this.platePos(p);
         facetPoly(ctx, px, py, pts, '#1a2331', '#e8eef3', { edge: 'rgba(255,255,255,0.85)', edgeW: 0.9, spokes: 'rgba(255,255,255,0.12)' });
-        drawCrackSet(ctx, p.cracks, px, py, p.free ? p.fa : this.plateAngle(p));
+        { const [ox, oy] = this.plateOrigin(p); p.net.draw(ctx, ox, oy, this.plateRot(p), 1, CRACK_STYLE.ember); }
         if (p.flash) { ctx.fillStyle = `rgba(255,255,255,${p.flash * 0.8})`; pathPoly(ctx, pts); ctx.fill(); }
         if (p.free) glow(ctx, px, py, 20, '#ff8a75', 0.35);
       }
     }
     // 코어 (2D 다면 보석)
-    const coreR = exposed ? 15 : 13;
-    const spin = this.t * (exposed ? 1.4 : 0.6);
+    const coreR = 15 * this.coreScale();
+    const spin = this.coreSpin();
     const outer = transformPoly(regPoly(10, coreR), cx, cy, spin);
     const inner = transformPoly(regPoly(5, coreR * 0.55), cx, cy, -spin * 1.3);
     if (this.assembleK > 0 || this.phase >= 1) {
       facetPoly(ctx, cx, cy, outer, exposed ? '#3a1d22' : '#2a1c24', exposed ? '#ffe9e2' : '#c9a8a2', { edge: 'rgba(255,240,235,0.9)', edgeW: 0.9 });
       ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 0.6;
       pathPoly(ctx, inner); ctx.stroke();
-      drawCrackSet(ctx, this.core.cracks, cx, cy, 0);
+      this.core.net.draw(ctx, cx, cy, spin, this.coreScale(), CRACK_STYLE.core, { glowMul: 1 + boost });
       glow(ctx, cx, cy, 22 + boost * 16, '#ff8a75', 0.55 + boost * 0.5 + 0.1 * Math.sin(this.t * 5));
       glow(ctx, cx, cy, 8, '#ffffff', 0.6 + boost * 0.4);
       if (this.core.flash) { ctx.fillStyle = `rgba(255,255,255,${this.core.flash * 0.8})`; pathPoly(ctx, outer); ctx.fill(); }
@@ -575,34 +596,3 @@ export class Collapsed {
   }
 }
 
-function addCracks(list, lx, ly, R, dmg, rot) {
-  const c = Math.cos(-rot), s = Math.sin(-rot);
-  const px = lx * c - ly * s, py = lx * s + ly * c;
-  const n = Math.max(1, Math.round(dmg * 1.5));
-  for (let k = 0; k < n; k++) {
-    const pts = [[px, py]];
-    let x = px, y = py;
-    let a = Math.atan2(-y, -x) + rand(-0.7, 0.7);
-    for (let i = 0; i < 3; i++) {
-      a += rand(-0.6, 0.6);
-      x += Math.cos(a) * R * 0.3; y += Math.sin(a) * R * 0.3;
-      pts.push([x, y]);
-    }
-    list.push({ pts, t: 0 });
-  }
-}
-function drawCrackSet(ctx, list, cx, cy, rot) {
-  if (!list.length) return;
-  const c = Math.cos(rot), s = Math.sin(rot);
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  for (const cr of list) {
-    ctx.beginPath();
-    cr.pts.forEach(([x, y], i) => {
-      const wx = cx + x * c - y * s, wy = cy + x * s + y * c;
-      if (i === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
-    });
-    ctx.strokeStyle = rgba(EC.crack, 0.45); ctx.lineWidth = 2.2; ctx.stroke();
-    const hot = Math.max(0, 1 - cr.t * 3);
-    ctx.strokeStyle = hot > 0 ? '#ffffff' : EC.crackHot; ctx.lineWidth = 0.8; ctx.stroke();
-  }
-}
