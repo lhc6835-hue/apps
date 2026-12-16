@@ -144,6 +144,7 @@ body.touch #pips{justify-content:flex-start}
   <kbd>1 2</kbd><span>무기 바꾸기(휠도 돼요) · <b>Q</b> 넣기</span>
   <kbd>B</kbd><span>단발 / 연발</span>
   <kbd>T</kbd><span>슬로모션 · <b>V</b> 측면 보기</span>
+  <kbd>L</kbd><span>모션 프레임(12 → 8 → 15fps → 원본)</span>
 </div>
 
 <aside id="panel">
@@ -176,6 +177,13 @@ body.touch #pips{justify-content:flex-start}
     <div class="row"><input type="range" id="speed" min="0.05" max="1" step="0.05" value="1" aria-label="재생 속도"><output id="speedv">100%</output></div>
     <div class="seg" style="margin-top:6px">
       <button class="btn" data-s="0.1">10%</button><button class="btn" data-s="0.25">25%</button><button class="btn" data-s="1">100%</button>
+    </div>
+    <h3>모션 프레임</h3>
+    <div class="seg">
+      <button class="btn" data-fps="8">8fps</button>
+      <button class="btn" data-fps="12">12fps</button>
+      <button class="btn" data-fps="15">15fps</button>
+      <button class="btn" data-fps="0">원본</button>
     </div>
     <h3>카메라</h3>
     <div class="seg">

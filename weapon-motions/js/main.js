@@ -8,6 +8,7 @@ import { World, BOUNDS } from './world.js';
 import { Sfx } from './audio.js';
 import { PALETTES } from './arms.js';
 import { clamp, lerp } from './dyn.js';
+import { FrameHold } from './retro.js';
 
 const $ = (s) => document.querySelector(s);
 const D2R = Math.PI / 180;
@@ -50,6 +51,14 @@ const vFill = new THREE.DirectionalLight(0xbfd2ff, 0.45);
 vFill.position.set(-0.4, 0.2, 1);
 vScene.add(vHemi, vSun, vSun.target, vFill);
 const vm = new Viewmodel(vScene);
+// 로우 프레임: 총·팔만 정해진 fps로 끊어서 그린다(모션 계산은 그대로)
+const frames = new FrameHold(() => [...vm.rigs.flatMap((r) => [r.pose, r.carry]), vm.armR.g, vm.armL.g, ...vm.drops]);
+const FPS_STEPS = [12, 8, 15, 0];
+function setRetro(f) {
+  frames.fps = f;
+  frames.has = false;
+  document.querySelectorAll('[data-fps]').forEach((b) => b.classList.toggle('on', +b.dataset.fps === f));
+}
 
 // 측면 보기용 카메라와 바닥 그림자
 const oCam = new THREE.PerspectiveCamera(34, 1, 0.01, 20);
@@ -96,6 +105,7 @@ vm.on.casing = ({ pos, vel, def }) => {
 };
 let hitT = 9;
 vm.on.shot = ({ muzzle, def }) => {
+  frames.now(); // 쏘는 순간은 바로 새 그림으로(반응이 늦어 보이지 않게)
   const wp = vmToWorld(muzzle);
   world.muzzleLight(wp);
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(wCam.quaternion);
@@ -176,6 +186,7 @@ addEventListener('keydown', (e) => {
     case 'KeyB': vm.toggleMode(); break;
     case 'KeyT': setSpeed(vm.timeScale < 1 ? 1 : 0.25); break;
     case 'KeyV': setView(view === 'fp' ? 'side' : 'fp'); break;
+    case 'KeyL': setRetro(FPS_STEPS[(FPS_STEPS.indexOf(frames.fps) + 1) % FPS_STEPS.length]); break;
     case 'KeyH': togglePanel(); break;
     case 'Space': if (player.grounded) { player.vy = 4.7; player.grounded = false; } e.preventDefault(); break;
   }
@@ -331,6 +342,8 @@ const actions = {
 };
 document.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { sfx.init(); actions[b.dataset.a](); }));
 document.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => { sfx.init(); vm.switchTo(+b.dataset.w); }));
+document.querySelectorAll('[data-fps]').forEach((b) => b.addEventListener('click', () => setRetro(+b.dataset.fps)));
+setRetro(12);
 document.querySelectorAll('[data-l]').forEach((c) => c.addEventListener('change', () => { vm.layers[c.dataset.l] = c.checked; }));
 $('#sw').innerHTML = PALETTES.map((p, i) => `<button data-p="${i}" class="${i ? '' : 'on'}"><span style="background:#${p.skin.toString(16).padStart(6, '0')}"></span><span style="background:#${p.sleeve.toString(16).padStart(6, '0')}"></span>${p.name}</button>`).join('');
 $('#sw').addEventListener('click', (e) => {
@@ -441,6 +454,7 @@ function frame(now) {
   // 중력 방향을 카메라 공간으로(떨어지는 탄창용)
   vm.gravityCam.set(0, -9.8, 0).applyQuaternion(_q.copy(wCam.quaternion).invert());
   const out = vm.update(dtR, vin);
+  frames.tick(Math.min(dtR, 1 / 20) * vm.timeScale); // 슬로모션이면 한 장을 그만큼 오래 보여 준다
 
   // 카메라
   wCam.position.set(player.p.x, player.y + EYE, player.p.z);
@@ -483,7 +497,9 @@ function frame(now) {
   if (view === 'fp') {
     renderer.render(wScene, wCam);
     renderer.clearDepth();
+    frames.apply();
     renderer.render(vScene, vCam);
+    frames.restore();
   } else {
     if (orbit.auto) orbit.az += dtR * 0.18;
     // 무기를 바꾸면 측면 카메라가 새 무기 크기에 맞춰 부드럽게 물러난다
@@ -496,7 +512,9 @@ function frame(now) {
       oCenter.z + orbit.r * Math.cos(orbit.az) * Math.cos(orbit.el)
     );
     oCam.lookAt(oCenter);
+    frames.apply();
     renderer.render(vScene, oCam);
+    frames.restore();
   }
   requestAnimationFrame(frame);
 }
@@ -508,5 +526,5 @@ $('#loading').textContent = isTouch ? '왼쪽 막대로 이동, 화면을 끌어
 requestAnimationFrame(frame);
 
 // 확인용 훅
-window.__kp9 = { vm, world, player, setView, setSpeed, setDemo, input, orbit, actions, start: () => $('#go').click() };
+window.__kp9 = { vm, world, player, frames, setRetro, setView, setSpeed, setDemo, input, orbit, actions, start: () => $('#go').click() };
 window.__vm = window.__kp9;
