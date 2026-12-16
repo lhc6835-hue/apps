@@ -1,0 +1,38 @@
+FRACTURE — 음원 출처 (모두 OpenGameArt.org, 라이선스는 각 페이지에서 확인)
+
+[음악]
+- "First Light Particles" — yoiyami — CC0
+  https://opengameart.org/content/first-light-particles-%E2%80%93-cc0-atmospheric-pianoambient-track
+- "The Budding of Consciousness" — yoiyami — CC0
+  https://opengameart.org/content/the-budding-of-consciousness-%E2%80%93-cc0-ambient-minimalist-theme-yoiyami-blue-series-%E2%80%93-no4
+- "Drifting Beyond the Stars" — HitCtrl — CC-BY 3.0
+  https://opengameart.org/content/drifting-beyond-the-stars-background-ambient
+- "Hunter-class Lifeform" — Vitalezzz — CC0
+  https://opengameart.org/content/hunter-class-lifeform
+- "Space Boss Battle Theme (Orbital Colossus)" — Matthew Pablo (http://www.matthewpablo.com) — CC-BY 3.0
+  https://opengameart.org/content/space-boss-battle-theme
+
+[효과음]
+- "Swishes Sound Pack" — artisticdude — CC0
+  https://opengameart.org/content/swishes-sound-pack
+- "75 CC0 breaking / falling / hit sfx" — rubberduck — CC0
+  https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+- "Ice breaking/shattering" — ignasd — CC0
+  https://opengameart.org/content/ice-breakingshattering
+- "Glass Break" — Till Behrend — CC0
+  https://opengameart.org/content/glass-break
+- "10 Impact/Shield Blocks" — starninjas — CC0
+  https://opengameart.org/content/10-impactshield-blocks
+- "Atmospheric Interaction Sound Pack" (krank) — qubodup — CC0
+  https://opengameart.org/content/atmospheric-interaction-sound-pack
+- "Shimmer glitter magic" — The Berklee College of Music (submitted by qubodup) — CC-BY 3.0
+  https://opengameart.org/content/shimmer-glitter-magic
+- "LevelUp Sound Atmospheric" — copyc4t (submitted by qubodup) — CC-BY 3.0
+  https://opengameart.org/content/levelup-sound-atmospheric
+
+음원은 게임에 맞게 길이 자르기, 페이드, mp3 변환을 했습니다.
+Creative Commons Attribution 3.0: https://creativecommons.org/licenses/by/3.0/
+
+[글꼴]
+- Pretendard — Kil Hyung-jin — SIL Open Font License 1.1
+- Jost — indestructible type* — SIL Open Font License 1.1

@@ -1,0 +1,9 @@
+{
+  "name": "fracture",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "build": { "command": "node scripts/build-static.mjs" },
+  // 음악은 Worker 용량 한도를 넘어서 KV에 따로 올린다 (scripts/upload-music.sh)
+  "kv_namespaces": [{ "binding": "AUDIO", "id": "210688b9d3204853bc5544c6d278bc5c" }]
+}
