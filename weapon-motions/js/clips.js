@@ -14,16 +14,16 @@ import { Track, add3, norm3 } from './dyn.js';
 import { MAG_LEN } from './pistol.js';
 import { armQuat } from './arms.js';
 
-const EMBED = 0.013; // 탄창 밑판이 손 상자 안으로 들어가는 깊이
+export const EMBED = 0.013; // 탄창 밑판이 손 상자 안으로 들어가는 깊이
 
-function clip(name, dur, spec) {
+export function clip(name, dur, spec) {
   const c = { name, dur, events: (spec.events || []).sort((a, b) => a.t - b.t) };
   for (const k of ['gun', 'cam', 'lh', 'lhDir', 'lhDirW', 'rhDir', 'rhDirW', 'slide']) if (spec[k]) c[k] = new Track(spec[k]);
   Object.assign(c, spec.opts || {});
   return c;
 }
-const G = (t, p, r, f) => [t, [...p, ...r], f];
-const Z3 = [0, 0, 0];
+export const G = (t, p, r, f) => [t, [...p, ...r], f];
+export const Z3 = [0, 0, 0];
 
 export function makePistolClips(pistol) {
   const S = pistol.sockets;

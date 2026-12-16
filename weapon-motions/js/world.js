@@ -320,22 +320,24 @@ export class World {
     this.wLight.intensity = 5;
   }
 
-  spawnCasing(p, v) {
-    const m = new THREE.Mesh(this.casingGeo, MAT.brass);
+  spawnCasing(p, v, def) {
+    this.casingGeos ||= {};
+    const geo = def ? (this.casingGeos[def.id] ||= def.casingGeometry()) : this.casingGeo;
+    const m = new THREE.Mesh(geo, MAT.brass);
     m.castShadow = true;
     m.position.copy(p);
     m.rotation.set(rnd(0, 6), rnd(0, 6), rnd(0, 6));
     this.scene.add(m);
     this.casings.push({ m, v: v.clone(), w: new THREE.Vector3(rnd(-25, 25), rnd(-25, 25), rnd(-40, 40)), bounces: 0, rest: false, age: 0 });
-    if (this.casings.length > 70) {
+    if (this.casings.length > 140) {
       const c = this.casings.shift();
       this.scene.remove(c.m);
     }
   }
-  spawnMag(p, yaw) {
-    const m = buildMag();
+  spawnMag(p, yaw, def) {
+    const m = def ? def.buildMag() : buildMag();
     m.userData.round.visible = false;
-    m.position.set(p.x, 0.012, p.z);
+    m.position.set(p.x, 0.013, p.z);
     m.rotation.set(0, yaw, Math.PI / 2, 'YXZ');
     m.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     this.scene.add(m);

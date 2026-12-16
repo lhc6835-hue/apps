@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KP-9 권총 모션</title>
-<meta name="claude:search" content="1인칭 슈팅 게임의 권총 뷰모델 모션 테스트장. 로블록스풍 직육면체 팔이 직접 디자인한 권총을 들고 사격, 조준, 재장전, 점검, 꺼내기와 넣기를 스프링 기반으로 부드럽게 보여 준다. 야외 사격장에서 강철 표적을 쏘고, 슬로모션과 측면 카메라로 동작을 자세히 살펴볼 수 있다. FPS viewmodel, weapon animation, gun sway and recoil demo.">
+<title>무기 모션: KP-9 권총 · KR-21 돌격소총</title>
+<meta name="claude:search" content="1인칭 슈팅 게임의 무기 뷰모델 모션 테스트장. 로블록스풍 직육면체 팔이 직접 디자인한 권총(KP-9)과 돌격소총(KR-21)을 들고 사격, 연사, 조준, 재장전, 장전 손잡이 당기기, 점검, 무기 바꾸기를 스프링 기반으로 부드럽게 보여 준다. 야외 사격장에서 강철 표적을 쏘고, 슬로모션과 측면 카메라로 동작을 자세히 살펴볼 수 있다. FPS viewmodel, weapon animation, assault rifle reload, gun sway and recoil demo.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
@@ -49,6 +49,16 @@ button{font:inherit;color:inherit}
 #pips i.off{background:rgba(255,255,255,.14)}
 #pips i.ch{width:8px;margin-left:5px;background:var(--acc)}
 #pips i.ch.off{background:rgba(255,122,26,.18)}
+#pips.many{gap:2px}
+#pips.many i{width:3px;height:13px;border-radius:1px}
+#pips.many i.ch{width:7px;margin-left:4px}
+#wmode{font:700 12px/1 var(--num);color:#1b0f04;background:var(--tan);padding:2px 6px;border-radius:3px;margin-left:6px;vertical-align:1px}
+#wmode:empty{display:none}
+.btn:disabled{opacity:.4;cursor:default}
+.wsel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.wsel .btn{flex-direction:column;align-items:flex-start;gap:2px;min-height:52px}
+.wsel .btn b{font:700 15px/1 var(--num)}
+.wsel .btn small{font-size:12px;color:var(--dim)}
 #prompt{left:50%;top:calc(50% + 46px);transform:translateX(-50%);font:600 15px/1 var(--num);padding:8px 12px;border-radius:6px;background:rgba(0,0,0,.45);opacity:0;transition:opacity .2s}
 #prompt kbd{font:700 13px/1 var(--num);background:var(--acc);color:#1a1006;padding:3px 6px;border-radius:3px;margin-right:6px}
 #keys{left:16px;bottom:16px;display:grid;grid-template-columns:auto auto;gap:3px 10px;font-size:12.5px;color:#d5d9de;background:rgba(10,12,15,.5);padding:10px 12px;border-radius:8px;backdrop-filter:blur(4px)}
@@ -105,6 +115,7 @@ button{font:inherit;color:inherit}
 #touch .ads{right:122px;bottom:150px;width:58px;height:58px}
 #touch .rl{right:126px;bottom:78px;width:52px;height:52px}
 #touch .ins{right:34px;bottom:222px;width:50px;height:50px}
+#touch .wsw{right:96px;bottom:236px;width:50px;height:50px;font-size:12px}
 body.touch #touch{display:block}
 body.touch #keys{display:none}
 body.touch #ammo{bottom:auto;top:62px;right:auto;left:16px;text-align:left}
@@ -123,30 +134,37 @@ body.touch #pips{justify-content:flex-start}
 <div class="hud" id="hit"></div>
 <div class="hud" id="prompt"><kbd>R</kbd>재장전</div>
 <div class="hud" id="lockhint">화면을 클릭하면 마우스로 시점을 돌려요 · Esc로 해제</div>
-<div class="hud" id="ammo"><div class="w">KP-9 · 9×19mm</div><div class="n"><span id="mag">13</span><small>/ <span id="res">60</span></small></div><div id="pips"></div></div>
+<div class="hud" id="ammo"><div class="w"><span id="wname">KP-9 · 9×19mm</span><b id="wmode"></b></div><div class="n"><span id="mag">13</span><small>/ <span id="res">60</span></small></div><div id="pips"></div></div>
 <div class="hud" id="keys">
   <kbd>WASD</kbd><span>이동 · <b>Shift</b> 달리기 · <b>Space</b> 점프</span>
   <kbd>좌클릭</kbd><span>사격</span>
   <kbd>우클릭</kbd><span>조준(누르고 있기)</span>
   <kbd>R</kbd><span>재장전</span>
   <kbd>F</kbd><span>점검</span>
-  <kbd>Q</kbd><span>넣기 / 꺼내기</span>
+  <kbd>1 2</kbd><span>무기 바꾸기(휠도 돼요) · <b>Q</b> 넣기</span>
+  <kbd>B</kbd><span>단발 / 연발</span>
   <kbd>T</kbd><span>슬로모션 · <b>V</b> 측면 보기</span>
 </div>
 
 <aside id="panel">
   <header><h2 id="ph">모션 패널</h2><button id="ptoggle" aria-expanded="true" aria-controls="pbody">접기</button></header>
   <div class="body" id="pbody">
+    <h3>무기</h3>
+    <div class="wsel">
+      <button class="btn on" data-w="0"><b>KP-9</b><small>권총 · 1</small></button>
+      <button class="btn" data-w="1"><b>KR-21</b><small>돌격소총 · 2</small></button>
+    </div>
     <h3>동작</h3>
     <div class="grid">
       <button class="btn main" data-a="fire">사격 <kbd>클릭</kbd></button>
-      <button class="btn" data-a="burst">3발 연사</button>
+      <button class="btn" data-a="burst" id="bburst">3발 연사 </button>
       <button class="btn" data-a="ads" id="bads">조준 <kbd>우클릭</kbd></button>
       <button class="btn" data-a="reload">재장전 <kbd>R</kbd></button>
       <button class="btn" data-a="empty">빈 탄창 재장전</button>
       <button class="btn" data-a="inspect">점검 <kbd>F</kbd></button>
       <button class="btn" data-a="holster">넣기 / 꺼내기 <kbd>Q</kbd></button>
       <button class="btn" data-a="refill">탄 채우기</button>
+      <button class="btn" data-a="mode" id="bmode" style="grid-column:1/-1"><span>사격 방식: 단발</span> <kbd>B</kbd></button>
     </div>
     <h3>제자리 이동</h3>
     <div class="seg">
@@ -185,16 +203,18 @@ body.touch #pips{justify-content:flex-start}
   <button class="tb ads" id="tads">조준</button>
   <button class="tb rl" id="trl">R</button>
   <button class="tb ins" id="tins">F</button>
+  <button class="tb wsw" id="tsw">무기</button>
 </div>
 
 <div id="start">
   <div class="card">
-    <h1>KP-9 <em>모션</em></h1>
-    <p>직육면체 팔로 쥔 권총이 쏘고, 조준하고, 탄창을 갈고, 슬라이드를 당기는 움직임을 사격장에서 확인해 보세요.</p>
+    <h1>무기 <em>모션</em></h1>
+    <p>직육면체 팔로 쥔 권총과 돌격소총이 쏘고, 조준하고, 탄창을 갈고, 장전하는 움직임을 사격장에서 확인해 보세요.</p>
     <ul>
+      <li>KP-9 권총과 KR-21 돌격소총, 숫자 1·2나 휠로 바꿔 쥐어요</li>
       <li>모든 움직임은 스프링과 곡선 보간으로 이어져 끊기지 않아요</li>
       <li>오른쪽 패널에서 슬로모션과 측면 카메라로 자세히 볼 수 있어요</li>
-      <li>마지막 탄을 쏘면 슬라이드가 뒤로 멈추고, 재장전 때 당겨서 놓아요</li>
+      <li>마지막 탄을 쏘면 슬라이드·노리쇠가 뒤에 멈추고, 재장전 때 당겨서 보내요</li>
     </ul>
     <button id="go" disabled>불러오는 중…</button>
     <div id="loading">3D 엔진을 받는 중이에요</div>

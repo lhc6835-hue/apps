@@ -55,6 +55,7 @@ const vm = new Viewmodel(vScene);
 const oCam = new THREE.PerspectiveCamera(34, 1, 0.01, 20);
 const orbit = { az: 68 * D2R, el: 12 * D2R, r: 1.05, auto: true };
 const oCenter = new THREE.Vector3(0.03, -0.12, -0.32);
+const oCenterT = oCenter.clone();
 
 const sfx = new Sfx();
 vm.on.sound = (n, o) => sfx.play(n, o);
@@ -88,46 +89,72 @@ function vmToWorld(p) {
 function vmDirToWorld(v) {
   return v.clone().applyQuaternion(wCam.quaternion);
 }
-vm.on.casing = ({ pos, vel }) => {
+vm.on.casing = ({ pos, vel, def }) => {
   const wp = vmToWorld(pos);
   const wv = vmDirToWorld(vel).add(new THREE.Vector3(player.v.x, player.vy, player.v.z));
-  world.spawnCasing(wp, wv);
+  world.spawnCasing(wp, wv, def);
 };
 let hitT = 9;
-vm.on.shot = ({ muzzle }) => {
+vm.on.shot = ({ muzzle, def }) => {
   const wp = vmToWorld(muzzle);
   world.muzzleLight(wp);
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(wCam.quaternion);
   world.smoke(wp, fwd);
-  // 퍼짐: 허리 사격 > 조준, 움직일수록 커진다
-  const spread = (lerp(0.9, 0.1, vm.out.ads) + Math.min(1.2, player.v.length() * 0.18) + (player.grounded ? 0 : 1.5)) * D2R;
+  // 퍼짐: 허리 사격 > 조준, 움직일수록, 이어 쏠수록 커진다
+  const S = def.spread;
+  const bloom = S.bloom * Math.min(vm.streak, 8) * lerp(1, 0.35, vm.out.ads);
+  const spread = (lerp(S.hip, S.ads, vm.out.ads) + bloom + Math.min(1.2, player.v.length() * 0.18) + (player.grounded ? 0 : 1.5)) * D2R;
   const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
   const dir = new THREE.Vector3(Math.cos(a) * Math.tan(r), Math.sin(a) * Math.tan(r), -1).normalize().applyQuaternion(wCam.quaternion);
   const h = world.shoot(wCam.getWorldPosition(new THREE.Vector3()), dir, (n, o) => sfx.play(n, o));
   if (h && h.plate) hitT = 0;
 };
-vm.on.magDrop = () => {
+vm.on.magDrop = (def) => {
   const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   const left = new THREE.Vector3(-Math.cos(player.yaw), 0, Math.sin(player.yaw));
   const p = player.p.clone().addScaledVector(fwd, 0.35).addScaledVector(left, 0.22);
-  world.spawnMag(p, player.yaw + (Math.random() - 0.5) * 1.2);
+  world.spawnMag(p, player.yaw + (Math.random() - 0.5) * 1.2, def);
   setTimeout(() => sfx.play('magSeat', { vol: 0.25, rate: 0.7 }), 80);
 };
 
 // ───────── HUD ─────────
 const pips = $('#pips');
-pips.innerHTML = Array.from({ length: 12 }, () => '<i></i>').join('') + '<i class="ch"></i>';
-const pipEls = [...pips.children];
+let pipEls = [];
+let pipCap = 0;
+const MODE = { auto: '연발', semi: '단발' };
 function hud() {
+  const d = vm.def;
+  if (pipCap !== d.cap) {
+    pipCap = d.cap;
+    pips.innerHTML = Array.from({ length: d.cap }, () => '<i></i>').join('') + '<i class="ch"></i>';
+    pips.classList.toggle('many', d.cap > 15);
+    pipEls = [...pips.children];
+  }
   const n = vm.mag + (vm.chambered ? 1 : 0);
   $('#mag').textContent = n;
   $('#res').textContent = vm.reserve;
-  for (let i = 0; i < 12; i++) pipEls[i].classList.toggle('off', i >= vm.mag);
-  pipEls[12].classList.toggle('off', !vm.chambered);
-  $('#ammo').classList.toggle('low', n <= 3);
+  for (let i = 0; i < d.cap; i++) pipEls[i].classList.toggle('off', i >= vm.mag);
+  pipEls[d.cap].classList.toggle('off', !vm.chambered);
+  $('#ammo').classList.toggle('low', n <= Math.max(3, Math.round(d.cap * 0.2)));
+  $('#wname').textContent = `${d.name} · ${d.caliber}`;
+  $('#wmode').textContent = d.modes.length > 1 ? MODE[vm.mode] : '';
+  $('#bmode').disabled = d.modes.length < 2;
+  $('#bmode').querySelector('span').textContent = d.modes.length > 1 ? `사격 방식: ${MODE[vm.mode]}` : '사격 방식: 단발';
 }
 vm.on.change = hud;
-hud();
+// 무기가 바뀌면 제목, 버튼, 측면 카메라 중심을 그 무기에 맞춘다
+function onWeapon(W) {
+  const d = W.def;
+  $('#title b').textContent = d.name;
+  $('#title span').textContent = `${d.kind} 모션 테스트`;
+  document.querySelectorAll('[data-w]').forEach((b) => b.classList.toggle('on', +b.dataset.w === vm.rigs.indexOf(W)));
+  $('#bburst').firstChild.textContent = d.modes.includes('auto') ? '연사 1초 ' : '3발 연사 ';
+  oCenterT.set(...d.orbit.c);
+  orbit.rT = d.orbit.r;
+  hud();
+}
+vm.on.weapon = onWeapon;
+onWeapon(vm.W);
 
 const NAMES = { draw: '꺼내기', holster: '넣기', reloadTac: '재장전', reloadEmpty: '빈 탄창 재장전', inspect: '점검' };
 
@@ -143,7 +170,10 @@ addEventListener('keydown', (e) => {
   switch (e.code) {
     case 'KeyR': vm.reload(); break;
     case 'KeyF': vm.inspect(); break;
-    case 'KeyQ': case 'Digit1': vm.toggleHolster(); break;
+    case 'KeyQ': vm.toggleHolster(); break;
+    case 'Digit1': vm.switchTo(0); break;
+    case 'Digit2': vm.switchTo(1); break;
+    case 'KeyB': vm.toggleMode(); break;
     case 'KeyT': setSpeed(vm.timeScale < 1 ? 1 : 0.25); break;
     case 'KeyV': setView(view === 'fp' ? 'side' : 'fp'); break;
     case 'KeyH': togglePanel(); break;
@@ -163,7 +193,12 @@ canvas.addEventListener('mousedown', (e) => {
   if (view === 'side') { drag = { x: e.clientX, y: e.clientY, orbit: true }; orbit.auto = false; return; }
   if (locked) { vm.pressTrigger(); return; }
   // 포인터 잠금을 시도하고, 안 되면 끌어서 시점 돌리기
-  drag = { x: e.clientX, y: e.clientY, moved: 0, t: performance.now() };
+  drag = { x: e.clientX, y: e.clientY, moved: 0, t: performance.now(), held: false };
+  // 마우스 잠금이 안 될 때: 가만히 누르고 있으면 사격(연발), 끌면 시점 돌리기
+  if (lockFailed) {
+    const d = drag;
+    setTimeout(() => { if (drag === d && d.moved < 6) { d.held = true; vm.pressTrigger(); } }, 170);
+  }
   try {
     const r = canvas.requestPointerLock?.();
     if (r && r.catch) r.catch(() => {});
@@ -173,7 +208,7 @@ addEventListener('mouseup', (e) => {
   if (e.button === 2) input.ads = false;
   if (e.button === 0) {
     vm.releaseTrigger();
-    if (drag && !drag.orbit && !locked && drag.moved < 6 && performance.now() - drag.t < 300 && lockFailed) { vm.pressTrigger(); setTimeout(() => vm.releaseTrigger(), 60); }
+    if (drag && !drag.orbit && !locked && !drag.held && drag.moved < 6 && performance.now() - drag.t < 300 && lockFailed) { vm.pressTrigger(); setTimeout(() => vm.releaseTrigger(), 60); }
     drag = null;
   }
 });
@@ -187,7 +222,16 @@ addEventListener('mousemove', (e) => {
   drag.moved += Math.abs(dx) + Math.abs(dy);
   look(dx, dy, 0.0042);
 });
-canvas.addEventListener('wheel', (e) => { if (view === 'side') { orbit.r = clamp(orbit.r * (1 + e.deltaY * 0.001), 0.45, 2.2); e.preventDefault(); } }, { passive: false });
+let wheelT = 0;
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (view === 'side') { orbit.r = clamp(orbit.r * (1 + e.deltaY * 0.001), 0.45, 3); orbit.rT = orbit.r; return; }
+  // 1인칭에서는 휠로 무기 바꾸기
+  const now = performance.now();
+  if (!started || now - wheelT < 250 || Math.abs(e.deltaY) < 4) return;
+  wheelT = now;
+  vm.switchTo((vm.index + (e.deltaY > 0 ? 1 : vm.rigs.length - 1)) % vm.rigs.length);
+}, { passive: false });
 let lockFailed = false;
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
@@ -238,6 +282,7 @@ hold($('#tfire'), () => vm.pressTrigger(), () => vm.releaseTrigger());
 hold($('#tads'), () => { input.touchAds = !input.touchAds; $('#tads').style.background = input.touchAds ? 'rgba(255,122,26,.45)' : ''; }, () => {});
 hold($('#trl'), () => vm.reload(), () => {});
 hold($('#tins'), () => vm.inspect(), () => {});
+hold($('#tsw'), () => vm.switchTo((vm.index + 1) % vm.rigs.length), () => {});
 
 // ───────── 패널 ─────────
 function setSpeed(s) {
@@ -265,9 +310,12 @@ document.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click',
 setDemo('');
 setSpeed(1);
 const burst = (n, gap) => { for (let i = 0; i < n; i++) setTimeout(() => { vm.pressTrigger(); setTimeout(() => vm.releaseTrigger(), 50); }, (i * gap) / Math.max(vm.timeScale, 0.05)); };
+// 연발 무기: 방아쇠를 1초 동안 당기고 있는다
+const holdFire = (sec) => { vm.pressTrigger(); setTimeout(() => vm.releaseTrigger(), (sec * 1000) / Math.max(vm.timeScale, 0.05)); };
 const actions = {
   fire: () => burst(1, 0),
-  burst: () => burst(3, 170),
+  burst: () => (vm.def.modes.includes('auto') && vm.mode === 'auto' ? holdFire(1) : burst(3, 170)),
+  mode: () => vm.toggleMode(),
   ads: () => { input.adsToggle = !input.adsToggle; $('#bads').classList.toggle('on', input.adsToggle); },
   reload: () => vm.reload(),
   empty: () => {
@@ -282,6 +330,7 @@ const actions = {
   refill: () => vm.refill(),
 };
 document.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { sfx.init(); actions[b.dataset.a](); }));
+document.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => { sfx.init(); vm.switchTo(+b.dataset.w); }));
 document.querySelectorAll('[data-l]').forEach((c) => c.addEventListener('change', () => { vm.layers[c.dataset.l] = c.checked; }));
 $('#sw').innerHTML = PALETTES.map((p, i) => `<button data-p="${i}" class="${i ? '' : 'on'}"><span style="background:#${p.skin.toString(16).padStart(6, '0')}"></span><span style="background:#${p.sleeve.toString(16).padStart(6, '0')}"></span>${p.name}</button>`).join('');
 $('#sw').addEventListener('click', (e) => {
@@ -397,8 +446,9 @@ function frame(now) {
   wCam.position.set(player.p.x, player.y + EYE, player.p.z);
   _e.set(player.pitch + out.cam[0] * D2R, player.yaw + out.cam[1] * D2R, out.cam[2] * D2R, 'YXZ');
   wCam.quaternion.setFromEuler(_e);
-  wCam.fov = Math.min(100, (lerp(74, 58, out.ads) + out.sprint * 4) * fovK);
-  vCam.fov = Math.min(90, lerp(52, 44, out.ads) * fovK);
+  const F = vm.def.fov;
+  wCam.fov = Math.min(100, (lerp(F.w[0], F.w[1], out.ads) + out.sprint * 4) * fovK);
+  vCam.fov = Math.min(90, lerp(F.v[0], F.v[1], out.ads) * fovK);
   wCam.updateProjectionMatrix();
   vCam.updateProjectionMatrix();
   wCam.updateMatrixWorld();
@@ -414,7 +464,8 @@ function frame(now) {
 
   // HUD
   const showX = started && view === 'fp' && vm.visible && out.ads < 0.4 && out.sprint < 0.5;
-  const gap = 8 + (Math.min(1.2, player.v.length() * 0.18) + lerp(0.9, 0.1, out.ads)) * 9 + Math.min(14, out.recoil * 10);
+  const SP = vm.def.spread;
+  const gap = 8 + (Math.min(1.2, player.v.length() * 0.18) + lerp(SP.hip, SP.ads, out.ads)) * 9 + Math.min(16, out.recoil * 10);
   const xs = $('#xh').children;
   xs[0].style.top = -gap - 9 + 'px'; xs[1].style.top = gap + 'px';
   xs[2].style.left = -gap - 9 + 'px'; xs[3].style.left = gap + 'px';
@@ -423,7 +474,7 @@ function frame(now) {
   $('#hit').style.opacity = hitT < 0.18 ? 1 - hitT / 0.18 : 0;
   const empty = vm.mag + (vm.chambered ? 1 : 0) === 0 && vm.visible && !vm.cur;
   $('#prompt').style.opacity = empty && view === 'fp' ? 1 : 0;
-  const st = vm.cur ? `${NAMES[vm.cur.name] || vm.cur.name} ${vm.cur.t.toFixed(2)}s` : !vm.visible ? '넣어 둠' : out.ads > 0.5 ? '조준' : out.sprint > 0.5 ? '달리기' : vin.speed > 0.5 ? '이동' : '대기';
+  const st = vm.cur ? `${NAMES[vm.cur.name] || vm.cur.name} ${vm.cur.t.toFixed(2)}s` : !vm.visible ? '넣어 둠' : vm.triggerHeld && vm.mode === 'auto' && vm.chambered ? '연사' : out.ads > 0.5 ? '조준' : out.sprint > 0.5 ? '달리기' : vin.speed > 0.5 ? '이동' : '대기';
   $('#st').textContent = st + (vm.timeScale < 1 ? ` · 속도 ${Math.round(vm.timeScale * 100)}%` : '');
   $('#fps').textContent = ` · ${Math.round(fpsAvg)} fps`;
 
@@ -435,6 +486,10 @@ function frame(now) {
     renderer.render(vScene, vCam);
   } else {
     if (orbit.auto) orbit.az += dtR * 0.18;
+    // 무기를 바꾸면 측면 카메라가 새 무기 크기에 맞춰 부드럽게 물러난다
+    const kk = 1 - Math.exp(-dtR * 4);
+    oCenter.lerp(oCenterT, kk);
+    orbit.r += ((orbit.rT ?? orbit.r) - orbit.r) * kk;
     oCam.position.set(
       oCenter.x + orbit.r * Math.sin(orbit.az) * Math.cos(orbit.el),
       oCenter.y + orbit.r * Math.sin(orbit.el),
@@ -454,3 +509,4 @@ requestAnimationFrame(frame);
 
 // 확인용 훅
 window.__kp9 = { vm, world, player, setView, setSpeed, setDemo, input, orbit, actions, start: () => $('#go').click() };
+window.__vm = window.__kp9;

@@ -42,6 +42,21 @@ function makeAll() {
       return Math.tanh((crack + body + boom + tail + e1 + e2 + mech) * 1.5);
     }, 0.95);
   });
+  // 소총: 더 날카로운 초음속 파열음 + 짧은 저음 + 긴 메아리, 노리쇠가 오가는 금속음
+  B.rshot = [1, 2, 3, 4].map((s) => {
+    seed = 2000 + s * 53;
+    return buf(1.3, (t, st) => {
+      const n = noise();
+      const crack = (n - lp(st, 'hc', n, 0.5)) * env(t, 0, 0.0035) * 1.6;
+      const body = lp(st, 'b', n, 0.3) * env(t, 0, 0.03) * 1.8;
+      const boom = thud(t, 0, 110, 38, 0.085);
+      const tail = lp(st, 't', lp(st, 't0', n, 0.1), 0.07) * env(t, 0.003, 0.28) * 3.0 * Math.min(1, t / 0.015);
+      const e1 = lp(st, 'e1', n, 0.14) * env(t, 0.09 + s * 0.008, 0.06) * 0.5;
+      const e2 = lp(st, 'e2', n, 0.08) * env(t, 0.2 + s * 0.012, 0.1) * 0.4;
+      const mech = click(st, t, 0.02, 0.0025, 'm1') * 0.45 + click(st, t, 0.05, 0.003, 'm2') * 0.35 + ring(t, 0.05, [2300, 3700], [0.02, 0.012], 0.15);
+      return Math.tanh((crack + body + boom + tail + e1 + e2 + mech) * 1.6);
+    }, 0.95);
+  });
   seed = 7;
   B.dry = buf(0.14, (t, st) => click(st, t, 0, 0.0025) * 0.9 + ring(t, 0, [3200, 5100], [0.008, 0.005], 0.4) + click(st, t, 0.065, 0.002, 'r') * 0.4, 0.7);
   B.magOut = buf(0.3, (t, st) => click(st, t, 0, 0.004) * 0.9 + lp(st, 's', noise(), 0.3) * env(t, 0.02, 0.06) * Math.min(1, (t - 0.02) / 0.02 + 1e-3) * 0.9 * (t > 0.02 ? 1 : 0) + ring(t, 0, [2400, 3900], [0.03, 0.02], 0.25), 0.7);
@@ -50,6 +65,8 @@ function makeAll() {
   B.slideBack = buf(0.24, (t, st) => { const n = noise(); const h = n - lp(st, 'h', n, 0.25); return h * (0.45 + 0.55 * Math.max(0, Math.sin(TAU * 170 * t))) * (t < 0.16 ? Math.min(1, t / 0.03) : env(t, 0.16, 0.01)) * 0.6 + click(st, t, 0.165, 0.004, 'k') * 0.7; }, 0.6);
   B.slideRelease = buf(0.4, (t, st) => click(st, t, 0, 0.003) + click(st, t, 0.011, 0.005, 'k2') * 0.9 + thud(t, 0.01, 170, 95, 0.06) * 0.9 + ring(t, 0.011, [1750, 2860, 4300, 6100], [0.09, 0.06, 0.04, 0.02], 0.5), 0.9);
   B.slideHome = buf(0.25, (t, st) => click(st, t, 0, 0.003) * 0.7 + ring(t, 0, [1900, 3000], [0.04, 0.025], 0.3) + thud(t, 0, 150, 100, 0.03) * 0.4, 0.5);
+  B.boltHome = buf(0.45, (t, st) => click(st, t, 0, 0.003) + click(st, t, 0.009, 0.006, 'k2') * 0.9 + thud(t, 0.008, 140, 78, 0.07) + ring(t, 0.009, [1350, 2240, 3500, 5200], [0.1, 0.07, 0.04, 0.02], 0.5) + Math.sin(TAU * 620 * t) * env(t, 0.01, 0.05) * 0.12, 0.9);
+  B.selector = buf(0.12, (t, st) => click(st, t, 0, 0.0018) * 0.7 + click(st, t, 0.014, 0.0022, 'k') * 0.9 + ring(t, 0.014, [4200, 6100], [0.012, 0.008], 0.3), 0.55);
   B.grab = buf(0.12, (t, st) => click(st, t, 0, 0.002) * 0.4 + lp(st, 'c', noise(), 0.25) * env(t, 0, 0.03) * 0.6, 0.35);
   B.casing = [0, 1, 2, 3].map((i) => {
     seed = 300 + i * 31;

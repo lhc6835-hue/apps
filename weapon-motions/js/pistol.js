@@ -5,105 +5,22 @@
 // 총 로컬 좌표: -Z가 총구 방향, +Y가 위, +X가 오른쪽. 단위는 미터.
 // 윤곽은 밀리미터로 그린다: u = 슬라이드 뒤끝에서 앞으로, v = 총열 축에서 위로.
 import * as THREE from 'three';
-import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-
-const MM = 0.001;
-const D2R = Math.PI / 180;
-
-// 둥근 모서리 다각형 경로. pts: [[u, v, 반지름?], ...]
-function polyPath(path, pts) {
-  const n = pts.length;
-  const P = pts.map((p) => new THREE.Vector2(p[0], p[1]));
-  const corner = (i) => {
-    const c = P[i], a = P[(i - 1 + n) % n], b = P[(i + 1) % n];
-    const r = Math.min(pts[i][2] || 0, c.distanceTo(a) / 2, c.distanceTo(b) / 2);
-    return {
-      c, r,
-      i: c.clone().add(a.clone().sub(c).normalize().multiplyScalar(r)),
-      o: c.clone().add(b.clone().sub(c).normalize().multiplyScalar(r)),
-    };
-  };
-  const cs = P.map((_, i) => corner(i));
-  path.moveTo(cs[0].o.x, cs[0].o.y);
-  for (let k = 1; k <= n; k++) {
-    const q = cs[k % n];
-    path.lineTo(q.i.x, q.i.y);
-    if (q.r > 0) path.quadraticCurveTo(q.c.x, q.c.y, q.o.x, q.o.y);
-  }
-  return path;
-}
-
-// 옆모습 윤곽을 폭(width, mm)만큼 압출해서 총 좌표계로 돌린다.
-function extrude(pts, width, bevel, holes = [], x = 0) {
-  const shape = polyPath(new THREE.Shape(), pts);
-  for (const h of holes) shape.holes.push(polyPath(new THREE.Path(), h));
-  const depth = Math.max(0.2, width - 2 * bevel);
-  const g = new THREE.ExtrudeGeometry(shape, {
-    depth,
-    bevelEnabled: bevel > 0,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: -bevel,
-    bevelSegments: 4,
-    curveSegments: 10,
-  });
-  g.translate(0, 0, -depth / 2 + x);
-  g.rotateY(Math.PI / 2);
-  g.scale(MM, MM, MM);
-  return g;
-}
-
-// 축 정렬 상자(mm). x: 좌우, v: 위아래, u: 앞뒤
-function boxMM(x0, x1, v0, v1, u0, u1) {
-  const g = new THREE.BoxGeometry((x1 - x0) * MM, (v1 - v0) * MM, (u1 - u0) * MM);
-  g.translate(((x0 + x1) / 2) * MM, ((v0 + v1) / 2) * MM, (-(u0 + u1) / 2) * MM);
-  return g;
-}
-function rboxMM(x0, x1, v0, v1, u0, u1, r) {
-  const g = new RoundedBoxGeometry((x1 - x0) * MM, (v1 - v0) * MM, (u1 - u0) * MM, 2, r * MM);
-  g.translate(((x0 + x1) / 2) * MM, ((v0 + v1) / 2) * MM, (-(u0 + u1) / 2) * MM);
-  return g;
-}
-// u축(앞뒤)을 따라 놓인 원기둥
-function cylU(r, v, u0, u1, seg = 28, x = 0) {
-  const g = new THREE.CylinderGeometry(r * MM, r * MM, (u1 - u0) * MM, seg);
-  g.rotateX(Math.PI / 2);
-  g.translate(x * MM, v * MM, (-(u0 + u1) / 2) * MM);
-  return g;
-}
-
-const ev = new Evaluator();
-ev.attributes = ['position', 'normal'];
-ev.useGroups = false;
-function strip(g) {
-  for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
-  return g.index ? g.toNonIndexed() : g;
-}
-function carve(base, cutters) {
-  let a = new Brush(strip(base));
-  a.updateMatrixWorld();
-  for (const c of cutters) {
-    const b = new Brush(strip(c));
-    b.updateMatrixWorld();
-    a = ev.evaluate(a, b, SUBTRACTION);
-  }
-  return a.geometry;
-}
+import { MM, D2R, extrude, boxMM, rboxMM, cylU, carve, mesh } from './modelkit.js';
 
 // 슬라이드 옆면 각인
-function engraving(text) {
+export function engraving(text, sub = '9×19 · MADE FOR MOTION', color = '210,214,220') {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 128;
   const x = c.getContext('2d');
-  x.fillStyle = 'rgba(210,214,220,0.55)';
+  x.fillStyle = `rgba(${color},0.55)`;
   x.font = '700 64px "Chakra Petch", "Arial Narrow", sans-serif';
   x.textBaseline = 'middle';
   x.fillText(text, 8, 56);
   x.font = '500 26px "Chakra Petch", Arial, sans-serif';
-  x.fillStyle = 'rgba(210,214,220,0.38)';
-  x.fillText('9×19 · MADE FOR MOTION', 10, 104);
+  x.fillStyle = `rgba(${color},0.38)`;
+  x.fillText(sub, 10, 104);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
@@ -125,13 +42,6 @@ function materials() {
   MAT.dotFront = new THREE.MeshBasicMaterial({ color: 0xff7a1a, toneMapped: false });
   MAT.dotRear = new THREE.MeshBasicMaterial({ color: 0xf4f1e6, toneMapped: false });
   return MAT;
-}
-
-function mesh(g, m) {
-  const o = new THREE.Mesh(g, m);
-  o.castShadow = true;
-  o.receiveShadow = true;
-  return o;
 }
 
 // ───────────── 탄창 ─────────────
