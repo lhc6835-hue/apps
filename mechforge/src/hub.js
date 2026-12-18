@@ -1,0 +1,381 @@
+// Hub: one Durable Object (SQLite) that holds accounts, published robots,
+// robot versions, matches and likes. Ranked matches are computed here with
+// the same battle VM the browser uses.
+import { DurableObject } from 'cloudflare:workers';
+import { simulate } from '../shared/sim.js';
+import { compileProgram, countBlocks } from '../shared/compile.js';
+import { validParts, MAPS } from '../shared/parts.js';
+import { OFFICIAL_ROBOTS } from '../shared/bots.js';
+import { update as glicko, PLACEMENT_GAMES } from '../shared/rating.js';
+
+export const BADGES = ['staff', 'week', 'creative', 'clean', 'teach'];
+const START_RATING = 1200;
+const OFFICIAL_RATING = { 'off-dummy': 800, 'off-rusher': 1000, 'off-sniper': 1160, 'off-turret': 1250, 'off-dodger': 1410, 'off-hunter': 1480 };
+const OFFICIAL_BADGES = { 'off-hunter': ['staff'], 'off-sniper': ['staff'] };
+const VIS = ['battle', 'blocks', 'remix'];
+const TAGS = ['돌격형', '회피형', '저격형', '방어형', '상태 머신', '실험작', '연습'];
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const bad = (msg, status = 400) => { throw new HttpError(status, msg); };
+const now = () => Date.now();
+const rid = (n = 10) => { const b = crypto.getRandomValues(new Uint8Array(n)); return [...b].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, n * 1.5); };
+async function sha(text) { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)); return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+const J = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
+
+export class Hub extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.lastRanked = new Map();
+    ctx.blockConcurrencyWhile(async () => { this.migrate(); await this.seedOfficial(); });
+  }
+
+  q(query, ...args) { return this.sql.exec(query, ...args).toArray(); }
+  one(query, ...args) { return this.q(query, ...args)[0] || null; }
+
+  migrate() {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, nick TEXT, token TEXT UNIQUE, created INTEGER);
+      CREATE TABLE IF NOT EXISTS robots (
+        id TEXT PRIMARY KEY, owner TEXT, maker TEXT, name TEXT, descr TEXT, tags TEXT, parts TEXT, colors TEXT,
+        version TEXT, visibility TEXT, created INTEGER, updated INTEGER,
+        rating REAL, rd REAL, vol REAL, games INTEGER DEFAULT 0, wins INTEGER DEFAULT 0, losses INTEGER DEFAULT 0, draws INTEGER DEFAULT 0,
+        likes INTEGER DEFAULT 0, plays INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, badges TEXT DEFAULT '[]', official INTEGER DEFAULT 0,
+        remix_of TEXT, blocks INTEGER DEFAULT 0, peak REAL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS robots_rating ON robots(rating);
+      CREATE INDEX IF NOT EXISTS robots_owner ON robots(owner);
+      CREATE TABLE IF NOT EXISTS versions (hash TEXT PRIMARY KEY, program TEXT, parts TEXT, created INTEGER);
+      CREATE TABLE IF NOT EXISTS matches (
+        id TEXT PRIMARY KEY, kind TEXT, a TEXT, b TEXT, va TEXT, vb TEXT, map TEXT, seed INTEGER, winner INTEGER, reason TEXT,
+        ticks INTEGER, created INTEGER, ra0 REAL, rb0 REAL, ra1 REAL, rb1 REAL, an TEXT, bn TEXT);
+      CREATE INDEX IF NOT EXISTS matches_a ON matches(a, created);
+      CREATE INDEX IF NOT EXISTS matches_b ON matches(b, created);
+      CREATE TABLE IF NOT EXISTS likes (user TEXT, robot TEXT, PRIMARY KEY (user, robot));
+    `);
+  }
+
+  async seedOfficial() {
+    for (const r of OFFICIAL_ROBOTS) {
+      const hash = await this.putVersion(r.program, r.parts);
+      const ex = this.one('SELECT id FROM robots WHERE id = ?', r.id);
+      if (ex) {
+        this.sql.exec('UPDATE robots SET name=?, descr=?, tags=?, parts=?, colors=?, version=?, blocks=? WHERE id=?', r.name, r.desc, JSON.stringify(r.tags), JSON.stringify(r.parts), JSON.stringify(r.colors), hash, countBlocks(r.program), r.id);
+      } else {
+        const rt = OFFICIAL_RATING[r.id] ?? 1000;
+        this.sql.exec(`INSERT INTO robots (id, owner, maker, name, descr, tags, parts, colors, version, visibility, created, updated, rating, rd, vol, badges, official, blocks, peak)
+          VALUES (?, 'official', ?, ?, ?, ?, ?, ?, ?, 'remix', 0, 0, ?, 90, 0.06, ?, 1, ?, ?)`,
+        r.id, r.maker, r.name, r.desc, JSON.stringify(r.tags), JSON.stringify(r.parts), JSON.stringify(r.colors), hash, rt, JSON.stringify(OFFICIAL_BADGES[r.id] || []), countBlocks(r.program), rt);
+      }
+    }
+  }
+
+  async putVersion(program, parts) {
+    const text = JSON.stringify(program);
+    const hash = (await sha(JSON.stringify(parts) + '|' + text)).slice(0, 20);
+    if (!this.one('SELECT hash FROM versions WHERE hash = ?', hash)) this.sql.exec('INSERT INTO versions (hash, program, parts, created) VALUES (?, ?, ?, ?)', hash, text, JSON.stringify(parts), now());
+    return hash;
+  }
+
+  // ---------------------------------------------------------------------------
+  async fetch(req) {
+    const url = new URL(req.url);
+    const path = url.pathname.replace(/^\/api/, '');
+    const method = req.method;
+    const body = method === 'POST' || method === 'PUT' ? await req.json().catch(() => ({})) : {};
+    const token = req.headers.get('authorization')?.replace(/^Bearer /, '') || '';
+    const user = token ? this.userByToken(await sha(token)) : null;
+    const admin = !!this.env.ADMIN_KEY && req.headers.get('x-admin-key') === this.env.ADMIN_KEY;
+    const ctx = { url, body, user, admin, token };
+    try {
+      const out = await this.route(method, path, ctx);
+      return Response.json(out);
+    } catch (e) {
+      if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+      console.error(e);
+      return Response.json({ error: '서버에서 문제가 생겼어요.' }, { status: 500 });
+    }
+  }
+
+  userByToken(hash) { return this.one('SELECT id, nick FROM users WHERE token = ?', hash); }
+  need(ctx) { if (!ctx.user) bad('로그인이 필요해요.', 401); return ctx.user; }
+
+  async route(m, p, ctx) {
+    let r;
+    if (m === 'POST' && p === '/session') return this.session(ctx);
+    if (m === 'PUT' && p === '/me') return this.setNick(ctx);
+    if (m === 'GET' && p === '/me/robots') return this.myRobots(ctx);
+    if (m === 'GET' && p === '/gallery') return this.gallery(ctx);
+    if (m === 'GET' && p === '/ranking') return this.ranking(ctx);
+    if (m === 'POST' && p === '/robots') return this.publish(ctx);
+    if (m === 'POST' && p === '/ranked') return this.ranked(ctx);
+    if (m === 'POST' && p === '/challenge') return this.challenge(ctx);
+    if ((r = p.match(/^\/robot\/([\w-]+)$/))) {
+      if (m === 'GET') return this.robot(r[1], ctx);
+      if (m === 'DELETE') return this.unpublish(r[1], ctx);
+    }
+    if (m === 'POST' && (r = p.match(/^\/robot\/([\w-]+)\/like$/))) return this.like(r[1], ctx);
+    if (m === 'POST' && (r = p.match(/^\/robot\/([\w-]+)\/play$/))) { this.sql.exec('UPDATE robots SET plays = plays + 1 WHERE id = ?', r[1]); return { ok: true }; }
+    if (m === 'GET' && (r = p.match(/^\/match\/([\w-]+)$/))) return this.match(r[1], ctx);
+    if (p.startsWith('/admin/')) {
+      if (!ctx.admin) bad('개발자 키가 맞지 않아요.', 403);
+      if (m === 'GET' && p === '/admin/stats') return this.adminStats();
+      if (m === 'GET' && p === '/admin/robots') return this.adminRobots(ctx);
+      if ((r = p.match(/^\/admin\/robot\/([\w-]+)$/))) {
+        if (m === 'GET') return this.robot(r[1], ctx);
+        if (m === 'POST') return this.adminEdit(r[1], ctx);
+      }
+    }
+    bad('없는 주소예요.', 404);
+  }
+
+  // ---- accounts ----------------------------------------------------------------
+  async session(ctx) {
+    if (ctx.user) return { user: ctx.user };
+    const token = rid(24) + rid(24);
+    const id = 'u' + rid(10);
+    const nick = String(ctx.body.nick || '').trim().slice(0, 16) || '정비사' + Math.floor(1000 + Math.random() * 9000);
+    this.sql.exec('INSERT INTO users (id, nick, token, created) VALUES (?, ?, ?, ?)', id, nick, await sha(token), now());
+    return { user: { id, nick }, token };
+  }
+  setNick(ctx) {
+    const u = this.need(ctx);
+    const nick = String(ctx.body.nick || '').trim().slice(0, 16);
+    if (!nick) bad('닉네임을 입력해 주세요.');
+    this.sql.exec('UPDATE users SET nick = ? WHERE id = ?', nick, u.id);
+    this.sql.exec('UPDATE robots SET maker = ? WHERE owner = ?', nick, u.id);
+    return { user: { id: u.id, nick } };
+  }
+
+  // ---- robots ------------------------------------------------------------------
+  meta(row, ctx) {
+    return {
+      id: row.id, name: row.name, maker: row.maker, desc: row.descr, tags: J(row.tags, []), parts: J(row.parts, {}), colors: J(row.colors, {}),
+      visibility: row.visibility, rating: Math.round(row.rating), rd: Math.round(row.rd), games: row.games, wins: row.wins, losses: row.losses, draws: row.draws,
+      likes: row.likes, plays: row.plays, badges: J(row.badges, []), official: !!row.official, created: row.created, updated: row.updated,
+      blocks: row.blocks, placing: !row.official && row.games < PLACEMENT_GAMES, mine: !!ctx?.user && row.owner === ctx.user.id,
+      remixOf: row.remix_of ? J(row.remix_of, null) : null, version: row.version, hidden: !!row.hidden, peak: Math.round(row.peak || row.rating),
+    };
+  }
+
+  gallery(ctx) {
+    const s = ctx.url.searchParams;
+    const tab = s.get('tab') || 'staff', q = (s.get('q') || '').trim(), tag = s.get('tag') || '';
+    const limit = Math.min(60, Number(s.get('limit')) || 36), offset = Math.max(0, Number(s.get('offset')) || 0);
+    const where = ['hidden = 0'], args = [];
+    if (tab === 'staff') where.push(`badges LIKE '%"staff"%'`);
+    if (tab === 'official') where.push('official = 1');
+    if (tab === 'new') where.push('official = 0');
+    if (tab === 'badge') where.push(`badges != '[]'`);
+    if (q) { where.push('(name LIKE ? OR maker LIKE ? OR descr LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+    if (tag) { where.push('tags LIKE ?'); args.push(`%"${tag}"%`); }
+    const order = { staff: 'updated DESC', top: 'rating DESC', new: 'created DESC', popular: '(likes * 3 + plays) DESC, rating DESC', official: 'rating ASC', badge: 'updated DESC' }[tab] || 'rating DESC';
+    const rows = this.q(`SELECT * FROM robots WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`, ...args, limit, offset);
+    const liked = ctx.user ? new Set(this.q('SELECT robot FROM likes WHERE user = ?', ctx.user.id).map((x) => x.robot)) : new Set();
+    const total = this.one(`SELECT COUNT(*) AS n FROM robots WHERE ${where.join(' AND ')}`, ...args).n;
+    return { robots: rows.map((r) => ({ ...this.meta(r, ctx), liked: liked.has(r.id) })), total, stats: this.stats() };
+  }
+
+  stats() {
+    return {
+      robots: this.one('SELECT COUNT(*) AS n FROM robots WHERE hidden = 0').n,
+      makers: this.one(`SELECT COUNT(DISTINCT owner) AS n FROM robots WHERE official = 0`).n,
+      matches: this.one('SELECT COUNT(*) AS n FROM matches').n,
+    };
+  }
+
+  robot(id, ctx) {
+    const row = this.one('SELECT * FROM robots WHERE id = ?', id);
+    if (!row || (row.hidden && !ctx.admin && row.owner !== ctx.user?.id)) bad('로봇을 찾을 수 없어요.', 404);
+    const m = this.meta(row, ctx);
+    const canSee = row.visibility !== 'battle' || ctx.admin || m.mine;
+    if (canSee) m.program = J(this.one('SELECT program FROM versions WHERE hash = ?', row.version)?.program, null);
+    m.liked = !!(ctx.user && this.one('SELECT 1 AS x FROM likes WHERE user = ? AND robot = ?', ctx.user.id, id));
+    m.recent = this.q('SELECT id, kind, a, b, an, bn, winner, reason, created, ra0, ra1, rb0, rb1, map FROM matches WHERE (a = ? OR b = ?) AND kind = \'ranked\' ORDER BY created DESC LIMIT 12', id, id)
+      .map((x) => ({ id: x.id, side: x.a === id ? 0 : 1, opp: x.a === id ? { id: x.b, name: x.bn } : { id: x.a, name: x.an }, result: x.winner === -1 ? 'draw' : (x.winner === (x.a === id ? 0 : 1) ? 'win' : 'lose'), delta: Math.round(x.a === id ? x.ra1 - x.ra0 : x.rb1 - x.rb0), created: x.created, map: x.map }));
+    m.rank = row.official || row.games < PLACEMENT_GAMES ? null : this.one('SELECT COUNT(*) AS n FROM robots WHERE hidden = 0 AND official = 0 AND games >= ? AND rating > ?', PLACEMENT_GAMES, row.rating).n + 1;
+    return m;
+  }
+
+  validate(b) {
+    const r = b.robot || {};
+    if (!/^my-[a-z0-9]{4,32}$/.test(r.id || '')) bad('로봇 id가 올바르지 않아요.');
+    const name = String(r.name || '').trim().slice(0, 24);
+    if (!name) bad('로봇 이름을 입력해 주세요.');
+    if (!r.parts || !validParts(r.parts)) bad('부품 구성이 올바르지 않거나 무게 한도를 넘었어요.');
+    const text = JSON.stringify(r.program || {});
+    if (text.length > 200000) bad('프로그램이 너무 커요.');
+    let compiled;
+    try { compiled = compileProgram(r.program); } catch { bad('블록 프로그램을 읽을 수 없어요.'); }
+    if (compiled.blockCount > 600) bad('블록은 600개까지 올릴 수 있어요.');
+    const colors = {};
+    for (const k of ['main', 'sub', 'glow']) colors[k] = /^#[0-9a-f]{6}$/i.test(r.colors?.[k] || '') ? r.colors[k] : '#888888';
+    return {
+      id: r.id, name, desc: String(r.desc || '').trim().slice(0, 140), tags: (Array.isArray(r.tags) ? r.tags : []).filter((t) => TAGS.includes(t)).slice(0, 4),
+      parts: r.parts, colors, program: r.program, visibility: VIS.includes(r.visibility) ? r.visibility : 'blocks', blocks: compiled.blockCount,
+      remixOf: r.remixOf && typeof r.remixOf === 'object' ? { id: String(r.remixOf.id || '').slice(0, 40), name: String(r.remixOf.name || '').slice(0, 24), maker: String(r.remixOf.maker || '').slice(0, 16) } : null,
+    };
+  }
+
+  async publish(ctx) {
+    const u = this.need(ctx);
+    const r = this.validate(ctx.body);
+    const ex = this.one('SELECT owner, version FROM robots WHERE id = ?', r.id);
+    if (ex && ex.owner !== u.id) bad('다른 사람의 로봇이에요.', 403);
+    if (!ex && this.one('SELECT COUNT(*) AS n FROM robots WHERE owner = ?', u.id).n >= 30) bad('한 사람이 올릴 수 있는 로봇은 30개까지예요.');
+    const hash = await this.putVersion(r.program, r.parts);
+    const t = now();
+    if (ex) {
+      this.sql.exec('UPDATE robots SET name=?, descr=?, tags=?, parts=?, colors=?, version=?, visibility=?, updated=?, maker=?, blocks=? WHERE id=?',
+        r.name, r.desc, JSON.stringify(r.tags), JSON.stringify(r.parts), JSON.stringify(r.colors), hash, r.visibility, t, u.nick, r.blocks, r.id);
+    } else {
+      this.sql.exec(`INSERT INTO robots (id, owner, maker, name, descr, tags, parts, colors, version, visibility, created, updated, rating, rd, vol, remix_of, blocks, peak)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 350, 0.06, ?, ?, ?)`,
+      r.id, u.id, u.nick, r.name, r.desc, JSON.stringify(r.tags), JSON.stringify(r.parts), JSON.stringify(r.colors), hash, r.visibility, t, t, START_RATING, r.remixOf ? JSON.stringify(r.remixOf) : null, r.blocks, START_RATING);
+    }
+    return { robot: this.meta(this.one('SELECT * FROM robots WHERE id = ?', r.id), ctx) };
+  }
+
+  unpublish(id, ctx) {
+    const u = this.need(ctx);
+    const row = this.one('SELECT owner FROM robots WHERE id = ?', id);
+    if (!row) return { ok: true };
+    if (row.owner !== u.id) bad('다른 사람의 로봇이에요.', 403);
+    this.sql.exec('DELETE FROM robots WHERE id = ?', id);
+    this.sql.exec('DELETE FROM likes WHERE robot = ?', id);
+    return { ok: true };
+  }
+
+  myRobots(ctx) {
+    const u = this.need(ctx);
+    return { robots: this.q('SELECT * FROM robots WHERE owner = ? ORDER BY updated DESC', u.id).map((r) => this.meta(r, ctx)) };
+  }
+
+  like(id, ctx) {
+    const u = this.need(ctx);
+    if (!this.one('SELECT id FROM robots WHERE id = ?', id)) bad('로봇을 찾을 수 없어요.', 404);
+    const has = this.one('SELECT 1 AS x FROM likes WHERE user = ? AND robot = ?', u.id, id);
+    if (has) this.sql.exec('DELETE FROM likes WHERE user = ? AND robot = ?', u.id, id);
+    else this.sql.exec('INSERT INTO likes (user, robot) VALUES (?, ?)', u.id, id);
+    this.sql.exec('UPDATE robots SET likes = (SELECT COUNT(*) FROM likes WHERE robot = ?) WHERE id = ?', id, id);
+    return { liked: !has, likes: this.one('SELECT likes FROM robots WHERE id = ?', id).likes };
+  }
+
+  ranking(ctx) {
+    const s = ctx.url.searchParams;
+    const limit = Math.min(200, Number(s.get('limit')) || 100);
+    const rows = this.q('SELECT * FROM robots WHERE hidden = 0 AND (official = 1 OR games >= ?) ORDER BY rating DESC LIMIT ?', PLACEMENT_GAMES, limit);
+    const rising = this.q(`SELECT r.*, SUM(CASE WHEN m.a = r.id THEN m.ra1 - m.ra0 ELSE m.rb1 - m.rb0 END) AS gain FROM matches m JOIN robots r ON (r.id = m.a OR r.id = m.b)
+      WHERE m.kind = 'ranked' AND m.created > ? AND r.hidden = 0 AND r.official = 0 GROUP BY r.id HAVING gain > 0 ORDER BY gain DESC LIMIT 10`, now() - 7 * 864e5);
+    return { robots: rows.map((r) => this.meta(r, ctx)), rising: rising.map((r) => ({ ...this.meta(r, ctx), gain: Math.round(r.gain) })) };
+  }
+
+  // ---- battles -----------------------------------------------------------------
+  loadDef(row) {
+    const v = this.one('SELECT program, parts FROM versions WHERE hash = ?', row.version);
+    return { name: row.name, parts: J(v.parts, J(row.parts, {})), program: J(v.program, null) };
+  }
+
+  async ranked(ctx) {
+    const u = this.need(ctx);
+    const id = String(ctx.body.robot || '');
+    const me = this.one('SELECT * FROM robots WHERE id = ?', id);
+    if (!me || me.owner !== u.id) bad('내가 올린 로봇만 랭크전에 나갈 수 있어요.', 403);
+    if (me.hidden) bad('운영 정책으로 숨겨진 로봇이에요.', 403);
+    const last = this.lastRanked.get(u.id) || 0;
+    if (now() - last < 4000) bad('조금만 기다렸다가 다시 시도해 주세요.', 429);
+    this.lastRanked.set(u.id, now());
+    // similar rating first: the window widens until someone fits
+    const recent = new Set(this.q("SELECT CASE WHEN a = ? THEN b ELSE a END AS o FROM matches WHERE (a = ? OR b = ?) AND kind = 'ranked' ORDER BY created DESC LIMIT 3", id, id, id).map((x) => x.o));
+    const pool = this.q('SELECT * FROM robots WHERE hidden = 0 AND id != ? AND owner != ? ORDER BY ABS(rating - ?) LIMIT 40', id, u.id, me.rating);
+    if (!pool.length) bad('아직 맞붙을 상대가 없어요.', 409);
+    let opp = null, window = 50;
+    for (; window <= 300 && !opp; window += 50) {
+      const fit = pool.filter((p) => Math.abs(p.rating - me.rating) <= window);
+      const fresh = fit.filter((p) => !recent.has(p.id));
+      const list = fresh.length ? fresh : fit;
+      if (list.length) opp = list[Math.floor(Math.random() * list.length)];
+    }
+    if (!opp) opp = pool[0];
+    const maps = Object.keys(MAPS);
+    const map = maps[Math.floor(Math.random() * maps.length)], seed = Math.floor(Math.random() * 1e9);
+    const result = simulate({ robots: [this.loadDef(me), this.loadDef(opp)], map, seed, trace: [false, false] });
+    const score = result.winner === -1 ? 0.5 : result.winner === 0 ? 1 : 0;
+    const A = { rating: me.rating, rd: me.rd, vol: me.vol }, B = { rating: opp.rating, rd: opp.rd, vol: opp.vol };
+    const A1 = glicko(A, B, score), B1 = opp.official ? { ...B, rating: B.rating + (glicko(B, A, 1 - score).rating - B.rating) * 0.35 } : glicko(B, A, 1 - score);
+    const ca = score === 1 ? 'wins' : score === 0 ? 'losses' : 'draws', cb = score === 1 ? 'losses' : score === 0 ? 'wins' : 'draws';
+    this.sql.exec(`UPDATE robots SET rating=?, rd=?, vol=?, games=games+1, ${ca}=${ca}+1, peak=MAX(peak, ?) WHERE id=?`, A1.rating, A1.rd, A1.vol, A1.rating, me.id);
+    this.sql.exec(`UPDATE robots SET rating=?, rd=?, vol=?, games=games+1, ${cb}=${cb}+1, peak=MAX(peak, ?) WHERE id=?`, B1.rating, B1.rd, B1.vol, B1.rating, opp.id);
+    const mid = 'm' + rid(10);
+    this.sql.exec(`INSERT INTO matches (id, kind, a, b, va, vb, map, seed, winner, reason, ticks, created, ra0, rb0, ra1, rb1, an, bn) VALUES (?, 'ranked', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      mid, me.id, opp.id, me.version, opp.version, map, seed, result.winner, result.reason, result.ticks, now(), A.rating, B.rating, A1.rating, B1.rating, me.name, opp.name);
+    const after = this.one('SELECT * FROM robots WHERE id = ?', me.id);
+    return {
+      match: { id: mid, kind: 'ranked', map, seed, window, before: Math.round(A.rating), after: Math.round(A1.rating), placing: after.games < PLACEMENT_GAMES, games: after.games },
+      robots: [this.meta(after, ctx), this.meta(this.one('SELECT * FROM robots WHERE id = ?', opp.id), ctx)],
+      result: slim(result),
+    };
+  }
+
+  // practice battle against a robot whose blocks are not public: the server
+  // computes it so the code never leaves the server
+  challenge(ctx) {
+    const b = ctx.body;
+    const opp = this.one('SELECT * FROM robots WHERE id = ? AND hidden = 0', String(b.opponent || ''));
+    if (!opp) bad('상대 로봇을 찾을 수 없어요.', 404);
+    const mine = b.mine || {};
+    if (!mine.parts || !validParts(mine.parts)) bad('내 로봇 부품 구성이 올바르지 않아요.');
+    if (JSON.stringify(mine.program || {}).length > 200000) bad('프로그램이 너무 커요.');
+    const map = MAPS[b.map] ? b.map : 'plain', seed = Number(b.seed) >>> 0;
+    this.sql.exec('UPDATE robots SET plays = plays + 1 WHERE id = ?', opp.id);
+    const result = simulate({ robots: [{ name: String(mine.name || '내 로봇').slice(0, 24), parts: mine.parts, program: mine.program }, this.loadDef(opp)], map, seed, trace: [false, false] });
+    return { result: slim(result), robots: [null, this.meta(opp, ctx)] };
+  }
+
+  match(id, ctx) {
+    const m = this.one('SELECT * FROM matches WHERE id = ?', id);
+    if (!m) bad('경기 기록을 찾을 수 없어요.', 404);
+    const ver = (h) => this.one('SELECT program, parts FROM versions WHERE hash = ?', h);
+    const va = ver(m.va), vb = ver(m.vb);
+    const ra = this.one('SELECT * FROM robots WHERE id = ?', m.a), rb = this.one('SELECT * FROM robots WHERE id = ?', m.b);
+    const result = simulate({ robots: [{ name: m.an, parts: J(va.parts), program: J(va.program) }, { name: m.bn, parts: J(vb.parts), program: J(vb.program) }], map: m.map, seed: m.seed, trace: [false, false] });
+    const fallback = (name, parts) => ({ name, maker: '알 수 없음', parts, colors: {}, rating: 0 });
+    return {
+      match: { id: m.id, kind: m.kind, map: m.map, seed: m.seed, before: Math.round(m.ra0), after: Math.round(m.ra1), beforeB: Math.round(m.rb0), afterB: Math.round(m.rb1), created: m.created },
+      robots: [ra ? { ...this.meta(ra, ctx), parts: J(va.parts) } : fallback(m.an, J(va.parts)), rb ? { ...this.meta(rb, ctx), parts: J(vb.parts) } : fallback(m.bn, J(vb.parts))],
+      result: slim(result),
+    };
+  }
+
+  // ---- developer console ----------------------------------------------------------
+  adminStats() {
+    return {
+      ...this.stats(),
+      users: this.one('SELECT COUNT(*) AS n FROM users').n,
+      today: this.one('SELECT COUNT(*) AS n FROM matches WHERE created > ?', now() - 864e5).n,
+      badges: Object.fromEntries(BADGES.map((b) => [b, this.one(`SELECT COUNT(*) AS n FROM robots WHERE badges LIKE ?`, `%"${b}"%`).n])),
+    };
+  }
+  adminRobots(ctx) {
+    const s = ctx.url.searchParams;
+    const sort = s.get('sort') || 'new', q = (s.get('q') || '').trim();
+    const order = { new: 'updated DESC', top: 'rating DESC', popular: '(likes * 3 + plays) DESC', hidden: 'updated DESC', badged: 'updated DESC' }[sort] || 'updated DESC';
+    const where = ['1 = 1'], args = [];
+    if (sort === 'hidden') where.push('hidden = 1');
+    if (sort === 'badged') where.push(`badges != '[]'`);
+    if (q) { where.push('(name LIKE ? OR maker LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
+    return { robots: this.q(`SELECT * FROM robots WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 100`, ...args).map((r) => this.meta(r, ctx)) };
+  }
+  adminEdit(id, ctx) {
+    const row = this.one('SELECT * FROM robots WHERE id = ?', id);
+    if (!row) bad('로봇을 찾을 수 없어요.', 404);
+    const b = ctx.body;
+    if (Array.isArray(b.badges)) this.sql.exec('UPDATE robots SET badges = ?, updated = MAX(updated, ?) WHERE id = ?', JSON.stringify(b.badges.filter((x) => BADGES.includes(x))), b.badges.includes('staff') ? now() : 0, id);
+    if (typeof b.hidden === 'boolean') this.sql.exec('UPDATE robots SET hidden = ? WHERE id = ?', b.hidden ? 1 : 0, id);
+    return { robot: this.meta(this.one('SELECT * FROM robots WHERE id = ?', id), ctx) };
+  }
+}
+
+// frames and events are all the viewer needs
+function slim(r) {
+  return { winner: r.winner, reason: r.reason, ticks: r.ticks, map: r.map, seed: r.seed, frames: r.frames, events: r.events, traces: [null, null], robots: r.robots.map((x) => ({ name: x.name, maxHp: x.maxHp, hp: x.hp, stats: { ...x.stats, blockRuns: undefined }, states: x.states, warnings: [], parts: x.parts })) };
+}

@@ -4,5 +4,7 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "build": { "command": "node scripts/build.mjs", "watch_dir": ["client", "shared", "public"] },
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
   "observability": { "enabled": true }
 }

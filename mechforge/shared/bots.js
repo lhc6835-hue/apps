@@ -98,16 +98,15 @@ export const TEMPLATES = [
   {
     id: 'tpl-dodge', name: '회피형 뼈대', desc: '탄환이 오면 옆으로 피한다.',
     parts: { chassis: 'light', mobility: 'legs', cpu: 'basic', sensor: 'wide', weapon: 'gun', module: 'none' },
-    program: program(({ ev, iff, guard, b, s, cmp, face, aim, fire, strafe, turn }) => [
-      ev('tick', guard(b('bullet_coming'), strafe('left'), aim(), fire()), iff(b('enemy_visible'), [face(), aim(), fire()], turn('right', 8))),
+    program: program(({ ev, iff, guard, b, s, cmp, face, aim, fire, strafe, turn, fwd, tturn }) => [
+      ev('tick', guard(b('bullet_coming'), strafe('left'), aim(), fire()), iff(b('enemy_visible'), [face(), aim(), fire()], [fwd(70), tturn('right', 9), iff(cmp('<', s('wall_dist'), 60), turn('right', 50))])),
     ]),
   },
   {
     id: 'tpl-snipe', name: '저격형 뼈대', desc: '멀리서 조준해 쏜다.',
     parts: { chassis: 'std', mobility: 'hover', cpu: 'fast', sensor: 'scope', weapon: 'rail', module: 'none' },
-    program: program(({ ev, iff, b, aim, fire, tturn, stop }) => [
-      ev('start', stop()),
-      ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 6))),
+    program: program(({ ev, iff, b, s, cmp, aim, fire, tturn, stop, fwd, turn }) => [
+      ev('tick', iff(b('enemy_visible'), [stop(), aim(), fire()], [tturn('right', 6), fwd(40), iff(cmp('<', s('wall_dist'), 70), turn('right', 40))])),
     ]),
   },
 ];

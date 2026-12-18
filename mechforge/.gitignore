@@ -2,3 +2,4 @@ node_modules/
 .wrangler/
 dist/
 src/static.js
+.dev.vars

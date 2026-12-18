@@ -1,6 +1,6 @@
-// MECHFORGE Worker: serves the app. (Accounts, gallery API and ranked
-// matches arrive in phase 2 with Durable Objects.)
+// MECHFORGE Worker: serves the app and forwards /api to the Hub Durable Object.
 import { FILES } from './static.js';
+export { Hub } from './hub.js';
 
 const cache = new Map();
 function body(f) {
@@ -10,13 +10,17 @@ function body(f) {
 }
 
 export default {
-  async fetch(req) {
+  async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith('/api/')) {
+      const hub = env.HUB.get(env.HUB.idFromName('main'));
+      return hub.fetch(req);
+    }
     let path = url.pathname;
     if (!FILES[path] && !path.includes('.')) path = '/index.html';
     const f = FILES[path];
     if (!f) return new Response('Not found', { status: 404 });
-    const immutable = path.startsWith('/fonts/');
+    const immutable = path.startsWith('/fonts/') || path.startsWith('/media/') || path.startsWith('/sfx/');
     return new Response(body(f), { headers: { 'content-type': f.type, 'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache' } });
   },
 };

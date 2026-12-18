@@ -58,7 +58,7 @@ export function toast(msg, kind = '') {
 
 export function modal(title, body, { wide = false, onClose } = {}) {
   const close = () => { wrap.remove(); onClose?.(); document.removeEventListener('keydown', esc); };
-  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const esc = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.modal-wrap')].pop() === wrap) { e.stopImmediatePropagation(); close(); } };
   const wrap = h('div', { class: 'modal-wrap', onmousedown: (e) => { if (e.target === wrap) close(); } },
     h('div', { class: 'modal' + (wide ? ' wide' : '') },
       h('div', { class: 'modal-head' }, h('h3', {}, title), h('button', { class: 'icon-btn', onclick: close, 'aria-label': '닫기' }, '✕')),

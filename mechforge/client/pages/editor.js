@@ -1,7 +1,7 @@
 // Block editor with a live 3D preview: every change re-runs the battle, and
 // the blocks that ran at the viewed tick light up.
 import { h, icon, modal, toast, fmtTime } from '../ui.js';
-import { getMine, saveRobot, gallery, myRobots, PALETTES } from '../store.js';
+import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot } from '../store.js';
 import { Blockly, toolbox, theme, registerVariableCategory, live } from '../blocks.js';
 import { Arena3D, SIDE_COLORS } from '../arena3d.js';
 import { RobotStage } from '../robot3d.js';
@@ -17,13 +17,14 @@ const TAGS = ['돌격형', '회피형', '저격형', '방어형', '상태 머신
 export function renderEditor(root, id, query, cleanup) {
   const robot = getMine(id);
   if (!robot) { location.hash = '#/robot/' + encodeURIComponent(id); return; }
-  const opponents = [...gallery().filter((g) => g.official), ...myRobots().filter((m) => m.id !== robot.id)];
+  const opponents = [...localOfficial(), ...myRobots().filter((m) => m.id !== robot.id)];
   let oppId = opponents.find((o) => o.id === query.get('vs')) ? query.get('vs') : 'off-rusher';
   let mapId = MAPS[query.get('map')] ? query.get('map') : 'plain';
   let seed = Number(query.get('seed')) || 7;
   let result = null, compiled = null, lastTick = -1, lit = new Set();
 
   // ---- header ----
+  const pubBtn = h('button', { class: 'btn', onclick: () => openPublish() }, icon('upload', 16), h('span', {}, robot.published ? '공개 설정' : '갤러리에 올리기'));
   const nameIn = h('input', { class: 'name-input', value: robot.name, maxlength: 24, oninput: () => { robot.name = nameIn.value.trim() || '이름 없는 로봇'; persist(); } });
   const saved = h('span', { class: 'saved' }, '저장됨');
   const header = h('header', { class: 'topbar editor-bar' },
@@ -32,7 +33,7 @@ export function renderEditor(root, id, query, cleanup) {
     nameIn, saved,
     h('div', { class: 'spacer' }),
     h('button', { class: 'btn', onclick: () => openHardware() }, icon('wrench', 16), '하드웨어'),
-    h('button', { class: 'btn', onclick: () => openPublish() }, icon('upload', 16), robot.published ? '공개 설정' : '갤러리에 올리기'),
+    pubBtn,
     h('a', { class: 'btn primary', href: '#/robot/' + encodeURIComponent(robot.id) }, icon('swords', 16), '도전하러 가기'));
 
   // ---- side panel ----
@@ -220,8 +221,18 @@ export function renderEditor(root, id, query, cleanup) {
       h('div', { class: 'field' }, '태그', tagRow),
       h('div', { class: 'field' }, '코드 공개 범위', visRow),
       h('div', { class: 'row-btns' },
-        h('button', { class: 'btn primary', onclick: () => { Object.assign(robot, { desc: desc.value.trim(), tags: [...tags], visibility: vis, published: true }); persist(); m.close(); toast('갤러리에 올렸어요.'); } }, robot.published ? '저장' : '올리기'),
-        robot.published ? h('button', { class: 'btn ghost', onclick: () => { robot.published = false; persist(); m.close(); toast('공개를 취소했어요.'); } }, '공개 취소') : null)));
+        h('button', { class: 'btn primary', onclick: async (e) => {
+          const was = robot.published, btn = e.currentTarget;
+          Object.assign(robot, { desc: desc.value.trim(), tags: [...tags], visibility: vis }); persist();
+          btn.disabled = true; btn.textContent = '올리는 중…';
+          try { await publishRobot(robot); m.close(); toast(was ? '새 버전을 올렸어요. 랭크전에는 이 버전이 나가요.' : '갤러리에 올렸어요. 이제 랭크전에 나갈 수 있어요.'); pubBtn.lastChild.textContent = '공개 설정'; }
+          catch (err) { toast(err.message, 'bad'); btn.disabled = false; btn.textContent = was ? '새 버전 올리기' : '올리기'; }
+        } }, robot.published ? '새 버전 올리기' : '올리기'),
+        robot.published ? h('button', { class: 'btn ghost', onclick: async () => {
+          if (!confirm('공개를 취소하면 레이팅과 전적이 사라져요. 계속할까요?')) return;
+          try { await unpublishRobot(robot); m.close(); toast('공개를 취소했어요.'); pubBtn.lastChild.textContent = '갤러리에 올리기'; } catch (err) { toast(err.message, 'bad'); }
+        } }, '공개 취소') : null),
+      robot.published ? h('p', { class: 'muted small' }, '에디터에서 고친 내용은 "새 버전 올리기"를 눌러야 갤러리와 랭크전에 반영돼요. 레이팅은 그대로 이어져요.') : null));
   }
 
   run(true);
