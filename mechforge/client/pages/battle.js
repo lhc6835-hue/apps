@@ -25,7 +25,7 @@ export async function renderBattle(root, query, cleanup) {
   let result;
   try {
     if (B.program) {
-      result = simulate({ robots: [A, B], map, seed, trace: [false, false] });
+      result = simulate({ robots: [A, B], map, seed, trace: [false, false], jitter: query.get('vary') === '1' });
       if (!B.local && !B.mine && !query.get('replay')) api(`/robot/${encodeURIComponent(B.id)}/play`, { method: 'POST' }).catch(() => {});
     } else {
       const d = await api('/challenge', { method: 'POST', body: { mine: { name: A.name, parts: A.parts, program: A.program }, opponent: B.id, map, seed } });

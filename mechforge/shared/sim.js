@@ -47,10 +47,18 @@ function rayDist(rects, x, y, hd, maxD = 999) {
   return maxD;
 }
 
-function makeRobot(def, idx, map, seed) {
+function makeRobot(def, idx, map, seed, jitter = false) {
   const parts = def.parts;
   const ch = PARTS.chassis[parts.chassis], mob = PARTS.mobility[parts.mobility];
-  const [sx, sy, sh] = map.spawns[idx];
+  let [sx, sy, sh] = map.spawns[idx];
+  // optional varied start (used by the version comparison only, so stored
+  // battles and replays keep their exact starting positions)
+  if (jitter) {
+    const jr = rng((seed ^ (idx ? 0x2545f491 : 0x68e31da4)) >>> 0);
+    const nx = sx + (jr() * 2 - 1) * 30, ny = sy + (jr() * 2 - 1) * 70, nh = sh + (jr() * 2 - 1) * 30;
+    if (!rectHitPoint(map.rects, nx, ny, ROBOT_R + 4)) { sx = round2(nx); sy = round2(ny); }
+    sh = round2(nh);
+  }
   const prog = def.compiled || compileProgram(def.program);
   const maxHp = ch.hp + (mob.hp || 0);
   return {
@@ -69,10 +77,10 @@ function makeRobot(def, idx, map, seed) {
   };
 }
 
-export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MAX_TICKS, trace = [true, true] }) {
+export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MAX_TICKS, trace = [true, true], jitter = false }) {
   const map = MAPS[mapId] || MAPS.plain;
   const rects = map.rects;
-  const R = [makeRobot(robots[0], 0, map, seed), makeRobot(robots[1], 1, map, seed)];
+  const R = [makeRobot(robots[0], 0, map, seed, jitter), makeRobot(robots[1], 1, map, seed, jitter)];
   const battleRand = rng(seed >>> 0);
   let bullets = [];
   let bulletId = 1;
@@ -415,7 +423,7 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     winner = Math.abs(p0 - p1) < 1e-9 ? -1 : p0 > p1 ? 0 : 1;
   }
   return {
-    winner, reason, ticks: tick, map: mapId, seed, frames, events, traces,
+    winner, reason, ticks: tick, map: mapId, seed, jitter, frames, events, traces,
     robots: R.map((r) => ({ name: r.name, maxHp: r.maxHp, hp: round2(r.hp), stats: r.stats, states: r.prog.states, idList: r.prog.idList, varNames: r.prog.varNames, warnings: r.prog.warnings, parts: r.parts })),
   };
 }

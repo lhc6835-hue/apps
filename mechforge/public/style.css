@@ -676,3 +676,65 @@ a.mission-card:hover { border-color: #46557a; transform: translateY(-2px); }
   .ch-head { flex-direction: column; gap: 4px; }
   .mc-body p { -webkit-line-clamp: 2; }
 }
+
+/* ---------- version comparison ---------- */
+.cmp { display: grid; grid-template-columns: 300px 1fr; gap: 20px; align-items: start; }
+.cmp h4 { font-size: 14px; margin-bottom: 4px; }
+.cmp-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.save-row { display: flex; gap: 6px; }
+.save-row .search { flex: 1; min-width: 0; width: auto; }
+.ver-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; max-height: 460px; overflow: auto; }
+.ver { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg2); cursor: pointer; }
+.ver:hover { border-color: #3c4a66; }
+.ver.on { border-color: var(--mint); background: rgba(63, 224, 181, .07); }
+.ver-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
+.ver-main b { font-size: 13.5px; }
+.ver-main .small { width: 100%; }
+.ver-tag { font-size: 10.5px; font-weight: 700; color: var(--mint); border: 1px solid var(--mint); border-radius: 4px; padding: 0 5px; }
+.ver-act { display: flex; gap: 2px; }
+.ver-act .icon-btn { width: 28px; height: 28px; }
+.cmp-main { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.cmp-main .chips { margin: 6px 0 0; }
+.cmp-main .tabs { align-self: flex-start; margin-top: 6px; }
+.cmp-vs { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line); font-size: 13.5px; }
+.cmp-vs span { color: var(--muted); font-size: 12px; }
+.cmp-vs .vs-x { color: var(--orange); font-weight: 700; }
+.cmp-run { display: flex; align-items: center; gap: 12px; }
+.cmp-run .bar { max-width: 320px; }
+.verdict-card { margin-top: 6px; padding: 16px 18px; border-radius: 12px; border: 1px solid var(--line2); background: var(--bg2); border-left: 4px solid #8d99ad; }
+.verdict-card.good, .verdict-card.maybe-good { border-left-color: var(--mint); }
+.verdict-card.bad, .verdict-card.maybe-bad { border-left-color: var(--orange); }
+.verdict-card h4 { font-size: 17px; margin: 8px 0 4px; }
+.verdict-card.good h4 { color: var(--mint); }
+.verdict-card.bad h4 { color: var(--orange); }
+.verdict-card p { margin: 0 0 4px; font-size: 13px; }
+.vc-rates { display: flex; align-items: center; gap: 14px; }
+.vc-rates div { display: flex; flex-direction: column; }
+.vc-rates span { font-size: 11.5px; color: var(--muted); }
+.vc-rates b { font: 700 26px/1.1 var(--mono); }
+.vc-arrow { color: var(--muted); font-size: 20px; }
+.vc-rates em, .cmp-table .up, .cmp-table .down { font-style: normal; font-family: var(--mono); font-weight: 700; }
+.vc-rates em { font-size: 16px; padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, .06); }
+.cmp .up { color: var(--mint); }
+.cmp .down { color: var(--orange); }
+.cmp-h { margin-top: 10px; }
+.cmp-table td, .cmp-table th { white-space: nowrap; }
+.changed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.changed li { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; border-radius: 8px; background: var(--bg2); font-size: 12.5px; }
+.changed li > span:first-child { flex: 1; min-width: 0; }
+.chg i { font-style: normal; font-weight: 700; }
+.chg .r1 { color: var(--mint); }
+.chg .r0 { color: var(--orange); }
+.chg .rd { color: var(--muted); }
+@media (max-width: 760px) {
+  .cmp { grid-template-columns: 1fr; }
+  .ver-list { max-height: 220px; }
+  .cmp-table { font-size: 12px; }
+  .save-row { flex-wrap: wrap; }
+  .save-row .search { flex-basis: 100%; }
+  .cmp-main .tabs { overflow-x: auto; }
+  .changed li { flex-wrap: wrap; gap: 4px 10px; }
+  .changed li > span:first-child { flex-basis: 100%; }
+  .cmp-table th, .cmp-table td { padding: 5px 4px; white-space: normal; }
+  .vc-rates b { font-size: 22px; }
+}

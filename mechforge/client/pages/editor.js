@@ -1,7 +1,8 @@
 // Block editor with a live 3D preview: every change re-runs the battle, and
 // the blocks that ran at the viewed tick light up.
+import { openCompare } from './compare.js';
 import { h, icon, modal, toast, fmtTime } from '../ui.js';
-import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot, lesson, saveLesson, recordLesson, pushLesson } from '../store.js';
+import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot, lesson, saveLesson, recordLesson, pushLesson, snapshot } from '../store.js';
 import { MISSIONS, CHAPTERS, missionRuns, judge } from '../../shared/missions.js';
 import { Blockly, toolboxFor, theme, registerVariableCategory, live } from '../blocks.js';
 import { Arena3D, SIDE_COLORS } from '../arena3d.js';
@@ -53,7 +54,8 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
     h('a', { class: 'icon-btn ghost', href: '#/', title: '갤러리로' }, icon('back', 18)),
     nameIn, saved,
     h('div', { class: 'spacer' }),
-    h('button', { class: 'btn', onclick: () => openHardware() }, icon('wrench', 16), '하드웨어'),
+    h('button', { class: 'btn', onclick: () => openHardware() }, icon('wrench', 16), h('span', {}, '하드웨어')),
+    h('button', { class: 'btn', title: '예전 버전과 지금 블록을 같은 조건으로 여러 판 싸워 비교해요', onclick: () => openCompare(robot, { onRestore: restoreVersion }) }, icon('chart', 16), h('span', {}, '버전 비교')),
     pubBtn,
     audioToggles(),
     h('a', { class: 'btn primary', href: '#/robot/' + encodeURIComponent(robot.id) }, icon('swords', 16), '도전하러 가기'));
@@ -127,6 +129,12 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
   playBtn.onclick = () => (arena.playing ? arena.pause() : arena.play());
   slider.oninput = () => { arena.pause(); arena.seek(Number(slider.value)); };
   arena.onFrame = (t) => onFrame(t);
+
+  function restoreVersion(v) {
+    robot.program = JSON.parse(JSON.stringify(v.program)); robot.parts = { ...v.parts };
+    Blockly.serialization.workspaces.load(robot.program, ws);
+    persist(); run(true);
+  }
 
   function persist() {
     if (mission) saveLesson(mission.id, { program: robot.program, parts: robot.parts, colors: robot.colors });
@@ -318,7 +326,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
           const was = robot.published, btn = e.currentTarget;
           Object.assign(robot, { desc: desc.value.trim(), tags: [...tags], visibility: vis }); persist();
           btn.disabled = true; btn.textContent = '올리는 중…';
-          try { await publishRobot(robot); m.close(); toast(was ? '새 버전을 올렸어요. 랭크전에는 이 버전이 나가요.' : '갤러리에 올렸어요. 이제 랭크전에 나갈 수 있어요.'); pubBtn.lastChild.textContent = '공개 설정'; }
+          try { await publishRobot(robot); snapshot(robot, '갤러리에 올린 버전'); m.close(); toast(was ? '새 버전을 올렸어요. 랭크전에는 이 버전이 나가요.' : '갤러리에 올렸어요. 이제 랭크전에 나갈 수 있어요.'); pubBtn.lastChild.textContent = '공개 설정'; }
           catch (err) { toast(err.message, 'bad'); btn.disabled = false; btn.textContent = was ? '새 버전 올리기' : '올리기'; }
         } }, robot.published ? '새 버전 올리기' : '올리기'),
         robot.published ? h('button', { class: 'btn ghost', onclick: async () => {
@@ -328,6 +336,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
       robot.published ? h('p', { class: 'muted small' }, '에디터에서 고친 내용은 "새 버전 올리기"를 눌러야 갤러리와 랭크전에 반영돼요. 레이팅은 그대로 이어져요.') : null));
   }
 
+  if (!mission) snapshot(robot);
   run(true);
   cleanup.push(() => { gone = true; clearTimeout(timer); arena.dispose(); ws.dispose(); live.sensors = null; });
 }

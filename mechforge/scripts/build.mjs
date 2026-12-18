@@ -7,9 +7,9 @@ import { gzipSync } from 'node:zlib';
 
 const root = new URL('..', import.meta.url).pathname;
 await build({
-  entryPoints: [join(root, 'client/main.js')],
+  entryPoints: { app: join(root, 'client/main.js'), bench: join(root, 'client/bench-worker.js') },
   bundle: true, minify: true, format: 'iife', target: 'es2020',
-  outfile: join(root, 'dist/app.js'), legalComments: 'none', logLevel: 'warning',
+  outdir: join(root, 'dist'), legalComments: 'none', logLevel: 'warning',
 });
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8' };

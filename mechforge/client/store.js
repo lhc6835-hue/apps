@@ -1,7 +1,7 @@
 // Drafts live in this browser; published robots, ratings and badges live on the server.
 import { OFFICIAL_ROBOTS, TEMPLATES } from '../shared/bots.js';
 import { DEFAULT_PARTS } from '../shared/parts.js';
-import { emptyProgram } from '../shared/compile.js';
+import { emptyProgram, compileProgram } from '../shared/compile.js';
 import { api, auth, ensureSession } from './api.js';
 
 const KEY = 'mf.robots.v1', RECORDS = 'mf.records.v1';
@@ -27,7 +27,57 @@ export function saveRobot(robot, touch = true) {
   write(KEY, all);
   return robot;
 }
-export function deleteRobot(id) { write(KEY, read(KEY, []).filter((r) => r.id !== id)); }
+export function deleteRobot(id) {
+  write(KEY, read(KEY, []).filter((r) => r.id !== id));
+  const v = read(VERS, {}); if (v[id]) { delete v[id]; write(VERS, v); }
+}
+
+// ---- saved versions of a robot (this browser only), for comparing changes ----
+const VERS = 'mf.versions.v1';
+const MAX_VERSIONS = 12;
+// versions can be large: if the browser storage is full, keep fewer of them
+const writeVers = (all, id) => {
+  for (let i = 0; i < 6; i++) {
+    try { write(VERS, all); return; } catch { if ((all[id] || []).length <= 1) break; all[id].splice(-Math.ceil(all[id].length / 3)); }
+  }
+};
+const sigOf = (robot) => {
+  // compare what the robot does, not how the blocks are saved: Blockly adds ids,
+  // positions and default fields when it loads a program
+  let logic;
+  try { const c = compileProgram(robot.program); logic = [c.code, c.handlers, c.varNames, c.states]; } catch { logic = robot.program; }
+  const s = JSON.stringify([logic, robot.parts], (k, v) => (k === 'id' ? undefined : v));
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h1 ^= s.charCodeAt(i); h1 = Math.imul(h1, 16777619); }
+  return (h1 >>> 0).toString(36) + ':' + s.length;
+};
+export const sameAsVersion = (robot, v) => !!v && sigOf(robot) === v.sig;
+export function versions(id) { return read(VERS, {})[id] || []; }
+// keeps the robot's current program and parts; an unchanged robot reuses the latest version
+export function snapshot(robot, label) {
+  const all = read(VERS, {});
+  const list = all[robot.id] || [];
+  const sig = sigOf(robot);
+  if (list[0] && list[0].sig === sig) {
+    if (label && list[0].auto) { list[0].label = label; list[0].auto = false; writeVers(all, robot.id); }
+    return list[0];
+  }
+  const v = { id: 'v' + Date.now().toString(36), at: Date.now(), label: label || '자동 저장', auto: !label, sig, program: JSON.parse(JSON.stringify(robot.program)), parts: { ...robot.parts } };
+  list.unshift(v);
+  while (list.length > MAX_VERSIONS) {
+    const i = list.map((x) => x.auto).lastIndexOf(true);
+    list.splice(i > 0 ? i : list.length - 1, 1); // drop the oldest automatic one first
+  }
+  all[robot.id] = list; writeVers(all, robot.id);
+  return v;
+}
+export function renameVersion(robotId, vid, label) {
+  const all = read(VERS, {}); const v = (all[robotId] || []).find((x) => x.id === vid);
+  if (v) { v.label = label; v.auto = false; write(VERS, all); }
+}
+export function deleteVersion(robotId, vid) {
+  const all = read(VERS, {}); all[robotId] = (all[robotId] || []).filter((x) => x.id !== vid); write(VERS, all);
+}
 export const hasUnpublished = (r) => r.published && (r.updatedAt || 0) > (r.publishedAt || 0);
 
 export const PALETTES = [
