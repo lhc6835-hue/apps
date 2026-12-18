@@ -14,7 +14,7 @@ const SEE = [...BASIC, 'controls_if', 'mf_b_enemy_visible', 'mf_turret_turn'];
 const MOVE = [...SEE, 'mf_move', 'mf_turn', 'mf_face_enemy', 'mf_stop', 'mf_s_enemy_dist', 'mf_s_wall_dist', 'logic_compare', 'math_number'];
 const REACT = [...MOVE, 'mf_guard', 'mf_strafe', 'mf_b_bullet_coming', 'mf_s_bullet_dir', 'mf_b_overheated', 'mf_s_heat', 'mf_b_can_fire', 'logic_operation', 'logic_negate', 'mf_on_start', 'mf_say'];
 const ALL = null; // everything
-const VARS = [...REACT, 'variables_set', 'variables_get', 'math_change', 'math_arithmetic', 'math_single', 'mf_on_hit', 'mf_on_seen', 'mf_on_wall', 'mf_on_timer', 'mf_aim_predict', 'mf_turret_center', 'mf_s_hit_dir', 'mf_s_enemy_dir', 'mf_s_turret_dir', 'mf_s_my_hp', 'mf_s_enemy_hp', 'mf_s_time', 'mf_s_energy']; // + 변수 칸
+const VARS = [...REACT, 'variables_set', 'variables_get', 'math_change', 'math_arithmetic', 'math_single', 'mf_on_hit', 'mf_on_seen', 'mf_on_wall', 'mf_on_timer', 'mf_aim_predict', 'mf_turret_center', 'mf_wait', 'mf_s_hit_dir', 'mf_s_enemy_dir', 'mf_s_turret_dir', 'mf_s_my_hp', 'mf_s_enemy_hp', 'mf_s_time', 'mf_s_energy']; // + 변수 칸
 
 export const CHAPTERS = [
   { id: 'c1', title: '첫 기동', desc: '이벤트, 발사, 조건. 로봇이 스스로 움직이게 만드는 가장 작은 단위부터 시작해요.' },

@@ -930,3 +930,4 @@ a.mission-card:hover { border-color: #46557a; transform: translateY(-2px); }
 .m-borrow b { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 9px; border-radius: 7px; color: var(--text); background: color-mix(in srgb, var(--g) 14%, transparent); border: 1px solid color-mix(in srgb, var(--g) 50%, transparent); font-weight: 600; }
 .m-borrow small { color: var(--g); font-size: 10.5px; font-weight: 700; }
 .ask .search.num { font: 600 18px var(--mono); height: 44px; text-align: center; }
+.wait-pill { margin-right: 8px; color: var(--gold); font-weight: 600; }

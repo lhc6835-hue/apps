@@ -58,6 +58,7 @@ export function toMechScript(ws) {
         case 'mf_memory_set': out.push(`${pad}memory[${JSON.stringify(f.KEY || '')}] = ${ex(inp(b, 'VALUE'))}`); break;
         case 'mf_goto': out.push(`${pad}state = ${id(f.NAME)}`); break;
         case 'mf_state': out.push(`${pad}in state ${id(f.NAME)} {`, ...body('DO'), pad + '}'); break;
+        case 'mf_wait': out.push(`${pad}wait(${ex(inp(b, 'SEC'))})`); break;
         case 'mf_guard': out.push(`${pad}first if ${ex(inp(b, 'COND'))} {`, ...body('DO'), `${pad}  return`, pad + '}'); break;
         case 'controls_if': {
           const n = (b.extraState?.elseIfCount || 0) + 1;

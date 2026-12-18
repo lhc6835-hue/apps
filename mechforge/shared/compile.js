@@ -206,6 +206,7 @@ export function compileProgram(ws, parts = null) {
         code[jz].a = code.length;
         return;
       }
+      case 'mf_wait': expr(inputBlock(b, 'SEC')); emit('WAIT', 0, 0, id); return;
       case 'mf_guard': {
         expr(inputBlock(b, 'COND'));
         const jz = emit('JZ', -1, 0, id);

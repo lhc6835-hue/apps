@@ -157,6 +157,7 @@ const defs = [
   ...Object.entries(MODULE_BLOCKS).map(([k, [type, label]]) => ({ type, message0: '✚ ' + label, previousStatement: null, nextStatement: null, style: 'part_blocks', tooltip: MODULE_TIPS[k] })),
 
   // ---- logic extras ----
+  { type: 'mf_wait', message0: '%1 초 기다리기', args0: [num('SEC')], previousStatement: null, nextStatement: null, style: 'logic_blocks', tooltip: '여기서 정한 시간만큼 멈췄다가 다음 블록부터 이어서 실행해요. 기다리는 동안에도 이동은 계속되고, 다른 이벤트는 따로 실행돼요. 1초는 20틱이에요.' },
   { type: 'mf_guard', message0: '우선 처리: %1 이면', args0: [bool('COND')], message1: '%1', args1: [{ type: 'input_statement', name: 'DO' }], message2: '이번 차례는 여기서 끝', previousStatement: null, nextStatement: null, style: 'logic_blocks', tooltip: '조건이 맞으면 안쪽 블록만 실행하고, 이번 차례의 나머지 블록은 건너뛰어요. 피하기처럼 급한 일에 써요.' },
 
   // ---- math ----
@@ -252,7 +253,8 @@ export const toolbox = {
     { kind: 'category', name: '판단', colour: CAT.logic, contents: [
       B('controls_if'), B('controls_if', { extraState: { hasElse: true } }), B('mf_guard'),
       B('logic_compare', { inputs: { A: shadowNum(0), B: shadowNum(100) } }), B('logic_operation'), B('logic_negate'), B('logic_boolean'),
-      B('controls_repeat_ext', { inputs: { TIMES: shadowNum(3) } })] },
+      B('controls_repeat_ext', { inputs: { TIMES: shadowNum(3) } }),
+      B('mf_wait', { inputs: { SEC: shadowNum(1) } })] },
     { kind: 'category', name: '계산', colour: CAT.math, contents: [
       B('math_number', { fields: { NUM: 0 } }),
       B('math_arithmetic', { inputs: { A: shadowNum(1), B: shadowNum(1) } }),

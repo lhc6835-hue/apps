@@ -55,6 +55,7 @@ export function program(fn) {
     tele: (dir, dist) => blk('mf_teleport', { fields: { DIR: dir }, inputs: { DIST: val(dist) } }),
     charge: () => blk('mf_laser_charge'),
     mrange: (v) => blk('mf_mortar_range', { inputs: { RANGE: val(v) } }),
+    wait: (sec) => blk('mf_wait', { inputs: { SEC: val(sec) } }),
     say: (text) => blk('mf_say', { fields: { TEXT: text } }),
     state: (name, ...body) => { const b = blk('mf_state', { fields: { NAME: name } }); const s = stack(body); if (s) b.inputs = { DO: s }; return b; },
     go: (name) => blk('mf_goto', { fields: { NAME: name } }),

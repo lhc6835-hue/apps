@@ -227,7 +227,8 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     const logs = [];
     const log = (k) => logs.push(k);
     // spawn new threads
-    const spawn = (addr, kind) => { if (r.threads.length < 8) r.threads.push({ pc: addr, st: [], fr: [], kind }); };
+    // a handler that is still waiting ("기다리기") is not started again
+    const spawn = (addr, kind) => { if (r.threads.length < 8 && !r.threads.some((t) => t.wake && t.addr === addr)) r.threads.push({ pc: addr, st: [], fr: [], kind, addr }); };
     if (tick === 0) for (const a of P.handlers.start) spawn(a, 'start');
     if (r.hitFlag) for (const a of P.handlers.hit) spawn(a, 'hit');
     if (r.wallFlag) for (const a of P.handlers.wall) spawn(a, 'wall');
@@ -239,9 +240,11 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     const cap = r.cpu.cycles * (r.modKind === 'overclock' && r.modActive > 0 ? 2 : 1);
     let budget = cap, used = 0, ops = 0;
     const done = [];
+    let over = false;
     for (const th of r.threads) {
-      let fin = false;
-      while (!fin) {
+      if (th.wake) { if (th.wake > tick) continue; th.wake = 0; }
+      let fin = false, slept = false;
+      while (!fin && !slept) {
         if (ops++ > HARD_OP_CAP) break;
         const ins = code[th.pc];
         if (!ins) { fin = true; break; }
@@ -285,16 +288,17 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
             break;
           }
           case 'HALT': case 'END': fin = true; break;
+          case 'WAIT': { const sec = st.pop() || 0; th.wake = tick + Math.max(1, Math.min(MAX_TICKS, Math.round(sec * 20))); slept = true; break; }
         }
       }
-      if (fin) done.push(th); else break; // out of budget: later threads wait
+      if (fin) done.push(th); else if (!slept) { over = true; break; } // out of budget: later threads wait
     }
     r.threads = r.threads.filter((t) => !done.includes(t));
-    if (r.threads.length) { r.stats.cpuOver++; logs.push('cpu'); }
+    if (over) { r.stats.cpuOver++; logs.push('cpu'); }
     if (tr) {
       const sens = {};
       for (const k in SENSORS) sens[k] = sensor(r, k);
-      tr.push({ ran: ran ? [...ran] : [], used, cap, vars: Array.from(r.vars), state: r.state, sens, logs, mem: Object.fromEntries(r.mem) });
+      tr.push({ ran: ran ? [...ran] : [], used, cap, wait: r.threads.filter((t) => t.wake > tick).length, vars: Array.from(r.vars), state: r.state, sens, logs, mem: Object.fromEntries(r.mem) });
     }
     for (const l of logs) if (l === 'cpu' || l.startsWith('state:') || l === 'noStrafe') events.push({ t: tick, r: r.idx, k: l });
   }

@@ -302,7 +302,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
     tabBodies.watch.replaceChildren(...[
       h('div', { class: 'watch-head' },
         h('span', {}, `${(tick / 20).toFixed(2)}초`),
-        h('span', { class: 'state-pill' }, tr.state >= 0 ? `상태: ${R.states[tr.state]}` : '상태 없음')),
+        h('span', { class: 'state-pill' }, tr.wait ? h('span', { class: 'wait-pill' }, `⏸ 기다리는 중 ${tr.wait}`) : null, tr.state >= 0 ? `상태: ${R.states[tr.state]}` : '상태 없음')),
       h('div', { class: 'cpu', title: '이번 차례에 쓴 계산량 / 한도. 한도를 넘으면 남은 블록은 다음 차례로 밀려요.' }, h('span', {}, '계산량'), h('div', { class: 'bar' + (tr.logs.includes('cpu') ? ' over' : '') }, h('i', { style: { width: pct + '%' } })), h('b', {}, `${tr.used} / ${tr.cap}`)),
       vars.length || Object.keys(tr.mem).length ? h('div', { class: 'kv-title' }, '변수와 기억') : null,
       h('div', { class: 'kv' }, ...vars.map(([n, v]) => kv(n, v)), ...Object.entries(tr.mem).map(([k, v]) => kv('기억 ' + k, v))),
