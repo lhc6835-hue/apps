@@ -67,7 +67,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
   const timeLbl = h('span', { class: 'time' }, '0:00');
   const oppSel = h('select', { class: 'select', onchange: () => { oppId = oppSel.value; run(true); } }, ...opponents.map((o) => h('option', { value: o.id, selected: o.id === oppId }, (o.official ? '' : '[내 로봇] ') + o.name)));
   const mapSel = h('select', { class: 'select', onchange: () => { mapId = mapSel.value; run(true); } }, ...Object.entries(MAPS).map(([k, m]) => h('option', { value: k, selected: k === mapId }, m.name)));
-  const seedBtn = h('button', { class: 'icon-btn', title: '다른 경기로 다시 해 보기 (경기 번호가 같으면 결과도 항상 같아요)', onclick: () => { seed = Math.floor(Math.random() * 1e6); run(true); } }, icon('shuffle', 16));
+  const seedBtn = h('button', { class: 'icon-btn', title: '다른 시드로 다시 (시드가 같으면 결과도 항상 같아요)', onclick: () => { seed = Math.floor(Math.random() * 1e6); run(true); } }, icon('shuffle', 16));
   const runSel = mission ? h('select', { class: 'select', onchange: () => { runIdx = Number(runSel.value); mapId = runs[runIdx].map; seed = runs[runIdx].seed; run(true); } }, ...runs.map((r, i) => h('option', { value: i }, `${i + 1}판 · ${MAPS[r.map].name}`))) : null;
   const tabBodies = { ...(mission ? { mission: h('div', { class: 'tab-body' }) } : {}), watch: h('div', { class: 'tab-body' }), notes: h('div', { class: 'tab-body' }), code: h('div', { class: 'tab-body' }) };
   const tabBtns = {};
@@ -155,7 +155,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
       h('span', {}, `블록 ${n}개`),
       h('span', {}, `코드 ${compiled.code.length}줄`),
       h('span', { title: '로봇은 1초에 20번 생각해요. 한 번 생각할 때 쓸 수 있는 계산량이에요. 블록이 많으면 모자랄 수 있어요.' }, `계산량 한도 ${PARTS.cpu[robot.parts.cpu].cycles}`),
-      h('span', { class: 'muted', title: `경기 번호가 같으면 결과도 항상 같아요. (미리보기 계산 ${ms.toFixed(1)}ms)` }, `경기 번호 ${seed}`),
+      h('span', { class: 'muted', title: `랜덤 요소를 정하는 값이에요. 시드가 같으면 결과도 항상 같아요. (미리보기 계산 ${ms.toFixed(1)}ms)` }, `시드 ${seed}`),
       compiled.warnings.length ? h('span', { class: 'warn' }, `경고 ${compiled.warnings.length}`) : h('span', { class: 'ok' }, icon('check', 13), '문제 없음'));
     drawNotes();
     if (curTab === 'code') drawCode();

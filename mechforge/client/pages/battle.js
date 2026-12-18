@@ -39,7 +39,7 @@ export async function renderBattle(root, query, cleanup) {
     result, robots: [A, B], map, mySide: 0, exit: '#/robot/' + encodeURIComponent(B.id),
     actions: [
       A.mine ? h('a', { class: 'btn primary', href: '#/edit/' + encodeURIComponent(A.id) + '?vs=' + encodeURIComponent(B.id) + '&map=' + map + '&seed=' + seed }, icon('edit', 16), '에디터에서 고치기') : null,
-      h('button', { class: 'btn', onclick: again }, icon('shuffle', 16), '다른 경기로 재대결'),
+      h('button', { class: 'btn', onclick: again }, icon('shuffle', 16), '다른 시드로 재대결'),
     ],
   });
 }
