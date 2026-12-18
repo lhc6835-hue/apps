@@ -14,6 +14,21 @@ const SOL = {
   m7: program(({ ev, state, go, iff, b, aim, fire, tturn, not }) => [ev('tick', state('탐색', tturn('right', 10), iff(b('enemy_visible'), go('공격'))), state('공격', iff(not(b('enemy_visible')), go('탐색')), aim(), fire()))]),
   m8: program(({ ev, iff, b, s, math, predict, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [predict(math('/', s('enemy_dist'), 760)), fire()], tturn('right', 6)))]),
   m9: null,
+  m10: program(({ ev, iff, b, s, cmp, aim, fire, face, fwd, turn }) => [
+    ev('hit', turn('right', s('hit_dir'))),
+    ev('tick', iff(b('enemy_visible'), [face(), aim(), fire(), fwd(100)], [fwd(100), iff(cmp('<', s('wall_dist'), 70), turn('right', 60))]))]),
+  m11: program(({ ev, iff, b, s, cmp, aim, fire, face, fwd, turn, set, get }) => [
+    ev('tick', iff(b('enemy_visible'), [set('마지막 방향', s('enemy_dir')), face(), aim(), fire(), fwd(80)],
+      [turn('right', get('마지막 방향')), set('마지막 방향', 0), fwd(100), iff(cmp('<', s('wall_dist'), 70), turn('right', 60))]))]),
+  m12: program(({ ev, iff, guard, b, s, cmp, aim, fire, face, strafe, tturn, def, call, fwd }) => [
+    def('피하며 쏘기', aim(), fire(), iff(cmp('>', s('bullet_dir'), 0), strafe('left'), strafe('right'))),
+    ev('tick', guard(b('bullet_coming'), call('피하며 쏘기')), iff(b('enemy_visible'), [face(), call('피하며 쏘기')], [fwd(60), tturn('right', 10)]))]),
+  m13: program(({ ev, iff, guard, and, b, s, cmp, aim, fire, face, tele, tturn }) => [
+    ev('tick', guard(and(cmp('<', s('enemy_dist'), 130), b('module_ready')), tele('r', 200)), iff(b('enemy_visible'), [face(), aim(), fire()], tturn('right', 10)))]),
+  m14: program(({ ev, iff, b, s, cmp, aim, fire, mrange, fwd, turn, stop, tturn }) => [
+    ev('tick', iff(b('enemy_visible'), [aim(), mrange(s('enemy_dist')), fire(), stop()], [fwd(80), tturn('right', 10), iff(cmp('<', s('wall_dist'), 70), turn('right', 60))]))]),
+  m15: program(({ ev, iff, b, s, cmp, aim, fire, face, charge, tturn }) => [
+    ev('tick', iff(b('enemy_visible'), [face(), aim(), iff(cmp('<', s('laser_charge'), 100), charge(), fire())], tturn('right', 10)))]),
 };
 
 let bad = 0;
@@ -28,6 +43,19 @@ for (const m of MISSIONS) {
     const j = judge(m, sol, res, countBlocks(sol));
     line += ` | sol: ${j.clear ? 'clear' : 'FAIL'} ★${j.stars} blocks ${j.blocks}/${m.par.blocks} sec ${j.sec.toFixed(1)}/${m.par.sec} ${j.checks.filter((c) => !c.ok).map((c) => c.label).join(', ')}`;
     if (!j.clear) bad++;
+  }
+  if (sol && m.allow) {
+    // every block the solution needs must be in the mission's toolbox
+    const used = new Set();
+    const walk = (x) => { if (!x) return; used.add(x.type); for (const k in x.inputs || {}) walk(x.inputs[k].block); if (x.next) walk(x.next.block); };
+    for (const t of sol.blocks.blocks) walk(t);
+    const ok = (t) => t === 'math_number' ? true
+      : t.startsWith('variables') || t === 'math_change' ? m.allow.includes('variables_set')
+      : t.startsWith('procedures') ? m.allow.includes('procedures_defnoreturn')
+      : t.startsWith('mf_mod_') ? m.allow.includes('mf_module') || m.allow.includes(t)
+      : m.allow.includes(t);
+    const missing = [...used].filter((t) => !ok(t));
+    if (missing.length) { line += ` | MISSING IN TOOLBOX: ${missing.join(', ')}`; bad++; }
   }
   console.log(line);
 }

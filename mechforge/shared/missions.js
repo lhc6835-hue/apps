@@ -3,6 +3,7 @@
 // and fast wins, so experts have something to chase too.
 import { program } from './build.js';
 import { OFFICIAL_ROBOTS } from './bots.js';
+import { PARTS } from './parts.js';
 
 const off = (id) => OFFICIAL_ROBOTS.find((r) => r.id === id);
 const COURSE = 'MECHFORGE 훈련소';
@@ -13,7 +14,7 @@ const SEE = [...BASIC, 'controls_if', 'mf_b_enemy_visible', 'mf_turret_turn'];
 const MOVE = [...SEE, 'mf_move', 'mf_turn', 'mf_face_enemy', 'mf_stop', 'mf_s_enemy_dist', 'mf_s_wall_dist', 'logic_compare', 'math_number'];
 const REACT = [...MOVE, 'mf_guard', 'mf_strafe', 'mf_b_bullet_coming', 'mf_s_bullet_dir', 'mf_b_overheated', 'mf_s_heat', 'mf_b_can_fire', 'logic_operation', 'logic_negate', 'mf_on_start', 'mf_say'];
 const ALL = null; // everything
-const VARS = [...REACT, 'variables_set', 'variables_get', 'math_change', 'math_arithmetic', 'math_single', 'mf_on_hit', 'mf_on_seen', 'mf_on_wall', 'mf_on_timer', 'mf_aim_predict', 'mf_turret_center']; // + 변수 칸
+const VARS = [...REACT, 'variables_set', 'variables_get', 'math_change', 'math_arithmetic', 'math_single', 'mf_on_hit', 'mf_on_seen', 'mf_on_wall', 'mf_on_timer', 'mf_aim_predict', 'mf_turret_center', 'mf_s_hit_dir', 'mf_s_enemy_dir', 'mf_s_turret_dir', 'mf_s_my_hp', 'mf_s_enemy_hp', 'mf_s_time', 'mf_s_energy']; // + 변수 칸
 
 export const CHAPTERS = [
   { id: 'c1', title: '첫 기동', desc: '이벤트, 발사, 조건. 로봇이 스스로 움직이게 만드는 가장 작은 단위부터 시작해요.' },
@@ -143,13 +144,17 @@ export const MISSIONS = [
   // ---- c4: 기억과 함수 -------------------------------------------------
   {
     id: 'm10', chapter: 'c4', title: '반격',
-    brief: '외눈 저격수는 망원 카메라로 내 시야보다 멀리서 쏴요. 나는 상대가 안 보여도 맞은 방향은 알 수 있어요. "공격을 받으면" 이벤트로 맞은 쪽을 향해 달려가 보세요.',
-    goals: ['"공격을 받으면" 이벤트를 써요.', '외눈 저격수를 이겨요.'],
+    brief: '매복 저격수는 기둥 숲 끝에 숨어서 움직이지 않아요. 망원 카메라라 내 시야보다 멀리서 쏴요. 상대는 안 보여도 맞은 방향은 알 수 있어요. "공격을 받으면" 이벤트로 맞은 쪽을 향해 달려가 보세요.',
+    goals: ['"공격을 받으면" 이벤트를 써요.', '매복 저격수를 이겨요.'],
     hints: ['"마지막으로 맞은 방향"은 몸 정면 기준 각도예요. + 면 오른쪽, - 면 왼쪽이에요.', '"공격을 받으면" 아래에서 맞은 방향만큼 몸을 돌리고, "계속 반복하기"에서는 앞으로 달리세요.'],
     learn: '이벤트는 "그 일이 일어난 순간"에만 실행돼요. 매 틱 검사하지 않아도 되니 계산량도 아껴요.',
     parts: { chassis: 'std', mobility: 'wheels', cpu: 'basic', sensor: 'camera', weapon: 'gun', module: 'none' },
-    target: off('off-sniper'), map: 'plain', seeds: [101, 102, 103],
-    allow: VARS, par: { blocks: 16, sec: 30 },
+    target: T('mt-ambush', '매복 저격수', { chassis: 'light', mobility: 'treads', cpu: 'fast', sensor: 'scope', weapon: 'rail', module: 'none' }, { main: '#6a7bd0', sub: '#1d2452', glow: '#c9d3ff' },
+      program(({ ev, iff, b, s, cmp, math, abs, predict, fire, stop, tturn }) => [ev('start', stop()), ev('tick', iff(b('enemy_visible'),
+        [predict(math('/', s('enemy_dist'), 760)), iff(cmp('<', abs(math('-', s('enemy_dir'), s('turret_dir'))), 6), fire())], tturn('right', 6)))]),
+      '움직이지 않고 망원 카메라로 멀리서 레일건을 쏴요. 대신 장갑이 얇아요.'),
+    map: 'pillars', seeds: [101, 102, 103],
+    allow: VARS, par: { blocks: 17, sec: 30 },
     start: program(({ ev, iff, b, aim, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 10)))]),
     require: [{ type: 'mf_on_hit', label: '"공격을 받으면" 이벤트 사용' }],
   },
@@ -167,7 +172,7 @@ export const MISSIONS = [
           iff(b('enemy_visible'), [face(), aim(), fire(), iff(cmp('<', s('enemy_dist'), 200), back(80))], [fwd(70), tturn('right', 10), iff(cmp('<', s('wall_dist'), 70), turn('left', 60))])))]),
       '맞으면 은신해서 옆으로 빠졌다가 다시 나타나 쏴요.'),
     map: 'plain', seeds: [111, 112, 113],
-    allow: VARS, par: { blocks: 18, sec: 40 },
+    allow: VARS, par: { blocks: 18, sec: 18 },
     start: program(({ ev, iff, b, aim, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 10)))]),
     require: [{ type: 'variables_set', label: '변수에 값 저장' }],
   },
@@ -183,41 +188,42 @@ export const MISSIONS = [
         [face(), aim(), fire(), iff(cmp('>', s('enemy_dist'), 300), fwd(80), iff(cmp('<', s('enemy_dist'), 180), back(80)))],
         [fwd(70), tturn('right', 10), iff(cmp('<', s('wall_dist'), 70), turn('left', 60))]))]),
       '보이면 300 정도 거리를 지키며 쏴요.'),
-    map: 'pillars', seeds: [121, 122, 123],
-    allow: [...VARS, 'procedures_defnoreturn', 'procedures_callnoreturn'], par: { blocks: 16, sec: 35 },
+    map: 'plain', seeds: [121, 122, 123],
+    allow: [...VARS, 'procedures_defnoreturn', 'procedures_callnoreturn'], par: { blocks: 19, sec: 12 },
     start: program(({ ev, iff, b, aim, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 10)))]),
     require: [{ type: 'procedures_defnoreturn', label: '함수 만들기' }, { type: 'procedures_callnoreturn', count: 2, label: '함수를 두 번 이상 부르기' }],
   },
   // ---- c5: 특수 장비 (상점 부품 체험) -----------------------------------
   {
-    id: 'm13', chapter: 'c5', title: '순간이동', trial: 'teleport',
-    brief: '불꽃 돌격대는 대시로 붙어서 화염을 뿜어요. 붙으면 버티기 어려워요. 텔레포터를 빌려 드릴게요. 너무 가까워지면 순간이동으로 빠져나가서 멀리서 쏘세요.',
-    goals: ['"순간이동" 블록을 써요.', '불꽃 돌격대를 이겨요.'],
-    hints: ['"적 거리"가 140보다 작고 "모듈을 쓸 수 있는가?"가 참이면 뒤로 200 순간이동해요.', '순간이동은 모듈이라 다시 쓰려면 기다려야 해요. 그 사이엔 뒤로 물러나며 쏘세요.'],
+    id: 'm13', chapter: 'c5', title: '순간이동',
+    brief: '화염 돌격병은 대시로 붙어서 용의 숨결을 뿜어요. 경량 프레임으로는 버티기 어려워요. 텔레포터와 쌍열 기관포를 빌려 드릴게요. 너무 가까워지면 순간이동으로 불길 밖으로 빠져나가세요.',
+    goals: ['"순간이동" 블록을 써요.', '화염 돌격병을 이겨요.'],
+    hints: ['"적 거리"가 130보다 작고 "모듈을 쓸 수 있는가?"가 참이면 옆으로 200 순간이동해요. "그리고" 블록으로 두 조건을 묶어요.', '순간이동한 다음에도 "적 쪽으로 몸 돌리기"와 조준을 계속하면 등 뒤를 노릴 수 있어요.'],
     learn: '장비마다 전용 블록이 생겨요. 장비를 빼면 그 블록은 블록 목록에서 사라져요.',
-    parts: { chassis: 'std', mobility: 'wheels', cpu: 'basic', sensor: 'camera', weapon: 'gun', module: 'teleport' },
-    target: off('off-pyro'), map: 'plain', seeds: [131, 132, 133],
-    allow: [...VARS, 'mf_teleport', 'mf_b_module_ready'], par: { blocks: 14, sec: 35 },
+    parts: { chassis: 'light', mobility: 'wheels', cpu: 'basic', sensor: 'camera', weapon: 'gun_twin', module: 'teleport' },
+    target: { ...off('off-pyro'), id: 'mt-pyro', name: '화염 돌격병', maker: COURSE, parts: { ...off('off-pyro').parts, weapon: 'flame_dragon' }, desc: '불꽃 돌격대에 용의 숨결을 단 훈련용 로봇이에요.' },
+    map: 'plain', seeds: [131, 132, 133],
+    allow: [...VARS, 'mf_teleport', 'mf_b_module_ready'], par: { blocks: 13, sec: 14 },
     start: program(({ ev, iff, b, aim, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 10)))]),
     require: [{ type: 'mf_teleport', label: '"순간이동" 블록 사용' }],
   },
   {
-    id: 'm14', chapter: 'c5', title: '벽 너머 포격', trial: 'mortar',
+    id: 'm14', chapter: 'c5', title: '벽 너머 포격',
     brief: '벙커병은 기둥 뒤에 숨어서 나오지 않아요. 레이더는 벽 너머도 보고, 박격포는 장애물을 넘어가요. 포격 거리를 적 거리에 맞춰 떨어뜨려 보세요.',
     goals: ['"포격 거리" 블록을 써요.', '벙커병을 이겨요.'],
-    hints: ['"포격 거리"에 "적 거리"를 그대로 끼워 넣어요.', '조준한 다음 포격 거리를 맞추고 발사해요. 적이 움직이면 "예측 조준"도 좋아요.'],
+    hints: ['레이더는 520까지만 보여요. 안 보이면 앞으로 다가가고, 벽이 가까우면 몸을 돌려요.', '보이면 조준하고 "포격 거리"에 "적 거리"를 그대로 끼운 다음 발사해요.'],
     learn: '센서 값을 다른 블록의 입력 칸에 바로 끼우면, 상황에 따라 저절로 바뀌는 값이 돼요.',
     parts: { chassis: 'std', mobility: 'treads', cpu: 'basic', sensor: 'radar', weapon: 'mortar', module: 'none' },
     target: T('mt-bunker', '벙커병', { chassis: 'heavy', mobility: 'treads', cpu: 'basic', sensor: 'camera', weapon: 'gun', module: 'none' }, { main: '#7d7a5c', sub: '#2c2a1a', glow: '#fff1b0' },
       program(({ ev, iff, b, aim, fire, tturn, stop }) => [ev('start', stop()), ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 8)))]),
       '기둥 뒤에 자리를 잡고 보이는 적만 쏴요.'),
     map: 'corridor', seeds: [141, 142],
-    allow: [...VARS, 'mf_mortar_range', 'mf_s_enemy_x', 'mf_s_enemy_y'], par: { blocks: 8, sec: 40 },
+    allow: [...VARS, 'mf_mortar_range', 'mf_s_enemy_x', 'mf_s_enemy_y'], par: { blocks: 14, sec: 30 },
     start: program(({ ev, iff, b, aim, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 10)))]),
     require: [{ type: 'mf_mortar_range', label: '"포격 거리" 블록 사용' }],
   },
   {
-    id: 'm15', chapter: 'c5', title: '충전 한 방', trial: 'laser',
+    id: 'm15', chapter: 'c5', title: '충전 한 방',
     brief: '방패병은 탄환이 다가오면 방어막을 켜서 피해를 70% 줄여요. 자잘한 탄은 거의 안 통해요. 레이저를 끝까지 충전해서, 방어막이 꺼져 있을 때 한 방에 쏘세요.',
     goals: ['"레이저 충전" 블록을 써요.', '방패병을 이겨요.'],
     hints: ['"레이저 충전량(%)"이 100이 될 때까지 "레이저 충전"만 하세요.', '충전 중에는 느려져요. 다 모은 다음 조준하고 발사하세요.'],
@@ -229,13 +235,18 @@ export const MISSIONS = [
         iff(b('enemy_visible'), [face(), aim(), fire()], tturn('right', 10)))]),
       '탄환이 오면 방어막부터 켜요.'),
     map: 'plain', seeds: [151, 152, 153],
-    allow: [...VARS, 'mf_laser_charge', 'mf_s_laser_charge'], par: { blocks: 10, sec: 45 },
+    allow: [...VARS, 'mf_laser_charge', 'mf_s_laser_charge'], par: { blocks: 11, sec: 15 },
     start: program(({ ev, iff, b, aim, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 10)))]),
     require: [{ type: 'mf_laser_charge', label: '"레이저 충전" 블록 사용' }],
   },
 ];
 
 export const findMission = (id) => MISSIONS.find((m) => m.id === id);
+
+// shop parts a mission lends you (anything above the free starter grade)
+export function borrowedParts(m) {
+  return Object.entries(m.parts).map(([slot, id]) => ({ slot, id, ...PARTS[slot][id] })).filter((p) => p.grade > 0);
+}
 
 // the battles a mission is judged on: one per seed (maps cycle when listed)
 export function missionRuns(m) {

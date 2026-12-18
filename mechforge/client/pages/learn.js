@@ -2,7 +2,7 @@
 import { h, icon, toast } from '../ui.js';
 import { topbar } from '../components.js';
 import { lessons, pullLessons } from '../store.js';
-import { MISSIONS, CHAPTERS, findMission } from '../../shared/missions.js';
+import { MISSIONS, CHAPTERS, findMission, borrowedParts } from '../../shared/missions.js';
 import { robotThumbnail } from '../robot3d.js';
 import { renderEditor } from './editor.js';
 
@@ -41,6 +41,7 @@ export function renderLearn(root, id, query, cleanup) {
         return h(open ? 'a' : 'div', { class: cls, href: open ? '#/learn/' + m.id : undefined },
           h('div', { class: 'mc-top' },
             h('span', { class: 'mc-no' }, String(i + 1).padStart(2, '0')),
+            borrowedParts(m).length ? h('span', { class: 'mc-trial', title: borrowedParts(m).map((p) => p.name).join(', ') + ' 체험' }, '상점 부품 체험') : null,
             h('span', { class: 'mc-stars' }, ...[0, 1, 2].map((k) => h('i', { class: k < (st.stars || 0) ? 'on' : '' }, '★')))),
           h('div', { class: 'mc-body' },
             h('div', {}, h('b', {}, m.title), h('p', {}, m.brief)),

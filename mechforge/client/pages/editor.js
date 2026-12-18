@@ -3,7 +3,7 @@
 import { openCompare } from './compare.js';
 import { h, icon, modal, toast, fmtTime } from '../ui.js';
 import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot, lesson, saveLesson, recordLesson, pushLesson, snapshot } from '../store.js';
-import { MISSIONS, CHAPTERS, missionRuns, judge } from '../../shared/missions.js';
+import { MISSIONS, CHAPTERS, missionRuns, judge, borrowedParts } from '../../shared/missions.js';
 import { Blockly, toolboxFor, theme, registerVariableCategory, live, partBlockLabels } from '../blocks.js';
 import { Arena3D, SIDE_COLORS } from '../arena3d.js';
 import { RobotStage } from '../robot3d.js';
@@ -234,6 +234,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
     const next = MISSIONS[mIdx + 1];
     tabBodies.mission.replaceChildren(...[
       h('p', { class: 'm-brief' }, m.brief),
+      borrowedParts(m).length ? h('div', { class: 'm-borrow' }, h('span', {}, '빌려 쓰는 상점 부품'), ...borrowedParts(m).map((p) => h('b', { style: { '--g': GRADES[p.grade].color } }, p.name, h('small', {}, GRADES[p.grade].name)))) : null,
       h('div', { class: 'kv-title' }, '목표'),
       h('ul', { class: 'm-checks' }, ...j.checks.map((c) => h('li', { class: c.ok ? 'ok' : '' }, h('i', {}, c.ok ? icon('check', 12) : null), c.label))),
       h('div', { class: 'kv-title' }, '추가 별'),
