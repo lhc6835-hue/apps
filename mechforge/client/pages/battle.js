@@ -9,7 +9,7 @@ import { simulate } from '../../shared/sim.js';
 import { MAPS } from '../../shared/parts.js';
 import { tipsFor, statRows } from '../tips.js';
 import { audioToggles } from '../components.js';
-import { chime } from '../audio.js';
+import { jingle } from '../audio.js';
 import { applyReward } from '../wallet.js';
 
 const loading = (root, msg) => root.replaceChildren(h('main', { class: 'page-msg' }, h('div', { class: 'spinner' }), h('p', { class: 'muted' }, msg)));
@@ -179,7 +179,7 @@ function viewer(root, cleanup, { result, robots: [A, B], map, mySide, ranked, te
           h('button', { class: 'btn', onclick: () => { resultBox.classList.add('hidden'); arena.seek(0); arena.play(); } }, icon('replay', 16), '다시 보기'),
           h('a', { class: 'btn ghost', href: exit }, '나가기'))));
     resultBox.classList.remove('hidden');
-    if (outcome === 'win') chime(2);
+    if (outcome === 'win') jingle('win'); else if (outcome === 'lose') jingle('lose');
   }
 
   cleanup.push(() => { clearTimeout(startT); arena.dispose(); document.removeEventListener('keydown', key); });

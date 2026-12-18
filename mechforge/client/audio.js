@@ -2,7 +2,7 @@
 // audio before that). Music crossfades between the workshop and battle tracks.
 // Settings (music on/off, effects on/off) are kept in this browser.
 const KEY = 'mf.audio.v1';
-const SFX = ['gun', 'rail', 'shot', 'hit', 'boom', 'shield', 'boost', 'click', 'snap', 'flame', 'laser', 'missile', 'mortar', 'blast', 'tele', 'emp', 'mine', 'coin', 'dash'];
+const SFX = ['gun', 'rail', 'shot', 'hit', 'boom', 'shield', 'boost', 'click', 'snap', 'flame', 'laser', 'missile', 'mortar', 'blast', 'tele', 'emp', 'mine', 'coin', 'dash', 'clear', 'win', 'lose'];
 const TRACKS = { workshop: { vol: 0.55 }, battle: { vol: 0.5 } };
 
 const prefs = (() => { try { return { music: true, sfx: true, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return { music: true, sfx: true }; } })();
@@ -65,7 +65,7 @@ export function music(name) {
 }
 
 // play an effect. pan: -1 (left) to 1 (right). Repeats of one sound are spaced out so rapid fire stays clean.
-export function sfx(name, { vol = 1, pan = 0, rate = 1, gap = 0.045 } = {}) {
+export function sfx(name, { vol = 1, pan = 0, rate = 1, gap = 0.045, vary = true } = {}) {
   if (!ctx || !prefs.sfx || ctx.state !== 'running') return;
   const buf = buffers.get(name);
   if (!buf) { load(name); return; }
@@ -73,7 +73,7 @@ export function sfx(name, { vol = 1, pan = 0, rate = 1, gap = 0.045 } = {}) {
   if (now - (lastPlay.get(name) || 0) < gap) return;
   lastPlay.set(name, now);
   const src = ctx.createBufferSource();
-  src.buffer = buf; src.playbackRate.value = rate * (0.94 + Math.random() * 0.12);
+  src.buffer = buf; src.playbackRate.value = rate * (vary ? 0.94 + Math.random() * 0.12 : 1);
   const g = ctx.createGain(); g.gain.value = vol;
   let node = src.connect(g);
   if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); node = node.connect(p); }
@@ -81,17 +81,16 @@ export function sfx(name, { vol = 1, pan = 0, rate = 1, gap = 0.045 } = {}) {
   src.start(now);
 }
 
-// a short rising chime for clearing a mission, made on the spot
-export function chime(stars = 3) {
+// a jingle (mission clear, battle won or lost): the music dips while it plays
+export function jingle(name, { vol = 1 } = {}) {
   if (!ctx || !prefs.sfx) return;
-  const notes = [523.25, 659.25, 783.99, 1046.5].slice(0, 1 + stars);
-  notes.forEach((f, i) => {
-    const t = ctx.currentTime + i * 0.11;
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = 'triangle'; o.frequency.value = f;
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.22, t + 0.015); g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
-    o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.75);
-  });
+  const buf = buffers.get(name);
+  if (!buf) { load(name).then((b) => b && jingle(name, { vol })); return; }
+  sfx(name, { vol, gap: 0.5, vary: false });
+  if (prefs.music) {
+    const t = ctx.currentTime, g = musicBus.gain;
+    g.cancelScheduledValues(t); g.setTargetAtTime(0.3, t, 0.08); g.setTargetAtTime(1, t + buf.duration * 0.85, 0.5);
+  }
 }
 
 export const audioPrefs = () => ({ ...prefs });

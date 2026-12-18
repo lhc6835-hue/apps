@@ -16,7 +16,7 @@ import { LOOKS, LOOK_CATS, lookItemId } from '../../shared/looks.js';
 import { tipsFor, statRows } from '../tips.js';
 import { logo } from '../ui.js';
 import { audioToggles } from '../components.js';
-import { sfx, chime } from '../audio.js';
+import { sfx, jingle } from '../audio.js';
 
 const TAGS = ['돌격형', '회피형', '저격형', '방어형', '상태 머신', '실험작'];
 
@@ -253,7 +253,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
   function showJudge(manual) {
     const j = verdictJ, m = mission;
     const next = MISSIONS[mIdx + 1];
-    if (j.clear) chime(j.stars);
+    if (j.clear) jingle('clear');
     const md = modal(j.clear ? '미션 완료' : '아직이에요', h('div', { class: 'judge' + (j.clear ? ' clear' : '') },
       j.clear ? h('div', { class: 'big-stars' }, ...[0, 1, 2].map((i) => h('span', { class: i < j.stars ? 'on' : '' }, '★'))) : null,
       h('ul', { class: 'm-checks' }, ...j.checks.map((c) => h('li', { class: c.ok ? 'ok' : '' }, h('i', {}, c.ok ? icon('check', 12) : null), c.label)),

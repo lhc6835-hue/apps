@@ -24,8 +24,17 @@ Sound effects
   https://opengameart.org/content/100-cc0-sfx
   used as: click.mp3 (switch_01), snap.mp3 (switch_02, trimmed), coin.mp3 (bell_01, trimmed)
 
+- "Win Jingle" by Fupi (CC0)
+  https://opengameart.org/content/win-jingle
+  used as: clear.mp3 (WinVibraphone) - mission clear
+- "Classic fanfare lick" by fvcalderan (CC0)
+  https://opengameart.org/content/classic-fanfare-lick
+  used as: win.mp3 (fanfare_3) - battle win
+- "85 short music jingles" by Kenney (www.kenney.nl) (CC0)
+  https://opengameart.org/content/85-short-music-jingles
+  used as: lose.mp3 (jingles_HIT04) - battle loss
+
 All files were re-encoded to mono/stereo MP3 at 64-80 kbps and loudness-normalized.
-The mission-clear chime is synthesized in the browser.
 
 Fonts
 - Pretendard by Kil Hyung-jin (SIL Open Font License 1.1), subset to the characters used.
