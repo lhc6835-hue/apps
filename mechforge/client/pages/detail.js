@@ -3,7 +3,7 @@ import { h, icon, modal, toast } from '../ui.js';
 import { fetchRobot, myRobots, remix, records, localOfficial, publishRobot, hasUnpublished, getMine, tierOf } from '../store.js';
 import { api, ensureSession, matchCache } from '../api.js';
 import { RobotStage } from '../robot3d.js';
-import { PARTS, SLOT_NAMES, MAPS, weightOf } from '../../shared/parts.js';
+import { PARTS, SLOT_NAMES, MAPS, weightOf, GRADES } from '../../shared/parts.js';
 import { countBlocks } from '../../shared/compile.js';
 import { toMechScript } from '../../shared/mechscript.js';
 import { topbar, badgeEl, ratingChip } from '../components.js';
@@ -47,7 +47,7 @@ export async function renderDetail(root, id, cleanup) {
       h('a', { class: 'back-link', href: '#/' }, icon('back', 16), '갤러리'),
       h('div', { class: 'detail-cols' },
         h('section', { class: 'detail-left' }, stageBox,
-          h('div', { class: 'part-strip' }, ...Object.keys(SLOT_NAMES).map((slot) => h('div', { class: 'part-chip' }, h('span', {}, SLOT_NAMES[slot]), h('b', {}, PARTS[slot][r.parts[slot]].name)))),
+          h('div', { class: 'part-strip' }, ...Object.keys(SLOT_NAMES).map((slot) => h('div', { class: 'part-chip' }, h('span', {}, SLOT_NAMES[slot]), h('b', { style: { color: PARTS[slot][r.parts[slot]].grade ? GRADES[PARTS[slot][r.parts[slot]].grade].color : null } }, PARTS[slot][r.parts[slot]].name)))),
           h('div', { class: 'weight' }, h('span', {}, '무게'), h('div', { class: 'bar' }, h('i', { style: { width: (weight / cap) * 100 + '%' } })), h('b', {}, `${weight} / ${cap}`)),
           r.recent?.length ? recentList(r) : null),
         h('section', { class: 'detail-right' },

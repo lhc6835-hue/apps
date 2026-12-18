@@ -8,6 +8,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { MAPS, ARENA_W, ARENA_H, PARTS } from '../shared/parts.js';
+const wkind = (id) => PARTS.weapon[id]?.kind || id;
 import { buildRobot } from './robot3d.js';
 import { Effects } from './fx3d.js';
 import { toon, glowMat, solid } from './gfx.js';
@@ -67,6 +68,8 @@ export class Arena3D {
     this.robotGroup = new THREE.Group(); scene.add(this.robotGroup);
     this.bulletGroup = new THREE.Group(); scene.add(this.bulletGroup);
     this.bulletPool = [];
+    this.minePool = [];
+    this.mineGroup = new THREE.Group(); scene.add(this.mineGroup);
 
     if (bloom) {
       this.composer = new EffectComposer(r);
@@ -243,8 +246,28 @@ export class Arena3D {
       R.model.turret.position.x = R.turretBase - R.recoil * 0.18;
       R.hitJolt = Math.max(0, R.hitJolt - dt * 6);
       R.model.body.rotation.z = Math.sin(this.t * 9) * 0.06 * R.hitJolt;
-      R.model.animate(dt, { speed, heat: a[5], over: !!a[6], boost: a[7] === 'boost', shield: a[7] === 'shield' });
+      R.model.animate(dt, { speed, heat: a[5], over: !!a[6], boost: a[7] === 'boost', shield: a[7] === 'shield', charge: a[15] || 0, cloak: !!a[12], dash: !!a[16], active: a[7] });
+      R.ring.visible = !a[12];
       R.holder.visible = !dead;
+      if (!dead && dt > 0 && this.playing) {
+        const at = (h) => R.holder.position.clone().setY(h);
+        // burning: flames lick up from the hull
+        if (a[13] && Math.random() < dt * 30) this.fx.add.emit({ pos: at(1.0), jitter: 1.4, count: 1, speed: [1.5, 3], dir: new THREE.Vector3(0, 1, 0), spread: 0.3, life: [0.25, 0.5], size: [0.35, 0.6], grow: 0.3, color0: '#ffd27a', color1: '#e0402a', bright: 2.4, alpha: 0.9 });
+        // jammed by EMP: blue sparks crawl over it
+        if (a[14] && Math.random() < dt * 22) this.fx.add.emit({ pos: at(1.2 + Math.random()), jitter: 1.6, count: 2, speed: [2, 5], life: [0.06, 0.15], size: [0.12, 0.2], color0: '#e0f6ff', color1: '#4fa3ff', bright: 3, drag: 8 });
+        // repair drone: green motes
+        if (a[7] === 'repair' && Math.random() < dt * 12) this.fx.add.emit({ pos: at(0.8), jitter: 1.6, count: 1, speed: [0.6, 1.4], dir: new THREE.Vector3(0, 1, 0), spread: 0.2, life: [0.5, 0.9], size: [0.18, 0.28], color0: '#c8ffd8', color1: '#3fe08a', bright: 2, alpha: 0.9, drag: 0.5 });
+        // overclock: hot shimmer
+        if (a[7] === 'overclock' && Math.random() < dt * 10) this.fx.add.emit({ pos: at(1.4), jitter: 1, count: 1, speed: [0.8, 1.6], dir: new THREE.Vector3(0, 1, 0), spread: 0.2, life: [0.3, 0.6], size: [0.2, 0.3], color0: '#ffb35c', color1: '#ff5f3c', bright: 2, alpha: 0.7 });
+        // laser charging: motes pulled into the lens
+        if (a[15] > 0.05 && Math.random() < dt * 24) {
+          const mp = new THREE.Vector3(); R.model.muzzle.getWorldPosition(mp);
+          const off = new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 1.2, (Math.random() - 0.5) * 2);
+          this.fx.add.emit({ pos: mp.clone().add(off), count: 1, speed: [off.length() * 3, off.length() * 3.4], dir: off.clone().negate(), spread: 0, life: [0.28, 0.32], size: [0.12, 0.18], grow: 0.4, color0: '#ffd0d6', color1: '#ff5f6d', bright: 2.5 + a[15] * 2, drag: 0 });
+        }
+        // thruster dash trail
+        if (a[16]) this.fx.add.emit({ pos: at(0.6), jitter: 0.8, count: 2, speed: [0.5, 1], life: [0.2, 0.35], size: [0.5, 0.8], grow: 0.3, color0: '#bfeaff', color1: '#3f8fff', bright: 2, alpha: 0.6 });
+      }
       if (dead && !R.wreck) this.makeWreck(i, p, false);
       // overheat steam
       if (a[6] && !dead && Math.random() < dt * 14) {
@@ -257,29 +280,66 @@ export class Arena3D {
       }
     });
     this.drawBullets(A, B, k);
+    this.drawMines(A);
+  }
+
+  drawMines(A) {
+    const list = A.m || [];
+    while (this.minePool.length < list.length) {
+      const g = new THREE.Group();
+      solid(g, new THREE.CylinderGeometry(0.42, 0.5, 0.18, 12), toon('#2c323d'), 0, 0.09, 0, { th: 0.03 });
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), glowMat('#ff5f6d', 3)); l.position.y = 0.2; g.add(l); g.userData.light = l;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff5f6d').multiplyScalar(1.5), transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false }));
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; g.add(ring); g.userData.ring = ring;
+      this.mineGroup.add(g); this.minePool.push(g);
+    }
+    this.minePool.forEach((g, i) => {
+      const m = list[i];
+      if (!m) { g.visible = false; return; }
+      g.visible = true;
+      g.position.copy(toWorld(m[0], m[1]));
+      const side = new THREE.Color(SIDE_COLORS[m[2]]);
+      g.userData.ring.material.color.copy(side).multiplyScalar(1.5);
+      g.userData.ring.scale.setScalar(m[3] ? 1.6 : 0.8);
+      g.userData.light.visible = !m[3] || Math.sin(this.t * 1.2) > 0;
+    });
   }
 
   drawBullets(A, B, k) {
     const nextById = new Map(B.b.map((b) => [b[6], b]));
     const list = [];
-    for (const b of A.b) list.push([b[0] + b[2] * k, b[1] + b[3] * k, b[2], b[3], b[4], b[5]]);
-    if (k > 0.01) { const ids = new Set(A.b.map((b) => b[6])); for (const b of B.b) if (!ids.has(b[6])) list.push([b[0] - b[2] * (1 - k), b[1] - b[3] * (1 - k), b[2], b[3], b[4], b[5]]); }
+    for (const b of A.b) { const nb = nextById.get(b[6]); list.push([b[0] + b[2] * k, b[1] + b[3] * k, b[2], b[3], b[4], b[5], b[7] + ((nb ? nb[7] : b[7]) - b[7]) * k]); }
+    if (k > 0.01) { const ids = new Set(A.b.map((b) => b[6])); for (const b of B.b) if (!ids.has(b[6])) list.push([b[0] - b[2] * (1 - k), b[1] - b[3] * (1 - k), b[2], b[3], b[4], b[5], b[7]]); }
     void nextById;
     while (this.bulletPool.length < list.length) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#fff', toneMapped: false }));
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#fff', toneMapped: false, transparent: true }));
       this.bulletGroup.add(m); this.bulletPool.push(m);
     }
     this.bulletPool.forEach((m, i) => {
       const b = list[i];
       if (!b) { m.visible = false; return; }
       m.visible = true;
-      const p = toWorld(b[0], b[1], BULLET_Y);
+      const kind = wkind(b[4]), side = b[5];
+      const arcH = kind === 'mortar' ? Math.sin(Math.PI * Math.min(1, b[6] || 0)) * 9 : 0;
+      const p = toWorld(b[0], b[1], BULLET_Y + arcH);
       m.position.copy(p);
       const ang = Math.atan2(b[3], b[2]);
       m.rotation.set(0, -ang, 0);
-      const kind = b[4], side = b[5];
+      m.material.opacity = 1;
       const c = new THREE.Color(SIDE_COLORS[side]);
-      if (kind === 'rail') { m.scale.set(3.2, 0.14, 0.14); m.material.color.set('#e8fbff').lerp(c, 0.25).multiplyScalar(4); }
+      if (kind === 'flame') {
+        // flame "bullets" are drawn as particles; the mesh stays a faint core
+        m.scale.set(0.5, 0.5, 0.5); m.material.color.set('#ffb347').multiplyScalar(2.2); m.material.opacity = 0.35;
+        if (this.playing && Math.random() < 0.7) this.fx.add.emit({ pos: p, jitter: 0.5, count: 1, speed: [0.3, 1], dir: new THREE.Vector3(0, 1, 0), spread: 0.6, life: [0.18, 0.32], size: [0.7, 1.1], grow: 0.4, color0: '#fff0b0', color1: '#e0402a', bright: 2.2, alpha: 0.8, drag: 2 });
+      } else if (kind === 'laser') { m.scale.set(4.6, 0.12, 0.12); m.material.color.set('#ffd0d6').lerp(c, 0.2).multiplyScalar(4.5); }
+      else if (kind === 'missile') {
+        m.scale.set(0.6, 0.2, 0.2); m.material.color.set('#e8ecf2').multiplyScalar(1.6);
+        if (this.playing && Math.random() < 0.8) this.fx.smoke.emit({ pos: p.clone().addScaledVector(new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang)), -0.3), count: 1, speed: [0.1, 0.4], life: [0.4, 0.7], size: [0.3, 0.45], grow: 2, color0: '#c9ced8', color1: '#6d7380', alpha: 0.45, drag: 2 });
+        if (this.playing && Math.random() < 0.6) this.fx.add.emit({ pos: p, count: 1, speed: [0, 0.2], life: [0.06, 0.1], size: [0.35, 0.45], color0: '#ffe3a0', color1: '#ff8a4c', bright: 3 });
+      } else if (kind === 'mortar') {
+        m.scale.set(0.42, 0.42, 0.42); m.material.color.set('#ffd27a').lerp(c, 0.3).multiplyScalar(2.6);
+        if (this.playing && Math.random() < 0.5) this.fx.smoke.emit({ pos: p, count: 1, speed: [0.1, 0.3], life: [0.3, 0.5], size: [0.25, 0.35], grow: 1.6, color0: '#9aa3b2', color1: '#5d6472', alpha: 0.35, drag: 2 });
+      } else if (kind === 'rail') { m.scale.set(3.2, 0.14, 0.14); m.material.color.set('#e8fbff').lerp(c, 0.25).multiplyScalar(4); }
       else if (kind === 'shot') { m.scale.set(0.42, 0.16, 0.16); m.material.color.set('#ffe3b0').lerp(c, 0.35).multiplyScalar(3); }
       else { m.scale.set(0.95, 0.13, 0.13); m.material.color.set('#fff0c8').lerp(c, 0.45).multiplyScalar(3.2); }
     });
@@ -293,16 +353,48 @@ export class Arena3D {
       if (!R) return;
       const mp = new THREE.Vector3(); R.model.muzzle.getWorldPosition(mp);
       const dir = new THREE.Vector3(Math.cos(rad(e.a)), 0, Math.sin(rad(e.a)));
-      const big = e.w === 'rail' ? 1.8 : e.w === 'shot' ? 1.3 : 0.75;
-      fx.flash(mp.clone().addScaledVector(dir, 0.25), e.w === 'rail' ? '#cff6ff' : '#ffd27a', big, 0.09, Math.random() * 6);
-      fx.add.emit({ pos: mp, count: e.w === 'gun' ? 3 : 10, dir, spread: e.w === 'shot' ? 0.5 : 0.25, speed: [6, 14], life: [0.08, 0.2], size: [0.15, 0.3], color0: '#fff2c4', color1: '#ff9a3c', bright: 2.5, drag: 6 });
-      if (e.w !== 'gun') fx.smoke.emit({ pos: mp, count: 4, dir, spread: 0.4, speed: [1, 3], life: [0.4, 0.8], size: [0.4, 0.7], grow: 2.4, color0: '#9aa3b2', color1: '#5d6472', alpha: 0.35, drag: 3 });
-      fx.light(mp, e.w === 'rail' ? '#bdeeff' : '#ffb060', e.w === 'rail' ? 30 : 12, 0.08);
-      R.recoil = e.w === 'rail' ? 1.6 : e.w === 'shot' ? 1.2 : 0.6;
-      if (e.w === 'rail') fx.shake = Math.max(fx.shake, 0.25);
+      const wk = e.wk || wkind(e.w);
+      if (wk === 'flame') {
+        if (Math.random() < 0.5) fx.add.emit({ pos: mp, count: 2, dir, spread: 0.18, speed: [8, 12], life: [0.12, 0.2], size: [0.4, 0.6], grow: 1.6, color0: '#fff4c8', color1: '#ff7a2a', bright: 2.5, drag: 2 });
+        R.recoil = Math.max(R.recoil, 0.15);
+        return;
+      }
+      if (wk === 'laser') {
+        const k = 0.6 + (e.power || 0) * 1.4;
+        fx.flash(mp.clone().addScaledVector(dir, 0.2), '#ffb0c0', 1.2 * k, 0.12, Math.random() * 6);
+        fx.add.emit({ pos: mp, count: Math.round(6 + 14 * (e.power || 0)), dir, spread: 0.35, speed: [4, 12], life: [0.1, 0.25], size: [0.12, 0.22], color0: '#ffe0e6', color1: '#ff5f6d', bright: 3, drag: 5 });
+        fx.light(mp, '#ff8090', 10 + 30 * (e.power || 0), 0.12);
+        R.recoil = 0.4 + (e.power || 0);
+        if ((e.power || 0) > 0.9) fx.shake = Math.max(fx.shake, 0.3);
+        return;
+      }
+      if (wk === 'mortar') {
+        fx.flash(mp.clone().setY(mp.y + 0.6), '#ffd27a', 1.6, 0.1);
+        fx.smoke.emit({ pos: mp.clone().setY(mp.y + 0.6), count: 8, dir: new THREE.Vector3(0, 1, 0), spread: 0.5, speed: [1, 3], life: [0.5, 0.9], size: [0.5, 0.8], grow: 2.2, color0: '#9aa3b2', color1: '#5d6472', alpha: 0.45, drag: 2.5 });
+        R.recoil = 1.0; fx.shake = Math.max(fx.shake, 0.12);
+        return;
+      }
+      if (wk === 'missile') {
+        fx.flash(mp, '#ffd27a', 1.0, 0.08);
+        fx.smoke.emit({ pos: mp, count: 6, dir: dir.clone().negate(), spread: 0.5, speed: [1, 3], life: [0.5, 0.9], size: [0.4, 0.7], grow: 2.2, color0: '#c9ced8', color1: '#6d7380', alpha: 0.45, drag: 2.5 });
+        R.recoil = 0.5;
+        return;
+      }
+      const big = wk === 'rail' ? 1.8 : wk === 'shot' ? 1.3 : 0.75;
+      fx.flash(mp.clone().addScaledVector(dir, 0.25), wk === 'rail' ? '#cff6ff' : '#ffd27a', big, 0.09, Math.random() * 6);
+      fx.add.emit({ pos: mp, count: wk === 'gun' ? 3 : 10, dir, spread: wk === 'shot' ? 0.5 : 0.25, speed: [6, 14], life: [0.08, 0.2], size: [0.15, 0.3], color0: '#fff2c4', color1: '#ff9a3c', bright: 2.5, drag: 6 });
+      if (wk !== 'gun') fx.smoke.emit({ pos: mp, count: 4, dir, spread: 0.4, speed: [1, 3], life: [0.4, 0.8], size: [0.4, 0.7], grow: 2.4, color0: '#9aa3b2', color1: '#5d6472', alpha: 0.35, drag: 3 });
+      fx.light(mp, wk === 'rail' ? '#bdeeff' : '#ffb060', wk === 'rail' ? 30 : 12, 0.08);
+      R.recoil = wk === 'rail' ? 1.6 : wk === 'shot' ? 1.2 : 0.6;
+      if (wk === 'rail') fx.shake = Math.max(fx.shake, 0.25);
     } else if (e.k === 'hit') {
       const p = toWorld(e.x, e.y, BULLET_Y);
       const R = this.robots[e.r];
+      if (e.wk === 'flame' && !e.shield) {
+        fx.add.emit({ pos: p, jitter: 1, count: 6, speed: [1, 3], dir: new THREE.Vector3(0, 1, 0), spread: 0.6, life: [0.25, 0.5], size: [0.5, 0.8], grow: 0.4, color0: '#fff0b0', color1: '#e0402a', bright: 2.4, alpha: 0.9 });
+        if (R) R.hitJolt = Math.max(R.hitJolt, 0.25);
+        return;
+      }
       if (e.shield) {
         fx.add.emit({ pos: p, count: 14, speed: [2, 6], life: [0.2, 0.45], size: [0.2, 0.35], color0: '#bff6ff', color1: '#3fb8ff', bright: 2.5, drag: 4 });
         fx.flash(p, '#7fe9ff', 1.2, 0.12);
@@ -331,6 +423,52 @@ export class Arena3D {
     } else if (e.k === 'module:boost') {
       const R = this.robots[e.r];
       fx.ring(R.holder.position.clone(), '#ffb35c', 2, 0.35);
+    } else if (e.k === 'blast') {
+      const p = toWorld(e.x, e.y), c = p.clone().setY(0.8), r = e.rad * S;
+      fx.flash(c, '#fff', 2.5 + r, 0.14);
+      fx.fireball(c, 0.6 + r * 0.5, 0.5);
+      fx.ring(p, '#ffcf8a', r + 0.6, 0.4);
+      fx.add.emit({ pos: c, count: 40, speed: [4, 12], life: [0.3, 0.8], size: [0.14, 0.26], color0: '#fff6d8', color1: '#ff6a2a', bright: 3, drag: 1.8, grav: 16, up: 1.2 });
+      fx.smoke.emit({ pos: c, count: 12, speed: [1, 3], life: [0.9, 1.6], size: [0.8, 1.3], grow: 2, color0: '#5a5e66', color1: '#2a2c31', alpha: 0.55, drag: 1.6, jitter: r });
+      fx.light(c, '#ffb060', 40, 0.3);
+      fx.scorch(p, r + 0.6);
+      fx.shake = Math.max(fx.shake, 0.45);
+      if (e.hit && this.robots[e.r]) this.robots[e.r].hitJolt = 1;
+    } else if (e.k === 'tele') {
+      const a = toWorld(e.x0, e.y0), b = toWorld(e.x, e.y);
+      for (const p of [a, b]) {
+        fx.ring(p, '#b07cff', 2.6, 0.4);
+        fx.flash(p.clone().setY(1.2), '#d6b8ff', 3, 0.15);
+        fx.add.emit({ pos: p.clone().setY(1), jitter: 1.4, count: 24, speed: [1, 4], dir: new THREE.Vector3(0, 1, 0), spread: 0.4, life: [0.3, 0.6], size: [0.14, 0.24], color0: '#f0e4ff', color1: '#8a5cff', bright: 3, drag: 2 });
+      }
+      // a thin streak between the two points
+      const n = 10;
+      for (let i = 1; i < n; i++) fx.add.emit({ pos: a.clone().lerp(b, i / n).setY(1.1), count: 1, speed: [0, 0.3], life: [0.15, 0.3], size: [0.3, 0.4], color0: '#e0ccff', color1: '#8a5cff', bright: 2.5 });
+    } else if (e.k === 'emp') {
+      const p = toWorld(e.x, e.y);
+      fx.ring(p, '#8fd3ff', e.rad * S, 0.5);
+      fx.ring(p, '#ffffff', e.rad * S * 0.7, 0.35);
+      fx.flash(p.clone().setY(1.5), '#bfe8ff', 4, 0.18);
+      fx.light(p.clone().setY(1.5), '#8fd3ff', 40, 0.35);
+      fx.add.emit({ pos: p.clone().setY(1), count: 50, speed: [8, 16], dir: new THREE.Vector3(0, 0.05, 0), spread: 1, life: [0.15, 0.35], size: [0.1, 0.18], color0: '#ffffff', color1: '#4fa3ff', bright: 3, drag: 4, up: 0.1 });
+    } else if (e.k === 'dash') {
+      const p = toWorld(e.x, e.y).setY(0.6);
+      const back = new THREE.Vector3(-Math.cos(rad(e.a)), 0, -Math.sin(rad(e.a)));
+      fx.flash(p, '#9fd8ff', 2, 0.1);
+      fx.add.emit({ pos: p, count: 16, dir: back, spread: 0.35, speed: [6, 12], life: [0.15, 0.3], size: [0.2, 0.35], color0: '#e0f6ff', color1: '#3f8fff', bright: 3, drag: 4 });
+    } else if (e.k === 'module:mine') {
+      const R = this.robots[e.r];
+      fx.ring(R.holder.position.clone(), '#ff5f6d', 1.6, 0.3);
+    } else if (e.k === 'module:cloak') {
+      const R = this.robots[e.r];
+      fx.add.emit({ pos: R.holder.position.clone().setY(1), jitter: 1.6, count: 30, speed: [0.5, 2], life: [0.3, 0.6], size: [0.2, 0.3], color0: '#e0ecff', color1: '#5f7cff', bright: 2, drag: 2 });
+    } else if (e.k === 'module:repair') {
+      const R = this.robots[e.r];
+      fx.ring(R.holder.position.clone(), '#3fe08a', 2, 0.4);
+    } else if (e.k === 'module:overclock') {
+      const R = this.robots[e.r];
+      fx.ring(R.holder.position.clone(), '#ff8a4c', 2, 0.35);
+      fx.flash(R.holder.position.clone().setY(1.5), '#ffb35c', 2, 0.12);
     }
   }
 
@@ -338,11 +476,19 @@ export class Arena3D {
   audio(e) {
     const pan = e.x != null ? ((e.x / 960) * 2 - 1) * 0.7 : 0;
     const v = this.speed > 1 ? 0.6 : 1;
-    if (e.k === 'fire') sfx(e.w, { pan, vol: (e.w === 'gun' ? 0.45 : 0.7) * v, gap: e.w === 'gun' ? 0.06 : 0.02 });
+    const wk = e.wk || (e.w && wkind(e.w));
+    if (e.k === 'fire') sfx(wk, { pan, vol: (wk === 'gun' ? 0.45 : wk === 'flame' ? 0.35 : 0.7) * v, gap: wk === 'gun' ? 0.06 : wk === 'flame' ? 0.2 : 0.02, rate: wk === 'laser' ? 1.15 - (e.power || 0) * 0.35 : 1 });
+    else if (e.k === 'hit' && e.wk === 'flame') return;
     else if (e.k === 'hit') sfx(e.shield ? 'shield' : 'hit', { pan, vol: (e.shield ? 0.35 : e.dmg >= 15 ? 0.9 : 0.5) * v, rate: e.dmg >= 15 ? 0.8 : 1.1, gap: 0.07 });
     else if (e.k === 'destroyed') sfx('boom', { pan, vol: 1, gap: 0 });
     else if (e.k === 'module:shield') sfx('shield', { vol: 0.7 * v });
     else if (e.k === 'module:boost') sfx('boost', { vol: 0.6 * v });
+    else if (e.k === 'blast') sfx('blast', { pan, vol: 0.85 * v, gap: 0.05 });
+    else if (e.k === 'tele') sfx('tele', { pan, vol: 0.7 * v });
+    else if (e.k === 'emp') sfx('emp', { pan, vol: 0.8 * v });
+    else if (e.k === 'dash') sfx('dash', { pan, vol: 0.6 * v });
+    else if (e.k === 'module:mine') sfx('mine', { pan, vol: 0.6 * v });
+    else if (e.k === 'module:cloak' || e.k === 'module:repair' || e.k === 'module:overclock') sfx('shield', { pan, vol: 0.5 * v, rate: e.k === 'module:cloak' ? 0.7 : 1.3 });
   }
 
   makeWreck(i, p, explode) {

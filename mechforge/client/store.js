@@ -3,6 +3,7 @@ import { OFFICIAL_ROBOTS, TEMPLATES } from '../shared/bots.js';
 import { DEFAULT_PARTS } from '../shared/parts.js';
 import { emptyProgram, compileProgram } from '../shared/compile.js';
 import { api, auth, ensureSession } from './api.js';
+import { applyReward } from './wallet.js';
 
 const KEY = 'mf.robots.v1', RECORDS = 'mf.records.v1';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -186,5 +187,7 @@ export async function pullLessons() {
 }
 export async function pushLesson(id, program, parts) {
   await ensureSession();
-  return api('/me/lessons', { method: 'POST', body: { mission: id, program, parts } });
+  const d = await api('/me/lessons', { method: 'POST', body: { mission: id, program, parts } });
+  if (d.reward) applyReward(d.reward);
+  return d;
 }

@@ -4,13 +4,14 @@ import { openCompare } from './compare.js';
 import { h, icon, modal, toast, fmtTime } from '../ui.js';
 import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot, lesson, saveLesson, recordLesson, pushLesson, snapshot } from '../store.js';
 import { MISSIONS, CHAPTERS, missionRuns, judge } from '../../shared/missions.js';
-import { Blockly, toolboxFor, theme, registerVariableCategory, live } from '../blocks.js';
+import { Blockly, toolboxFor, theme, registerVariableCategory, live, partBlockLabels } from '../blocks.js';
 import { Arena3D, SIDE_COLORS } from '../arena3d.js';
 import { RobotStage } from '../robot3d.js';
 import { simulate } from '../../shared/sim.js';
 import { compileProgram, SENSORS, countBlocks } from '../../shared/compile.js';
 import { toMechScript } from '../../shared/mechscript.js';
-import { PARTS, SLOT_NAMES, MAPS, weightOf } from '../../shared/parts.js';
+import { PARTS, SLOT_NAMES, MAPS, weightOf, GRADES, isStarter, features } from '../../shared/parts.js';
+import { ownsPart, refreshWallet } from '../wallet.js';
 import { tipsFor, statRows } from '../tips.js';
 import { logo } from '../ui.js';
 import { audioToggles } from '../components.js';
@@ -45,7 +46,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
     h('a', { class: 'icon-btn ghost', href: '#/learn', title: '학습 코스로' }, icon('back', 18)),
     h('div', { class: 'mission-title' }, h('span', {}, `${CHAPTERS.find((c) => c.id === mission.chapter).title} · 미션 ${mIdx + 1}`), h('b', {}, mission.title)), saved,
     h('div', { class: 'spacer' }),
-    h('button', { class: 'btn ghost', onclick: () => { if (!confirm('블록을 미션 처음 상태로 되돌릴까요?')) return; robot.program = JSON.parse(JSON.stringify(mission.start)); robot.parts = { ...mission.parts }; Blockly.serialization.workspaces.load(robot.program, ws); persist(); run(true); } }, icon('replay', 16), '처음 상태로'),
+    h('button', { class: 'btn ghost', onclick: () => { if (!confirm('블록을 미션 처음 상태로 되돌릴까요?')) return; robot.program = JSON.parse(JSON.stringify(mission.start)); robot.parts = { ...mission.parts }; Blockly.serialization.workspaces.load(robot.program, ws); refreshToolbox(); persist(); run(true); } }, icon('replay', 16), '처음 상태로'),
     mission.hardware ? h('button', { class: 'btn', onclick: () => openHardware() }, icon('wrench', 16), '하드웨어') : null,
     audioToggles(),
     h('button', { class: 'btn primary', onclick: () => showJudge(true) }, icon('check', 16), '채점하기'))
@@ -107,7 +108,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
 
   // ---- blockly ----
   const ws = Blockly.inject(blocklyBox, {
-    toolbox: toolboxFor(mission ? mission.allow : null), theme, renderer: 'mechforge', trashcan: true, sounds: false, media: '/media/',
+    toolbox: toolboxFor(mission ? mission.allow : null, robot.parts), theme, renderer: 'mechforge', trashcan: true, sounds: false, media: '/media/',
     grid: { spacing: 24, length: 2, colour: '#232c3d', snap: false },
     zoom: { controls: true, wheel: true, startScale: 0.9, maxScale: 2, minScale: 0.4, scaleSpeed: 1.15 },
     move: { scrollbars: true, drag: true, wheel: false },
@@ -133,7 +134,15 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
   function restoreVersion(v) {
     robot.program = JSON.parse(JSON.stringify(v.program)); robot.parts = { ...v.parts };
     Blockly.serialization.workspaces.load(robot.program, ws);
-    persist(); run(true);
+    refreshToolbox(); persist(); run(true);
+  }
+  // part blocks appear only with their part
+  let toolboxSig = JSON.stringify(robot.parts);
+  function refreshToolbox() {
+    const sig = JSON.stringify(robot.parts);
+    if (sig === toolboxSig) return;
+    toolboxSig = sig;
+    ws.updateToolbox(toolboxFor(mission ? mission.allow : null, robot.parts));
   }
 
   function persist() {
@@ -144,7 +153,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
 
   function run(restartView) {
     const opp = opponents.find((o) => o.id === oppId) || opponents[0];
-    compiled = compileProgram(robot.program);
+    compiled = compileProgram(robot.program, robot.parts);
     const t0 = performance.now();
     result = simulate({ robots: [robot, opp], map: mapId, seed, trace: [true, false] });
     const ms = performance.now() - t0;
@@ -248,6 +257,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
 
   function drawWatch(tr, tick) {
     const R = result.robots[0];
+    const featNow = features(robot.parts);
     const vars = R.varNames.map((n, i) => [n, tr.vars[i]]).filter(([n]) => !n.startsWith('#'));
     const pct = Math.min(100, (tr.used / tr.cap) * 100);
     tabBodies.watch.replaceChildren(...[
@@ -258,7 +268,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
       vars.length || Object.keys(tr.mem).length ? h('div', { class: 'kv-title' }, '변수와 기억') : null,
       h('div', { class: 'kv' }, ...vars.map(([n, v]) => kv(n, v)), ...Object.entries(tr.mem).map(([k, v]) => kv('기억 ' + k, v))),
       h('div', { class: 'kv-title' }, '센서'),
-      h('div', { class: 'kv sensors' }, ...Object.entries(SENSORS).map(([k, s]) => kv(s.label, s.kind === 'bool' ? (tr.sens[k] ? '참' : '거짓') : tr.sens[k], s.kind === 'bool' && tr.sens[k] ? 'on' : '')))].filter(Boolean));
+      h('div', { class: 'kv sensors' }, ...Object.entries(SENSORS).filter(([, s]) => !s.need || featNow.has(s.need)).map(([k, s]) => kv(s.label, s.kind === 'bool' ? (tr.sens[k] ? '참' : '거짓') : tr.sens[k], s.kind === 'bool' && tr.sens[k] ? 'on' : '')))].filter(Boolean));
   }
   const kv = (k, v, cls = '') => h('div', { class: 'kv-row ' + cls }, h('span', {}, k), h('b', {}, typeof v === 'number' ? String(Math.round(v * 100) / 100) : String(v)));
 
@@ -286,25 +296,42 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
       weightBar.replaceChildren(h('span', {}, '무게'), h('div', { class: 'bar' + (w > cap ? ' over' : '') }, h('i', { style: { width: Math.min(100, (w / cap) * 100) + '%' } })), h('b', {}, `${w} / ${cap}`));
       slots.replaceChildren(...Object.keys(SLOT_NAMES).map((slot) => h('div', { class: 'hw-slot' },
         h('h4', {}, SLOT_NAMES[slot]),
-        h('div', { class: 'hw-opts' }, ...Object.entries(PARTS[slot]).map(([k, p]) => {
-          const test = { ...draft.parts, [slot]: k };
-          const ok = weightOf(test) <= PARTS.chassis[test.chassis].cap;
-          return h('button', { class: 'hw-opt' + (draft.parts[slot] === k ? ' on' : '') + (ok ? '' : ' heavy'), onclick: () => { draft.parts[slot] = k; stage.setRobot(draft.parts, draft.colors); draw(); } },
-            h('b', {}, p.name), h('span', {}, p.desc), slot !== 'chassis' ? h('em', {}, `무게 ${p.w}`) : h('em', {}, `HP ${p.hp}`));
-        })))));
+        h('div', { class: 'hw-opts' }, ...partOptions(slot)))));
+    };
+    // owned parts first; the rest are shown locked (missions use starter parts only)
+    const partOptions = (slot) => {
+      const all = Object.entries(PARTS[slot]);
+      const usable = ([k]) => (mission ? isStarter(slot, k) : ownsPart(slot, k));
+      const opts = all.filter(usable).map(([k, p]) => {
+        const test = { ...draft.parts, [slot]: k };
+        const ok = weightOf(test) <= PARTS.chassis[test.chassis].cap;
+        const extra = partBlockLabels(slot, k);
+        return h('button', { class: 'hw-opt' + (draft.parts[slot] === k ? ' on' : '') + (ok ? '' : ' heavy') + (p.grade ? ' graded' : ''), style: { '--g': GRADES[p.grade].color }, onclick: () => { draft.parts[slot] = k; stage.setRobot(draft.parts, draft.colors); draw(); } },
+          h('b', {}, p.grade ? h('i', { class: 'gdot' }) : null, p.name), h('span', {}, p.desc), slot !== 'chassis' ? h('em', {}, `무게 ${p.w}`) : h('em', {}, `HP ${p.hp}`),
+          extra.length ? h('small', { class: 'hw-new' }, '전용 블록 ' + extra.length + '개') : null);
+      });
+      const locked = mission ? [] : all.filter((x) => !usable(x));
+      if (locked.length) {
+        opts.push(h('details', { class: 'hw-locked' }, h('summary', {}, icon('lock', 12), `상점 부품 ${locked.length}개`),
+          ...locked.map(([k, p]) => h('div', { class: 'hw-lock-row', style: { '--g': GRADES[p.grade].color }, title: p.desc },
+            h('i', { class: 'gdot' }), h('b', {}, p.name), h('span', { class: 'muted small' }, GRADES[p.grade].name))),
+          h('a', { class: 'hw-shop-link', href: '#/shop' }, '상점에서 보기 →')));
+      }
+      return opts;
     };
     const colorRow = h('div', { class: 'colors' },
       ...['main', 'sub', 'glow'].map((k) => h('label', {}, { main: '주 색', sub: '보조 색', glow: '발광' }[k], h('input', { type: 'color', value: draft.colors[k], oninput: (e) => { draft.colors[k] = e.target.value; stage.setRobot(draft.parts, draft.colors); } }))),
       h('div', { class: 'swatches' }, ...PALETTES.map((p) => h('button', { class: 'swatch', style: { background: `linear-gradient(135deg, ${p.main} 60%, ${p.glow} 60%)` }, onclick: () => { Object.assign(draft.colors, p); stage.setRobot(draft.parts, draft.colors); colorRow.querySelectorAll('input').forEach((el, i) => (el.value = draft.colors[['main', 'sub', 'glow'][i]])); } }))));
     const apply = () => {
       if (weightOf(draft.parts) > PARTS.chassis[draft.parts.chassis].cap) { toast('무게 한도를 넘었어요. 부품을 가볍게 바꿔 주세요.', 'bad'); return; }
-      robot.parts = draft.parts; robot.colors = draft.colors; persist(); m.close(); run(true); toast('하드웨어를 바꿨어요.');
+      robot.parts = draft.parts; robot.colors = draft.colors; refreshToolbox(); persist(); m.close(); run(true); toast('하드웨어를 바꿨어요.');
     };
     const m = modal('하드웨어', h('div', { class: 'hw' },
       h('div', { class: 'hw-left' }, canvas, weightBar, colorRow, h('p', { class: 'muted small' }, '부품마다 쓸 수 있는 블록과 능력이 달라요. 무게 한도 안에서 골라 주세요.'), h('button', { class: 'btn primary big', onclick: apply }, '적용')),
       slots), { wide: true, onClose: () => stage.dispose() });
     stage.setRobot(draft.parts, draft.colors); stage.start();
     draw();
+    if (!mission) refreshWallet().then(() => { if (slots.isConnected) draw(); });
   }
 
   // ---- publish ----

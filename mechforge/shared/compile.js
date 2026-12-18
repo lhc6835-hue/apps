@@ -1,6 +1,7 @@
 // Blockly JSON serialization -> bytecode for the battle VM.
 // Runs on the server too (no Blockly needed): the canonical program format is
 // the workspace JSON that the editor saves.
+import { features } from './parts.js';
 
 export const SENSORS = {
   // number sensors
@@ -20,7 +21,39 @@ export const SENSORS = {
   bullet_coming: { label: '탄환이 다가오는가?', cost: 2, kind: 'bool' },
   can_fire:      { label: '쏠 수 있는가?', cost: 1, kind: 'bool' },
   overheated:    { label: '과열되었는가?', cost: 1, kind: 'bool' },
-  module_ready:  { label: '모듈을 쓸 수 있는가?', cost: 1, kind: 'bool' },
+  module_ready:  { label: '모듈을 쓸 수 있는가?', cost: 1, kind: 'bool', need: 'module' },
+  // part sensors: only on builds with that part
+  cpu_left:      { label: '남은 계산량', cost: 1, kind: 'num', need: 'neural' },
+  enemy_speed:   { label: '적의 속도', cost: 1, kind: 'num', need: 'neural' },
+  enemy_x:       { label: '적의 X 좌표', cost: 1, kind: 'num', need: 'radar' },
+  enemy_y:       { label: '적의 Y 좌표', cost: 1, kind: 'num', need: 'radar' },
+  my_x:          { label: '내 X 좌표', cost: 1, kind: 'num', need: 'radar' },
+  my_y:          { label: '내 Y 좌표', cost: 1, kind: 'num', need: 'radar' },
+  enemy_heat:    { label: '적의 열', cost: 1, kind: 'num', need: 'thermal' },
+  laser_charge:  { label: '레이저 충전량(%)', cost: 1, kind: 'num', need: 'laser' },
+  my_missiles:   { label: '날아가는 내 미사일 수', cost: 1, kind: 'num', need: 'missile' },
+  my_mines:      { label: '깔아 둔 지뢰 수', cost: 1, kind: 'num', need: 'mod:mine' },
+  enemy_burning: { label: '적이 불타는가?', cost: 1, kind: 'bool', need: 'flame' },
+  dash_ready:    { label: '대시를 쓸 수 있는가?', cost: 1, kind: 'bool', need: 'dash' },
+  cloaked:       { label: '은신 중인가?', cost: 1, kind: 'bool', need: 'mod:cloak' },
+  jammed:        { label: 'EMP에 마비되었는가?', cost: 1, kind: 'bool' },
+};
+
+// blocks that only work (and only appear in the toolbox) with a part
+export const MODULE_BLOCKS = {
+  shield: ['mf_mod_shield', '방어막 켜기'], boost: ['mf_mod_boost', '부스터 켜기'], repair: ['mf_mod_repair', '수리 드론 출동'],
+  overclock: ['mf_mod_overclock', '오버클럭 켜기'], mine: ['mf_mod_mine', '지뢰 설치'], cloak: ['mf_mod_cloak', '은신하기'], emp: ['mf_mod_emp', 'EMP 터뜨리기'],
+};
+export const BLOCK_NEEDS = {
+  mf_strafe: 'strafe', mf_dash: 'dash', mf_laser_charge: 'laser', mf_mortar_range: 'mortar', mf_teleport: 'mod:teleport', mf_module: 'module',
+  ...Object.fromEntries(Object.entries(MODULE_BLOCKS).map(([k, [t]]) => [t, 'mod:' + k])),
+  ...Object.fromEntries(Object.entries(SENSORS).filter(([, s]) => s.need).map(([k, s]) => [(s.kind === 'bool' ? 'mf_b_' : 'mf_s_') + k, s.need])),
+};
+export const NEED_LABEL = {
+  strafe: '옆걸음이 되는 이동부(다리, 호버)', dash: '추진기', neural: '신경망 칩', radar: '레이더', thermal: '열화상 센서',
+  laser: '레이저', mortar: '박격포', missile: '유도 미사일', flame: '화염방사기', module: '모듈',
+  'mod:teleport': '텔레포터', 'mod:shield': '방어막', 'mod:boost': '부스터', 'mod:repair': '수리 드론', 'mod:overclock': '오버클럭',
+  'mod:mine': '지뢰 투하기', 'mod:cloak': '은신 장치', 'mod:emp': 'EMP',
 };
 
 const ACT_COST = { predict: 6, probe: 8 };
@@ -50,7 +83,7 @@ export function countBlocks(ws) {
   return n;
 }
 
-export function compileProgram(ws) {
+export function compileProgram(ws, parts = null) {
   const code = [];
   const warnings = [];
   const varSlots = new Map(); // var id -> slot
@@ -157,6 +190,12 @@ export function compileProgram(ws) {
       case 'mf_turret_center': emit('ACT', 'tcenter', 0, id); return;
       case 'mf_aim_predict': expr(inputBlock(b, 'SEC')); emit('ACT', 'predict', 1, id, ACT_COST.predict); return;
       case 'mf_module': emit('ACT', 'module', 0, id); return;
+      case 'mf_mod_shield': case 'mf_mod_boost': case 'mf_mod_repair': case 'mf_mod_overclock': case 'mf_mod_mine': case 'mf_mod_cloak': case 'mf_mod_emp':
+        emit('ACT', 'module', 0, id); return;
+      case 'mf_teleport': expr(inputBlock(b, 'DIST')); emit('ACT', 'tele_' + (f.DIR || 'f'), 1, id, 2); return;
+      case 'mf_dash': emit('ACT', 'dash_' + (f.DIR || 'f'), 0, id); return;
+      case 'mf_laser_charge': emit('ACT', 'charge', 0, id); return;
+      case 'mf_mortar_range': expr(inputBlock(b, 'RANGE')); emit('ACT', 'mrange', 1, id); return;
       case 'mf_say': emit('SAY', String(f.TEXT || '').slice(0, 24), 0, id); return;
       case 'mf_memory_set': expr(inputBlock(b, 'VALUE')); emit('MEMS', String(f.KEY || ''), 0, id); return;
       case 'mf_goto': emit('SETST', stateIdx(f.NAME), 0, id); return;
@@ -270,6 +309,19 @@ export function compileProgram(ws) {
     code[c.at].a = p.addr;
     code[c.at].v = c.wantValue ? 1 : 0;
     code[c.at].nl = p.params.length;
+  }
+  if (parts) {
+    // blocks for parts this build doesn't have do nothing: say which part they need
+    const have = features(parts), missing = new Map();
+    const walk = (b) => {
+      if (!b) return;
+      const need = BLOCK_NEEDS[b.type];
+      if (need && !have.has(need)) missing.set(need, (missing.get(need) || 0) + 1);
+      for (const k in b.inputs || {}) walk(b.inputs[k].block);
+      if (b.next) walk(b.next.block);
+    };
+    for (const b of tops) walk(b);
+    for (const [need, n] of missing) warnings.push(`${NEED_LABEL[need] || need}이(가) 있어야 하는 블록 ${n}개는 지금 부품으로는 동작하지 않아요.`);
   }
   if (loose) warnings.push(`이벤트에 연결되지 않은 블록 묶음 ${loose}개는 실행되지 않아요.`);
   if (!handlers.tick.length && !handlers.start.length && !handlers.timers.length) warnings.push('"계속 반복하기" 같은 이벤트 블록이 없어서 로봇이 아무것도 하지 않아요.');

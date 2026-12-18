@@ -1,7 +1,7 @@
 // MECHFORGE battle VM. Pure and deterministic: same robots + map + seed => same battle,
 // in every browser and on the server.
 import { dsin, dcos, datan2, dsqrt, normDeg, rng, round2 } from './dmath.js';
-import { PARTS, MAPS, ARENA_W, ARENA_H, ROBOT_R, MAX_TICKS } from './parts.js';
+import { PARTS, MAPS, ARENA_W, ARENA_H, ROBOT_R, MAX_TICKS, features } from './parts.js';
 import { compileProgram, SENSORS } from './compile.js';
 
 const TURRET_RATE = 10;
@@ -59,7 +59,7 @@ function makeRobot(def, idx, map, seed, jitter = false) {
     if (!rectHitPoint(map.rects, nx, ny, ROBOT_R + 4)) { sx = round2(nx); sy = round2(ny); }
     sh = round2(nh);
   }
-  const prog = def.compiled || compileProgram(def.program);
+  const prog = def.compiled || compileProgram(def.program, parts);
   const maxHp = ch.hp + (mob.hp || 0);
   return {
     idx, name: def.name, parts, prog,
@@ -67,7 +67,9 @@ function makeRobot(def, idx, map, seed, jitter = false) {
     x: sx, y: sy, hd: sh, tu: sh, vx: 0, vy: 0,
     hp: maxHp, maxHp, en: 100, heat: 0, over: false, cd: 0,
     lin: 0, strafe: 0, rotPend: 0, rotTarget: null, tPend: 0, tTarget: null,
-    wantFire: false, wantModule: false, modCd: 0, modActive: 0, modKind: parts.module,
+    wantFire: false, wantModule: false, modCd: 0, modActive: 0, modKind: PARTS.module[parts.module].kind, wk: PARTS.weapon[parts.weapon].kind,
+    feat: features(parts), burn: 0, burnDmg: 0, jam: 0, charge: 0, charging: false, wantCharge: false, mortarRange: 300,
+    dashCd: 0, dash: null, wantDash: null, wantTele: null, budgetLeft: 0,
     state: prog.states.length ? 0 : -1,
     vars: new Float64Array(prog.nVars), mem: new Map(),
     threads: [], visible: false, lastSeenTick: -999, seen: null,
@@ -83,6 +85,7 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
   const R = [makeRobot(robots[0], 0, map, seed, jitter), makeRobot(robots[1], 1, map, seed, jitter)];
   const battleRand = rng(seed >>> 0);
   let bullets = [];
+  const mines = [];
   let bulletId = 1;
   const frames = [];
   const events = [];
@@ -96,6 +99,8 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
 
   function sensor(r, name) {
     const e = enemyOf(r);
+    const need = SENSORS[name]?.need;
+    if (need && !r.feat.has(need)) return 0;
     switch (name) {
       case 'enemy_dist': return r.visible ? round2(dist(r, e)) : 9999;
       case 'enemy_dir': return r.visible ? round2(normDeg(angleTo(r, e.x, e.y) - r.hd)) : 0;
@@ -110,8 +115,23 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
       case 'enemy_visible': return r.visible ? 1 : 0;
       case 'can_fire': return r.cd <= 0 && !r.over ? 1 : 0;
       case 'overheated': return r.over ? 1 : 0;
-      case 'module_ready': return r.modKind !== 'none' && r.modCd <= 0 && r.en >= r.mod.energy ? 1 : 0;
+      case 'module_ready': return r.modKind !== 'none' && r.modCd <= 0 && r.en >= r.mod.energy && r.jam <= 0 ? 1 : 0;
+      case 'cpu_left': return r.budgetLeft;
+      case 'enemy_speed': return r.visible ? round2(dsqrt(e.vx * e.vx + e.vy * e.vy) * 20) : 0;
+      case 'enemy_x': return r.visible ? round2(e.x) : -1;
+      case 'enemy_y': return r.visible ? round2(e.y) : -1;
+      case 'my_x': return round2(r.x);
+      case 'my_y': return round2(r.y);
+      case 'enemy_heat': return r.visible ? round2(e.heat) : 0;
+      case 'laser_charge': return r.wk === 'laser' ? Math.round(r.charge / r.wpn.charge.max * 100) : 0;
+      case 'my_missiles': { let n = 0; for (const b of bullets) if (b.owner === r.idx && b.wk === 'missile') n++; return n; }
+      case 'my_mines': { let n = 0; for (const m of mines) if (m.owner === r.idx) n++; return n; }
+      case 'enemy_burning': return e.burn > 0 ? 1 : 0;
+      case 'dash_ready': return r.mob.dash && r.dashCd <= 0 && r.en >= r.mob.dash.energy ? 1 : 0;
+      case 'cloaked': return r.modKind === 'cloak' && r.modActive > 0 ? 1 : 0;
+      case 'jammed': return r.jam > 0 ? 1 : 0;
       case 'bullet_coming': case 'bullet_dir': {
+        if (r.jam > 0) return 0;
         let best = null, bestD = 1e9;
         for (const b of bullets) {
           if (b.owner === r.idx) continue;
@@ -162,7 +182,13 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
         r.tTarget = angleTo(r, e.x + e.vx * tt, e.y + e.vy * tt); r.tPend = 0;
         break;
       }
-      case 'module': r.wantModule = true; break;
+      case 'module': if (r.feat.has('module')) r.wantModule = true; break;
+      case 'charge': if (r.feat.has('laser')) r.wantCharge = true; break;
+      case 'mrange': if (r.feat.has('mortar')) r.mortarRange = Math.max(r.wpn.minR, Math.min(r.wpn.maxR, arg)); break;
+      case 'tele_f': case 'tele_b': case 'tele_l': case 'tele_r':
+        if (r.feat.has('mod:teleport')) r.wantTele = { dir: name.slice(5), dist: arg }; break;
+      case 'dash_f': case 'dash_b': case 'dash_l': case 'dash_r':
+        if (r.feat.has('dash')) r.wantDash = name.slice(5); break;
     }
   }
 
@@ -210,7 +236,8 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     if (!r.threads.some((t) => t.kind === 'tick')) for (const a of P.handlers.tick) spawn(a, 'tick');
     r.hitFlag = r.wallFlag = r.seenFlag = false;
 
-    let budget = r.cpu.cycles, used = 0, ops = 0;
+    const cap = r.cpu.cycles * (r.modKind === 'overclock' && r.modActive > 0 ? 2 : 1);
+    let budget = cap, used = 0, ops = 0;
     const done = [];
     for (const th of r.threads) {
       let fin = false;
@@ -227,7 +254,7 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
         switch (ins.o) {
           case 'PUSH': st.push(ins.a); break;
           case 'POP': st.pop(); break;
-          case 'SENS': st.push(sensor(r, ins.a)); break;
+          case 'SENS': r.budgetLeft = budget; st.push(sensor(r, ins.a)); break;
           case 'LDV': st.push(r.vars[ins.a]); break;
           case 'STV': r.vars[ins.a] = st.pop() || 0; break;
           case 'LDL': { const f = th.fr[th.fr.length - 1]; st.push(f ? f.loc[ins.a] || 0 : 0); break; }
@@ -267,7 +294,7 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     if (tr) {
       const sens = {};
       for (const k in SENSORS) sens[k] = sensor(r, k);
-      tr.push({ ran: ran ? [...ran] : [], used, cap: r.cpu.cycles, vars: Array.from(r.vars), state: r.state, sens, logs, mem: Object.fromEntries(r.mem) });
+      tr.push({ ran: ran ? [...ran] : [], used, cap, vars: Array.from(r.vars), state: r.state, sens, logs, mem: Object.fromEntries(r.mem) });
     }
     for (const l of logs) if (l === 'cpu' || l.startsWith('state:') || l === 'noStrafe') events.push({ t: tick, r: r.idx, k: l });
   }
@@ -295,9 +322,10 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     if (r.tTarget !== null) { r.tTarget = normDeg(r.tTarget + 0); const nt = rotateToward(r.tu, r.tTarget, TURRET_RATE); if (nt === r.tTarget) r.tTarget = null; r.tu = nt; }
     else if (r.tPend !== 0) { const d = Math.max(-TURRET_RATE, Math.min(TURRET_RATE, r.tPend)); r.tPend -= d; if (Math.abs(r.tPend) < 1e-9) r.tPend = 0; r.tu = normDeg(r.tu + d); }
 
-    const sp = r.mob.speed * (r.ch.slow || 1) * (r.modKind === 'boost' && r.modActive > 0 ? 2 : 1);
+    const sp = r.mob.speed * (r.ch.slow || 1) * (r.ch.fast || 1) * (r.modKind === 'boost' && r.modActive > 0 ? r.mod.mult : 1) * (r.charging ? 0.5 : 1);
     let vx = dcos(r.hd) * r.lin * sp, vy = dsin(r.hd) * r.lin * sp;
     if (r.strafe) { vx += dcos(r.hd + 90 * r.strafe) * sp * 0.75; vy += dsin(r.hd + 90 * r.strafe) * sp * 0.75; }
+    if (r.dash && r.dash.t > 0) { vx = r.dash.dx * r.mob.speed * r.mob.dash.mult; vy = r.dash.dy * r.mob.speed * r.mob.dash.mult; r.dash.t--; }
     let blocked = false;
     const nx = r.x + vx;
     if (nx < ROBOT_R || nx > ARENA_W - ROBOT_R || rectHitPoint(rects, nx, r.y, ROBOT_R - 2)) blocked = true; else r.x = nx;
@@ -307,63 +335,168 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     if (blocked && (vx !== 0 || vy !== 0)) { if (!r.wasBlocked) { r.wallFlag = true; r.stats.wall++; } r.wasBlocked = true; } else r.wasBlocked = false;
   }
 
+  // every point of damage goes through here: shield, armor and stats
+  function damage(v, dmg, from) {
+    if (v.hp <= 0) return 0;
+    if (v.modKind === 'shield' && v.modActive > 0) dmg *= 1 - v.mod.reduce;
+    if (v.ch.armor) dmg *= 1 - v.ch.armor;
+    dmg = round2(dmg);
+    v.hp = Math.max(0, v.hp - dmg);
+    v.stats.taken += dmg;
+    if (from) { from.stats.dmg += dmg; }
+    return dmg;
+  }
+
+  function freeSpot(x, y) { return x > ROBOT_R && x < ARENA_W - ROBOT_R && y > ROBOT_R && y < ARENA_H - ROBOT_R && !rectHitPoint(rects, x, y, ROBOT_R - 2); }
+  const DIRS = { f: 0, b: 180, l: -90, r: 90 };
+
   function weapons(r) {
+    const e = enemyOf(r);
     if (r.cd > 0) r.cd--;
-    r.heat = Math.max(0, r.heat - 1.1);
+    r.heat = Math.max(0, r.heat - 1.1 * (r.ch.cool || 1));
     if (r.over && r.heat <= 35) r.over = false;
-    r.en = Math.min(100, r.en + 0.35);
+    r.en = Math.min(100, r.en + 0.35 * (r.ch.enMul || 1));
+    if (r.ch.regen && r.hp > 0) r.hp = Math.min(r.maxHp, r.hp + r.ch.regen);
+    if (r.burn > 0) { r.burn--; damage(r, r.burnDmg, e); }
+    if (r.jam > 0) r.jam--;
+    if (r.dashCd > 0) r.dashCd--;
     if (r.modCd > 0) r.modCd--;
-    if (r.modActive > 0) r.modActive--;
+    if (r.modActive > 0) {
+      r.modActive--;
+      if (r.modKind === 'repair') r.hp = Math.min(r.maxHp, r.hp + r.mod.heal / r.mod.dur);
+      if (r.modKind === 'overclock') r.heat += r.mod.heatPerTick;
+    }
+    const ready = r.modKind !== 'none' && r.modCd <= 0 && r.en >= r.mod.energy && r.jam <= 0;
+    if (r.wantModule && r.modKind === 'teleport') { r.wantTele = r.wantTele || { dir: 'f', dist: r.mod.range }; r.wantModule = false; }
     if (r.wantModule) {
       r.wantModule = false;
-      if (r.modKind !== 'none' && r.modCd <= 0 && r.en >= r.mod.energy) {
-        r.en -= r.mod.energy; r.modActive = r.mod.dur; r.modCd = r.mod.cd;
-        events.push({ t: tick, r: r.idx, k: 'module:' + r.modKind });
+      let used = false;
+      if (ready) {
+        if (r.modKind === 'mine') {
+          let n = 0; for (const m of mines) if (m.owner === r.idx) n++;
+          if (n < r.mod.max) { mines.push({ owner: r.idx, x: round2(r.x), y: round2(r.y), arm: tick + r.mod.arm }); used = true; }
+        } else if (r.modKind === 'emp') {
+          used = true;
+          if (dist(r, e) <= r.mod.radius) e.jam = r.mod.jam;
+          r.modActive = 10;
+          events.push({ t: tick, r: r.idx, k: 'emp', x: round2(r.x), y: round2(r.y), rad: r.mod.radius, hit: dist(r, e) <= r.mod.radius });
+        } else { used = true; r.modActive = r.mod.dur; }
+      }
+      if (used) { r.en -= r.mod.energy; r.modCd = r.mod.cd; events.push({ t: tick, r: r.idx, k: 'module:' + r.modKind, x: round2(r.x), y: round2(r.y) }); }
+    }
+    if (r.wantTele) {
+      const want = r.wantTele; r.wantTele = null;
+      if (ready && r.modKind === 'teleport') {
+        const a = r.hd + DIRS[want.dir], d = Math.max(0, Math.min(r.mod.range, want.dist));
+        let tx = r.x, ty = r.y;
+        for (let s = d; s > 0; s -= 10) { const nx = r.x + dcos(a) * s, ny = r.y + dsin(a) * s; if (freeSpot(nx, ny)) { tx = nx; ty = ny; break; } }
+        if (tx !== r.x || ty !== r.y) {
+          events.push({ t: tick, r: r.idx, k: 'tele', x0: round2(r.x), y0: round2(r.y), x: round2(tx), y: round2(ty) });
+          r.x = tx; r.y = ty; r.en -= r.mod.energy; r.modCd = r.mod.cd;
+        }
       }
     }
+    if (r.wantDash) {
+      const dir = r.wantDash; r.wantDash = null;
+      const D = r.mob.dash;
+      if (D && r.dashCd <= 0 && r.en >= D.energy) {
+        const a = r.hd + DIRS[dir];
+        r.dash = { t: D.dur, dx: dcos(a), dy: dsin(a) }; r.en -= D.energy; r.dashCd = D.cd;
+        events.push({ t: tick, r: r.idx, k: 'dash', x: round2(r.x), y: round2(r.y), a: round2(a) });
+      }
+    }
+    // laser: charging builds damage (and heat) until the shot
+    r.charging = false;
+    if (r.wantCharge) {
+      r.wantCharge = false;
+      if (r.wk === 'laser' && !r.over && r.charge < r.wpn.charge.max) { r.charge++; r.heat += r.wpn.charge.heat; r.charging = true; }
+      else if (r.wk === 'laser' && r.charge >= r.wpn.charge.max) r.charging = true;
+    }
+    if (r.heat >= 100 && !r.over) { r.over = true; r.stats.overheats++; events.push({ t: tick, r: r.idx, k: 'overheat' }); }
     if (r.wantFire) {
       r.wantFire = false;
       if (r.cd <= 0 && !r.over) {
         const w = r.wpn;
         r.cd = w.cd; r.heat += w.heat; r.stats.shots++;
+        if (r.modKind === 'cloak' && r.modActive > 0) r.modActive = 0; // shooting gives you away
         if (r.heat >= 100) { r.over = true; r.stats.overheats++; events.push({ t: tick, r: r.idx, k: 'overheat' }); }
         const mx = r.x + dcos(r.tu) * 18, my = r.y + dsin(r.tu) * 18;
+        let dmg = w.dmg, power = 0;
+        if (r.wk === 'laser') { power = r.charge / w.charge.max; dmg = round2(w.dmg + r.charge * w.charge.dmg); r.charge = 0; }
         for (let k = 0; k < w.pellets; k++) {
           const base = w.pellets > 1 ? (k / (w.pellets - 1) * 2 - 1) * w.spread : 0;
           const a = r.tu + base + (battleRand() * 2 - 1) * (w.pellets > 1 ? 2 : w.spread);
-          bullets.push({ id: bulletId++, owner: r.idx, x: mx, y: my, vx: dcos(a) * w.speed, vy: dsin(a) * w.speed, life: w.life, dmg: w.dmg, kind: r.parts.weapon });
+          const b = { id: bulletId++, owner: r.idx, x: mx, y: my, vx: dcos(a) * w.speed, vy: dsin(a) * w.speed, life: w.life, dmg, kind: r.parts.weapon, wk: r.wk };
+          if (r.wk === 'mortar') { const n = Math.max(2, Math.ceil(r.mortarRange / w.speed)); b.life = n; b.total = n; b.arc = true; }
+          if (r.wk === 'missile') b.homing = w.homing;
+          if (r.wk === 'flame') b.burn = w.burn;
+          bullets.push(b);
         }
-        events.push({ t: tick, r: r.idx, k: 'fire', w: r.parts.weapon, x: mx, y: my, a: r.tu });
+        events.push({ t: tick, r: r.idx, k: 'fire', w: r.parts.weapon, wk: r.wk, x: mx, y: my, a: r.tu, power });
       }
+    }
+    if (!r.charging && r.charge > 0) r.charge = Math.max(0, r.charge - 2);
+  }
+
+  function blast(x, y, rad, dmg, owner) {
+    const v = R[1 - owner];
+    const dx = v.x - x, dy = v.y - y;
+    const hit = dx * dx + dy * dy <= (rad + ROBOT_R) * (rad + ROBOT_R) && v.hp > 0;
+    let dealt = 0;
+    if (hit) { dealt = damage(v, dmg, R[owner]); v.hitFlag = true; v.hitDir = round2(normDeg(datan2(y - v.y, x - v.x) - v.hd)); R[owner].stats.hits++; }
+    events.push({ t: tick, k: 'blast', x: round2(x), y: round2(y), rad, r: v.idx, hit, dmg: dealt });
+  }
+
+  function stepMines() {
+    for (let i = mines.length - 1; i >= 0; i--) {
+      const m = mines[i];
+      if (tick < m.arm) continue;
+      const v = R[1 - m.owner], o = R[m.owner];
+      const dx = v.x - m.x, dy = v.y - m.y, rr = o.mod.trigger + ROBOT_R;
+      if (dx * dx + dy * dy <= rr * rr) { mines.splice(i, 1); blast(m.x, m.y, o.mod.trigger, o.mod.dmg, m.owner); }
     }
   }
 
   function stepBullets() {
     const alive = [];
     for (const b of bullets) {
+      if (b.homing) {
+        const v = R[1 - b.owner];
+        const want = datan2(v.y - b.y, v.x - b.x), cur = datan2(b.vy, b.vx);
+        const d = normDeg(want - cur), turn = Math.max(-b.homing, Math.min(b.homing, d));
+        const spd = dsqrt(b.vx * b.vx + b.vy * b.vy), na = cur + turn;
+        b.vx = dcos(na) * spd; b.vy = dsin(na) * spd;
+      }
+      if (b.arc) {
+        b.x += b.vx; b.y += b.vy;
+        if (--b.life > 0 && b.x > 0 && b.y > 0 && b.x < ARENA_W && b.y < ARENA_H) { alive.push(b); continue; }
+        const w = R[b.owner].wpn;
+        blast(Math.max(0, Math.min(ARENA_W, b.x)), Math.max(0, Math.min(ARENA_H, b.y)), w.splash, b.dmg, b.owner);
+        continue;
+      }
       const sp = dsqrt(b.vx * b.vx + b.vy * b.vy);
       const steps = Math.max(1, Math.ceil(sp / 9));
       let dead = false;
       for (let s = 0; s < steps && !dead; s++) {
         b.x += b.vx / steps; b.y += b.vy / steps;
         if (b.x < 0 || b.y < 0 || b.x > ARENA_W || b.y > ARENA_H || rectHitPoint(rects, b.x, b.y)) {
-          dead = true; events.push({ t: tick, k: 'spark', x: b.x, y: b.y }); break;
+          dead = true; if (b.wk !== 'flame') events.push({ t: tick, k: 'spark', x: b.x, y: b.y }); break;
         }
         const v = R[1 - b.owner];
         const dx = v.x - b.x, dy = v.y - b.y;
         if (dx * dx + dy * dy < (ROBOT_R + 2) * (ROBOT_R + 2) && v.hp > 0) {
-          let dmg = b.dmg;
-          if (v.modKind === 'shield' && v.modActive > 0) dmg *= 0.3;
-          v.hp = Math.max(0, v.hp - dmg);
+          const o = R[b.owner];
+          const dmg = damage(v, b.dmg, o);
           v.hitFlag = true;
           v.hitDir = round2(normDeg(datan2(-b.vy, -b.vx) - v.hd));
-          const o = R[b.owner]; o.stats.hits++; o.stats.dmg += dmg; v.stats.taken += dmg;
-          events.push({ t: tick, k: 'hit', r: v.idx, x: b.x, y: b.y, dmg: round2(dmg), shield: v.modKind === 'shield' && v.modActive > 0 });
+          o.stats.hits++;
+          if (b.burn) { v.burn = Math.max(v.burn, b.burn.ticks); v.burnDmg = b.burn.dmg; }
+          if (b.wk !== 'flame' || tick % 4 === 0) events.push({ t: tick, k: 'hit', r: v.idx, x: b.x, y: b.y, dmg, shield: v.modKind === 'shield' && v.modActive > 0, wk: b.wk });
           dead = true;
         }
       }
       if (!dead && --b.life > 0) alive.push(b);
-      else if (!dead) events.push({ t: tick, k: 'fizzle', x: b.x, y: b.y });
+      else if (!dead && b.wk !== 'flame') events.push({ t: tick, k: 'fizzle', x: b.x, y: b.y });
     }
     bullets = alive;
   }
@@ -372,9 +505,10 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     const e = enemyOf(r);
     const d = dist(r, e);
     let vis = false;
-    if (d <= r.sen.range) {
+    if (d <= r.sen.range && r.jam <= 0) {
       const off = normDeg(angleTo(r, e.x, e.y) - r.tu);
-      if ((off < 0 ? -off : off) <= r.sen.fov / 2 && !segBlocked(rects, r.x, r.y, e.x, e.y)) vis = true;
+      if ((off < 0 ? -off : off) <= r.sen.fov / 2 && (r.sen.throughWalls || !segBlocked(rects, r.x, r.y, e.x, e.y))) vis = true;
+      if (vis && e.modKind === 'cloak' && e.modActive > 0 && d > e.mod.reveal && !r.sen.seesCloak) vis = false;
     }
     if (vis && !r.wasVisible) r.seenFlag = true;
     r.wasVisible = vis;
@@ -384,8 +518,10 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
 
   function snapshot() {
     frames.push({
-      r: R.map((r) => [round2(r.x), round2(r.y), round2(r.hd), round2(r.tu), round2(r.hp), round2(r.heat), r.over ? 1 : 0, r.modActive > 0 ? r.modKind : '', r.say && r.say.until > tick ? r.say.text : '', r.state, round2(r.en), r.visible ? 1 : 0]),
-      b: bullets.map((b) => [round2(b.x), round2(b.y), round2(b.vx), round2(b.vy), b.kind, b.owner, b.id]),
+      r: R.map((r) => [round2(r.x), round2(r.y), round2(r.hd), round2(r.tu), round2(r.hp), round2(r.heat), r.over ? 1 : 0, r.modActive > 0 ? r.modKind : '', r.say && r.say.until > tick ? r.say.text : '', r.state, round2(r.en), r.visible ? 1 : 0,
+        r.modKind === 'cloak' && r.modActive > 0 ? 1 : 0, r.burn > 0 ? 1 : 0, r.jam > 0 ? 1 : 0, r.wk === 'laser' ? round2(r.charge / r.wpn.charge.max) : 0, r.dash && r.dash.t > 0 ? 1 : 0]),
+      b: bullets.map((b) => [round2(b.x), round2(b.y), round2(b.vx), round2(b.vy), b.kind, b.owner, b.id, b.arc ? round2(1 - b.life / b.total) : 0]),
+      m: mines.map((m) => [m.x, m.y, m.owner, tick >= m.arm ? 1 : 0]),
     });
   }
 
@@ -407,6 +543,7 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     }
     for (const r of R) weapons(r);
     stepBullets();
+    stepMines();
     for (const r of R) { vision(r); if (r.state >= 0) { const n = r.prog.states[r.state]; r.stats.stateTicks[n] = (r.stats.stateTicks[n] || 0) + 1; } }
     snapshot();
     const dead = R.filter((r) => r.hp <= 0);

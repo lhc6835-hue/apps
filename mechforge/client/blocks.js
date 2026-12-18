@@ -3,7 +3,8 @@
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
 import * as Ko from 'blockly/msg/ko';
-import { SENSORS } from '../shared/compile.js';
+import { SENSORS, BLOCK_NEEDS, NEED_LABEL, MODULE_BLOCKS } from '../shared/compile.js';
+import { features } from '../shared/parts.js';
 
 Blockly.setLocale(Ko);
 // Blockly's own Korean wording uses math notation ("랜덤정수(1<= n <=100)") and stiff
@@ -89,14 +90,37 @@ const SENSOR_HELP = {
   can_fire: '재장전이 끝났고 과열도 아니어서 지금 쏠 수 있으면 참이에요.',
   overheated: '열이 너무 올라서 잠깐 쏠 수 없는 상태면 참이에요.',
   module_ready: '모듈이 준비됐고 에너지도 넉넉하면 참이에요.',
+  cpu_left: '이번 차례에 쓸 수 있는 계산량이 얼마나 남았는지예요. 무거운 계산을 할지 말지 정할 때 써요.',
+  enemy_speed: '적이 1초에 몇 만큼 움직이고 있는지예요. 0 이면 멈춰 있어요.',
+  enemy_x: '적의 가로 위치예요. 왼쪽 끝이 0, 오른쪽 끝이 960 이에요. 레이더 범위 밖이면 -1.',
+  enemy_y: '적의 세로 위치예요. 위쪽 끝이 0, 아래쪽 끝이 540 이에요. 레이더 범위 밖이면 -1.',
+  my_x: '내 가로 위치예요. 왼쪽 끝이 0, 오른쪽 끝이 960 이에요.',
+  my_y: '내 세로 위치예요. 위쪽 끝이 0, 아래쪽 끝이 540 이에요.',
+  enemy_heat: '적의 열이에요(0~100). 100 에 가까우면 곧 과열돼서 못 쏴요. 그때가 공격할 기회예요.',
+  laser_charge: '레이저가 얼마나 충전됐는지예요. 0~100(%)이고 100 이면 가장 세게 나가요.',
+  my_missiles: '지금 날아가고 있는 내 미사일 수예요.',
+  my_mines: '깔아 둔 지뢰 중 아직 터지지 않은 수예요.',
+  enemy_burning: '적이 불타는 중이면 참이에요. 타는 동안 계속 피해를 입어요.',
+  dash_ready: '대시를 다시 쓸 수 있으면 참이에요.',
+  cloaked: '내가 은신 중이면 참이에요. 쏘면 은신이 풀려요.',
+  jammed: '적의 EMP에 맞아 잠깐 센서와 모듈이 멈춘 상태면 참이에요.',
 };
 
 export const CAT = {
   event: '#d29a3a', move: '#3f8fd9', weapon: '#d9573f', sensor: '#2aa591', logic: '#7a6be0',
-  math: '#4f9e58', state: '#b65fb9', memory: '#d77c33', func: '#c95b7d', misc: '#6f7d93',
+  math: '#4f9e58', state: '#b65fb9', memory: '#d77c33', func: '#c95b7d', misc: '#6f7d93', part: '#c79a2e',
 };
 
 const DIR_LR = [['오른쪽', 'right'], ['왼쪽', 'left']];
+const MODULE_TIPS = {
+  shield: '방어막을 켜서 잠깐 동안 받는 피해를 줄여요. 에너지가 들어요.',
+  boost: '잠깐 동안 이동 속도를 크게 올려요. 에너지가 들어요.',
+  repair: '수리 드론이 잠깐 동안 체력을 조금씩 채워 줘요. 에너지가 들어요.',
+  overclock: '잠깐 동안 계산량 한도가 2배가 돼요. 대신 열이 계속 올라요.',
+  mine: '지금 자리에 지뢰를 깔아요. 잠시 뒤부터 적이 밟으면 터져요. 한 번에 깔아 둘 수 있는 수가 정해져 있어요.',
+  cloak: '잠깐 동안 먼 거리에서 적 카메라에 안 보여요. 가까이 가거나 쏘면 풀려요. 열화상 센서에는 보여요.',
+  emp: '주변에 EMP를 터뜨려요. 범위 안의 적은 잠깐 센서와 모듈을 못 써요.',
+};
 const num = (name) => ({ type: 'input_value', name, check: 'Number' });
 const bool = (name) => ({ type: 'input_value', name, check: 'Boolean' });
 
@@ -122,7 +146,14 @@ const defs = [
   { type: 'mf_turret_turn', message0: '포탑을 %1 으로 %2 ° 돌리기', args0: [{ type: 'field_dropdown', name: 'DIR', options: DIR_LR }, num('DEG')], previousStatement: null, nextStatement: null, style: 'weapon_blocks' },
   { type: 'mf_turret_center', message0: '포탑을 정면으로', previousStatement: null, nextStatement: null, style: 'weapon_blocks' },
   { type: 'mf_aim_predict', message0: '적의 %1 초 뒤 위치를 예측 조준', args0: [num('SEC')], previousStatement: null, nextStatement: null, style: 'weapon_blocks', tooltip: '적이 지금처럼 움직인다고 치고, 몇 초 뒤에 있을 자리를 겨눠요. 계산량 6.' },
-  { type: 'mf_module', message0: '모듈 작동', previousStatement: null, nextStatement: null, style: 'weapon_blocks', tooltip: '장착한 모듈(방어막, 부스터)을 켜요. 에너지가 필요해요.' },
+  { type: 'mf_module', message0: '모듈 작동', previousStatement: null, nextStatement: null, style: 'weapon_blocks', tooltip: '장착한 모듈을 켜요. 에너지가 필요해요.' },
+
+  // ---- part blocks: only in the toolbox when the part is equipped ----
+  { type: 'mf_dash', message0: '⇢ %1 으로 대시', args0: [{ type: 'field_dropdown', name: 'DIR', options: [['앞', 'f'], ['뒤', 'b'], ['왼쪽', 'l'], ['오른쪽', 'r']] }], previousStatement: null, nextStatement: null, style: 'part_blocks', tooltip: '추진기로 순간적으로 빠르게 미끄러져요. 쓰고 나면 잠깐 다시 못 써요. 에너지가 들어요.' },
+  { type: 'mf_teleport', message0: '⌖ %1 으로 %2 만큼 순간이동', args0: [{ type: 'field_dropdown', name: 'DIR', options: [['앞', 'f'], ['뒤', 'b'], ['왼쪽', 'l'], ['오른쪽', 'r']] }, num('DIST')], previousStatement: null, nextStatement: null, style: 'part_blocks', tooltip: '몸이 향한 방향을 기준으로 순간이동해요. 벽 안으로는 못 들어가서, 막히면 가능한 만큼만 가요. 최대 거리는 텔레포터마다 달라요.' },
+  { type: 'mf_laser_charge', message0: '레이저 충전하기', previousStatement: null, nextStatement: null, style: 'part_blocks', tooltip: '이번 차례 동안 레이저를 충전해요. 충전할수록 다음 한 발이 세지만, 열이 오르고 이동 속도가 절반이 돼요. 쏘면 충전이 0 이 돼요.' },
+  { type: 'mf_mortar_range', message0: '포격 거리를 %1 로 정하기', args0: [num('RANGE')], previousStatement: null, nextStatement: null, style: 'part_blocks', tooltip: '박격포탄이 떨어질 거리예요. 장애물은 넘어가요. 너무 가까이(120 미만)는 못 쏴요. "적 거리" 센서를 넣으면 적 위치에 떨어져요.' },
+  ...Object.entries(MODULE_BLOCKS).map(([k, [type, label]]) => ({ type, message0: '✚ ' + label, previousStatement: null, nextStatement: null, style: 'part_blocks', tooltip: MODULE_TIPS[k] })),
 
   // ---- logic extras ----
   { type: 'mf_guard', message0: '우선 처리: %1 이면', args0: [bool('COND')], message1: '%1', args1: [{ type: 'input_statement', name: 'DO' }], message2: '이번 차례는 여기서 끝', previousStatement: null, nextStatement: null, style: 'logic_blocks', tooltip: '조건이 맞으면 안쪽 블록만 실행하고, 이번 차례의 나머지 블록은 건너뛰어요. 피하기처럼 급한 일에 써요.' },
@@ -148,7 +179,7 @@ const defs = [
 
 for (const [k, s] of Object.entries(SENSORS)) {
   const isBool = s.kind === 'bool';
-  defs.push({ type: (isBool ? 'mf_b_' : 'mf_s_') + k, message0: s.label, output: isBool ? 'Boolean' : 'Number', style: 'sensor_blocks', tooltip: '' });
+  defs.push({ type: (isBool ? 'mf_b_' : 'mf_s_') + k, message0: s.need ? '◆ ' + s.label : s.label, output: isBool ? 'Boolean' : 'Number', style: 'sensor_blocks', tooltip: '' });
 }
 
 // plain explanations for blocks that had none
@@ -184,7 +215,7 @@ for (const k of Object.keys(SENSORS)) {
       orig.call(this);
       this.setTooltip(() => {
         const s = SENSORS[k];
-        const base = `${SENSOR_HELP[k] || s.label}\n(계산량 ${s.cost})`;
+        const base = `${SENSOR_HELP[k] || s.label}\n(계산량 ${s.cost}${s.need ? ' · ' + NEED_LABEL[s.need] + ' 장착 시' : ''})`;
         if (!live.sensors) return base;
         let v = live.sensors[k];
         if (s.kind === 'bool') v = v ? '참' : '거짓';
@@ -206,10 +237,13 @@ export const toolbox = {
     { kind: 'category', name: '이동', colour: CAT.move, contents: [
       B('mf_move', { fields: { DIR: 'fwd' }, inputs: { SPEED: shadowNum(100) } }),
       B('mf_turn', { inputs: { DEG: shadowNum(30) } }),
-      B('mf_face_enemy'), B('mf_strafe'), B('mf_stop')] },
+      B('mf_face_enemy'), B('mf_strafe'), B('mf_stop'),
+      B('mf_dash', { fields: { DIR: 'l' } }), B('mf_teleport', { fields: { DIR: 'l' }, inputs: { DIST: shadowNum(150) } })] },
     { kind: 'category', name: '무기', colour: CAT.weapon, contents: [
       B('mf_fire'), B('mf_aim_enemy'), B('mf_aim_predict', { inputs: { SEC: shadowNum(0.5) } }),
-      B('mf_turret_turn', { inputs: { DEG: shadowNum(10) } }), B('mf_turret_center'), B('mf_module')] },
+      B('mf_turret_turn', { inputs: { DEG: shadowNum(10) } }), B('mf_turret_center'),
+      B('mf_laser_charge'), B('mf_mortar_range', { inputs: { RANGE: shadowNum(300) } })] },
+    { kind: 'category', name: '모듈', colour: CAT.part, contents: Object.values(MODULE_BLOCKS).map(([t]) => B(t)) },
     { kind: 'category', name: '센서', colour: CAT.sensor, contents: [
       ...Object.entries(SENSORS).filter(([, s]) => s.kind === 'bool').map(([k]) => B('mf_b_' + k)),
       { kind: 'sep', gap: 16 },
@@ -234,17 +268,21 @@ export const toolbox = {
   ],
 };
 
-// a smaller toolbox for learning missions: allow is a list of block types
-// (null = everything). Variable, function and state categories stay out unless allowed.
+// The toolbox for one robot: blocks for parts it doesn't have are left out
+// (BLOCK_NEEDS), and learning missions narrow it further to `allow`.
+// Variable, function and state categories stay out of missions unless allowed.
 const CUSTOM_CAT = { MF_VARIABLES: 'variables_set', PROCEDURE: 'procedures_defnoreturn' };
-export function toolboxFor(allow) {
-  if (!allow) return toolbox;
-  const ok = new Set(allow);
+export function toolboxFor(allow, parts) {
+  const ok = allow ? new Set(allow) : null;
+  if (ok?.has('mf_module')) for (const [t] of Object.values(MODULE_BLOCKS)) ok.add(t);
+  const feat = features(parts);
+  const has = (type) => { const need = BLOCK_NEEDS[type]; return !need || feat.has(need); };
   const contents = [];
   for (const c of toolbox.contents) {
-    if (c.custom) { if (ok.has(CUSTOM_CAT[c.custom])) contents.push(c); continue; }
-    const items = c.contents.filter((b) => b.kind !== 'block' || ok.has(b.type));
+    if (c.custom) { if (!ok || ok.has(CUSTOM_CAT[c.custom])) contents.push(c); continue; }
+    const items = c.contents.filter((b) => b.kind !== 'block' || ((!ok || ok.has(b.type)) && has(b.type)));
     while (items.length && items[items.length - 1].kind === 'sep') items.pop();
+    while (items.length && items[0].kind === 'sep') items.shift();
     if (items.some((b) => b.kind === 'block')) contents.push({ ...c, contents: items });
   }
   return { ...toolbox, contents };
@@ -272,7 +310,7 @@ export const theme = Blockly.Theme.defineTheme('mechforge', {
   base: Blockly.Themes.Classic,
   blockStyles: {
     event_blocks: { ...style(CAT.event), hat: 'cap' },
-    move_blocks: style(CAT.move), weapon_blocks: style(CAT.weapon), sensor_blocks: style(CAT.sensor),
+    move_blocks: style(CAT.move), part_blocks: style(CAT.part), weapon_blocks: style(CAT.weapon), sensor_blocks: style(CAT.sensor),
     logic_blocks: style(CAT.logic), loop_blocks: style(CAT.logic), math_blocks: style(CAT.math),
     state_blocks: style(CAT.state), variable_blocks: style(CAT.memory), variable_dynamic_blocks: style(CAT.memory),
     procedure_blocks: style(CAT.func), misc_blocks: style(CAT.misc), text_blocks: style(CAT.misc), list_blocks: style(CAT.misc), colour_blocks: style(CAT.misc),
@@ -312,3 +350,17 @@ class MFRenderer extends Blockly.zelos.Renderer {
 Blockly.blockRendering.register('mechforge', MFRenderer);
 
 export { Blockly };
+
+// the blocks a part adds, as their labels (for the shop and hardware screens)
+const BASE_PARTS = { chassis: 'std', mobility: 'wheels', cpu: 'basic', sensor: 'camera', weapon: 'gun', module: 'none' };
+const labelOf = (type) => {
+  const d = defs.find((x) => x.type === type);
+  if (!d) return type;
+  return d.message0.replace(/%\d/g, '…').replace(/^[◆✚⇢⌖]\s*/, '').replace(/\s+/g, ' ').trim();
+};
+export function partBlockLabels(slot, id) {
+  const base = features(BASE_PARTS);
+  const f = features({ ...BASE_PARTS, [slot]: id });
+  const added = [...f].filter((x) => !base.has(x) && x !== 'module');
+  return Object.entries(BLOCK_NEEDS).filter(([t, need]) => added.includes(need) && t !== 'mf_module').map(([t]) => labelOf(t));
+}

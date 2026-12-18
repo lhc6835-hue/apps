@@ -2,7 +2,7 @@
 // audio before that). Music crossfades between the workshop and battle tracks.
 // Settings (music on/off, effects on/off) are kept in this browser.
 const KEY = 'mf.audio.v1';
-const SFX = ['gun', 'rail', 'shot', 'hit', 'boom', 'shield', 'boost', 'click', 'snap'];
+const SFX = ['gun', 'rail', 'shot', 'hit', 'boom', 'shield', 'boost', 'click', 'snap', 'flame', 'laser', 'missile', 'mortar', 'blast', 'tele', 'emp', 'mine', 'coin', 'dash'];
 const TRACKS = { workshop: { vol: 0.55 }, battle: { vol: 0.5 } };
 
 const prefs = (() => { try { return { music: true, sfx: true, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return { music: true, sfx: true }; } })();

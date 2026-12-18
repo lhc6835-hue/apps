@@ -16,10 +16,13 @@ Sound effects
   https://opengameart.org/content/sci-fi-sounds
   used as: gun.mp3 (laserSmall_000), rail.mp3 (laserLarge_000), shot.mp3 (laserRetro_001),
   hit.mp3 (impactMetal_002), boom.mp3 (lowFrequency_explosion_000), shield.mp3 (forceField_000),
-  boost.mp3 (thrusterFire_000, trimmed)
+  boost.mp3 (thrusterFire_000, trimmed), flame.mp3 (thrusterFire_002, trimmed), dash.mp3 (thrusterFire_001, trimmed),
+  laser.mp3 (laserLarge_002), missile.mp3 (laserRetro_003), mortar.mp3 (explosionCrunch_002, trimmed),
+  blast.mp3 (explosionCrunch_000), tele.mp3 (forceField_002), emp.mp3 (computerNoise_002, trimmed),
+  mine.mp3 (impactMetal_000, trimmed)
 - "100 CC0 SFX" by rubberduck (CC0)
   https://opengameart.org/content/100-cc0-sfx
-  used as: click.mp3 (switch_01), snap.mp3 (switch_02, trimmed)
+  used as: click.mp3 (switch_01), snap.mp3 (switch_02, trimmed), coin.mp3 (bell_01, trimmed)
 
 All files were re-encoded to mono/stereo MP3 at 64-80 kbps and loudness-normalized.
 The mission-clear chime is synthesized in the browser.

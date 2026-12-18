@@ -9,10 +9,11 @@ import { OFFICIAL_ROBOTS } from '../shared/bots.js';
 import { update as glicko, PLACEMENT_GAMES } from '../shared/rating.js';
 import { findMission, missionRuns, judge } from '../shared/missions.js';
 import { checkRules } from '../shared/rules.js';
+import { ITEMS, itemOf, rollStock, windowOf, windowEnds, dayKey, partsOwned, REWARDS } from '../shared/shop.js';
 
 export const BADGES = ['staff', 'week', 'creative', 'clean', 'teach', 'champion'];
 const START_RATING = 1200;
-const OFFICIAL_RATING = { 'off-dummy': 800, 'off-rusher': 1000, 'off-sniper': 1160, 'off-turret': 1250, 'off-dodger': 1410, 'off-hunter': 1480 };
+const OFFICIAL_RATING = { 'off-dummy': 800, 'off-rusher': 1000, 'off-sniper': 1160, 'off-turret': 1250, 'off-dodger': 1410, 'off-hunter': 1480, 'off-pyro': 1300, 'off-lancer': 1280, 'off-artillery': 1250 };
 const OFFICIAL_BADGES = { 'off-hunter': ['staff'], 'off-sniper': ['staff'] };
 const VIS = ['battle', 'blocks', 'remix'];
 const TAGS = ['돌격형', '회피형', '저격형', '방어형', '상태 머신', '실험작', '연습'];
@@ -56,6 +57,12 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS lessons (user TEXT, mission TEXT, stars INTEGER, blocks INTEGER, sec REAL, program TEXT, parts TEXT, updated INTEGER, PRIMARY KEY (user, mission));
       CREATE TABLE IF NOT EXISTS tournaments (id TEXT PRIMARY KEY, title TEXT, descr TEXT, rules TEXT, status TEXT, created INTEGER, deadline INTEGER, ran INTEGER, standings TEXT);
       CREATE TABLE IF NOT EXISTS entries (tour TEXT, owner TEXT, robot TEXT, version TEXT, name TEXT, maker TEXT, parts TEXT, colors TEXT, created INTEGER, PRIMARY KEY (tour, owner));
+    `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS wallet (user TEXT PRIMARY KEY, credits INTEGER, day TEXT, att INTEGER DEFAULT 0, firstwin INTEGER DEFAULT 0, ranked INTEGER DEFAULT 0, earned INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS owned (user TEXT, item TEXT, at INTEGER, PRIMARY KEY (user, item));
+      CREATE TABLE IF NOT EXISTS shop (win INTEGER PRIMARY KEY, stock TEXT);
+      CREATE TABLE IF NOT EXISTS buys (win INTEGER, item TEXT, user TEXT, at INTEGER, PRIMARY KEY (win, item, user));
     `);
     try { this.sql.exec('ALTER TABLE matches ADD COLUMN tour TEXT'); } catch { /* already there */ }
     this.sql.exec('CREATE INDEX IF NOT EXISTS matches_tour ON matches(tour)');
@@ -131,11 +138,16 @@ export class Hub extends DurableObject {
       if (m === 'POST') return this.enter(r[1], ctx);
       if (m === 'DELETE') return this.withdraw(r[1], ctx);
     }
+    if (m === 'GET' && p === '/me/wallet') return this.myWallet(ctx);
+    if (m === 'GET' && p === '/shop') return this.shopView(ctx);
+    if (m === 'POST' && p === '/shop/buy') return this.buy(ctx);
     if (p.startsWith('/admin/')) {
       if (!ctx.admin) bad('개발자 키가 맞지 않아요.', 403);
       if (m === 'GET' && p === '/admin/stats') return this.adminStats();
       if (m === 'GET' && p === '/admin/robots') return this.adminRobots(ctx);
       if (m === 'POST' && p === '/admin/tournaments') return this.createTournament(ctx);
+      if (m === 'POST' && p === '/admin/credits') return this.adminCredits(ctx);
+      if (m === 'POST' && p === '/admin/shop/reroll') return this.adminReroll(ctx);
       if ((r = p.match(/^\/admin\/tournament\/([\w-]+)$/)) && m === 'POST') return this.editTournament(r[1], ctx);
       if ((r = p.match(/^\/admin\/tournament\/([\w-]+)\/run$/)) && m === 'POST') return this.runTournament(r[1], ctx);
       if ((r = p.match(/^\/admin\/robot\/([\w-]+)$/))) {
@@ -237,6 +249,8 @@ export class Hub extends DurableObject {
   async publish(ctx) {
     const u = this.need(ctx);
     const r = this.validate(ctx.body);
+    const missing = partsOwned(r.parts, this.ownedSet(u.id));
+    if (missing.length) bad(`아직 갖고 있지 않은 부품이 있어요: ${missing.join(', ')}`, 403);
     const ex = this.one('SELECT owner, version FROM robots WHERE id = ?', r.id);
     if (ex && ex.owner !== u.id) bad('다른 사람의 로봇이에요.', 403);
     if (!ex && this.one('SELECT COUNT(*) AS n FROM robots WHERE owner = ?', u.id).n >= 30) bad('한 사람이 올릴 수 있는 로봇은 30개까지예요.');
@@ -327,7 +341,9 @@ export class Hub extends DurableObject {
     this.sql.exec(`INSERT INTO matches (id, kind, a, b, va, vb, map, seed, winner, reason, ticks, created, ra0, rb0, ra1, rb1, an, bn) VALUES (?, 'ranked', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       mid, me.id, opp.id, me.version, opp.version, map, seed, result.winner, result.reason, result.ticks, now(), A.rating, B.rating, A1.rating, B1.rating, me.name, opp.name);
     const after = this.one('SELECT * FROM robots WHERE id = ?', me.id);
+    const reward = this.rankedReward(u.id, score);
     return {
+      reward,
       match: { id: mid, kind: 'ranked', map, seed, window, before: Math.round(A.rating), after: Math.round(A1.rating), placing: after.games < PLACEMENT_GAMES, games: after.games },
       robots: [this.meta(after, ctx), this.meta(this.one('SELECT * FROM robots WHERE id = ?', opp.id), ctx)],
       result: slim(result),
@@ -343,6 +359,8 @@ export class Hub extends DurableObject {
     const mine = b.mine || {};
     if (!mine.parts || !validParts(mine.parts)) bad('내 로봇 부품 구성이 올바르지 않아요.');
     if (JSON.stringify(mine.program || {}).length > 200000) bad('프로그램이 너무 커요.');
+    const missing = partsOwned(mine.parts, ctx.user ? this.ownedSet(ctx.user.id) : new Set());
+    if (missing.length) bad(`아직 갖고 있지 않은 부품이 있어요: ${missing.join(', ')}`, 403);
     const map = MAPS[b.map] ? b.map : 'plain', seed = Number(b.seed) >>> 0;
     this.sql.exec('UPDATE robots SET plays = plays + 1 WHERE id = ?', opp.id);
     const result = simulate({ robots: [{ name: String(mine.name || '내 로봇').slice(0, 24), parts: mine.parts, program: mine.program }, this.loadDef(opp)], map, seed, trace: [false, false] });
@@ -378,6 +396,7 @@ export class Hub extends DurableObject {
     if (!m) bad('없는 미션이에요.', 404);
     const parts = m.hardware ? b.parts : m.parts;
     if (!parts || !validParts(parts)) bad('부품 구성이 올바르지 않아요.');
+    if (m.hardware && partsOwned(parts, this.ownedSet(u.id)).length) bad('아직 갖고 있지 않은 부품이 있어요.', 403);
     if (JSON.stringify(b.program || {}).length > 200000) bad('프로그램이 너무 커요.');
     let results;
     try { results = missionRuns(m).map(({ map, seed }) => simulate({ robots: [{ name: 'me', parts, program: b.program }, m.target], map, seed, trace: [false, false] })); } catch { bad('블록 프로그램을 읽을 수 없어요.'); }
@@ -386,7 +405,12 @@ export class Hub extends DurableObject {
     const cur = this.one('SELECT stars, blocks, sec FROM lessons WHERE user = ? AND mission = ?', u.id, m.id);
     const better = !cur || j.stars > cur.stars || (j.stars === cur.stars && (j.blocks < cur.blocks || (j.blocks === cur.blocks && j.sec < cur.sec)));
     if (better) this.sql.exec('INSERT OR REPLACE INTO lessons (user, mission, stars, blocks, sec, program, parts, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', u.id, m.id, j.stars, j.blocks, j.sec, JSON.stringify(b.program), JSON.stringify(parts), now());
-    return { judge: { clear: true, stars: j.stars, blocks: j.blocks, sec: j.sec }, saved: better };
+    const gained = [];
+    if (!cur) gained.push(['미션 첫 클리어', REWARDS.missionClear]);
+    const newStars = j.stars - (cur ? cur.stars : 0);
+    if (newStars > 0) gained.push([`새 별 ${newStars}개`, REWARDS.missionStar * newStars]);
+    const reward = gained.length ? this.give(u.id, gained) : null;
+    return { judge: { clear: true, stars: j.stars, blocks: j.blocks, sec: j.sec }, saved: better, reward };
   }
 
   // ---- tournaments: staff open a league, players enter one robot each ------------
@@ -476,10 +500,128 @@ export class Hub extends DurableObject {
     table.sort((x, y) => y.p - x.p || y.dmg - x.dmg);
     table.forEach((x, k) => { x.rank = k + 1; x.dmg = Math.round(x.dmg); });
     this.sql.exec("UPDATE tournaments SET status = 'done', ran = ?, standings = ? WHERE id = ?", now(), JSON.stringify(table), id);
+    // credits for every entrant, more for the podium
+    table.forEach((x, k) => {
+      const n = REWARDS.tournament[k] ?? REWARDS.tournamentEntry;
+      x.prize = n;
+      this.give(x.owner, [[`대회 「${t.title}」 ${k + 1}위`, n]]);
+    });
+    this.sql.exec('UPDATE tournaments SET standings = ? WHERE id = ?', JSON.stringify(table), id);
     // the winner's robot gets the champion badge
     const champ = this.one('SELECT badges FROM robots WHERE id = ?', table[0].id);
     if (champ) { const bs = J(champ.badges, []); if (!bs.includes('champion')) this.sql.exec('UPDATE robots SET badges = ? WHERE id = ?', JSON.stringify([...bs, 'champion']), table[0].id); }
     return this.tournament(id, ctx);
+  }
+
+  // ---- credits and shop ---------------------------------------------------------------
+  wallet(uid) {
+    let w = this.one('SELECT * FROM wallet WHERE user = ?', uid);
+    if (!w) {
+      this.sql.exec('INSERT INTO wallet (user, credits, day, earned) VALUES (?, ?, ?, ?)', uid, REWARDS.start, '', REWARDS.start);
+      w = this.one('SELECT * FROM wallet WHERE user = ?', uid);
+    }
+    const today = dayKey(now());
+    if (w.day !== today) {
+      this.sql.exec('UPDATE wallet SET day = ?, att = 0, firstwin = 0, ranked = 0 WHERE user = ?', today, uid);
+      w = { ...w, day: today, att: 0, firstwin: 0, ranked: 0 };
+    }
+    return w;
+  }
+  // gained: [[label, credits], ...]
+  give(uid, gained) {
+    this.wallet(uid);
+    const total = gained.reduce((a, [, n]) => a + n, 0);
+    if (total) this.sql.exec('UPDATE wallet SET credits = credits + ?, earned = earned + ? WHERE user = ?', total, total, uid);
+    return { gained: gained.map(([label, n]) => ({ label, n })), total, credits: this.one('SELECT credits FROM wallet WHERE user = ?', uid).credits };
+  }
+  rankedReward(uid, score) {
+    const w = this.wallet(uid);
+    const gained = [];
+    const base = score === 1 ? REWARDS.ranked.win : score === 0 ? REWARDS.ranked.loss : REWARDS.ranked.draw;
+    const n = Math.max(0, Math.min(base, REWARDS.rankedDailyCap - w.ranked));
+    gained.push([score === 1 ? '랭크전 승리' : score === 0 ? '랭크전 참가' : '랭크전 무승부', n]);
+    this.sql.exec('UPDATE wallet SET ranked = ranked + ? WHERE user = ?', n, uid);
+    if (score === 1 && !w.firstwin) { gained.push(['오늘의 첫 승', REWARDS.firstWin]); this.sql.exec('UPDATE wallet SET firstwin = 1 WHERE user = ?', uid); }
+    const out = this.give(uid, gained);
+    out.capped = n < base;
+    return out;
+  }
+  ownedSet(uid) { return new Set(this.q('SELECT item FROM owned WHERE user = ?', uid).map((x) => x.item)); }
+  walletView(uid, reward = null) {
+    const w = this.wallet(uid);
+    return {
+      credits: w.credits, owned: [...this.ownedSet(uid)],
+      daily: { attendance: !!w.att, firstWin: !!w.firstwin, ranked: w.ranked, rankedCap: REWARDS.rankedDailyCap },
+      rewards: REWARDS, reward,
+    };
+  }
+  myWallet(ctx) {
+    const u = this.need(ctx);
+    const w = this.wallet(u.id);
+    let reward = null;
+    if (!w.att) { this.sql.exec('UPDATE wallet SET att = 1 WHERE user = ?', u.id); reward = this.give(u.id, [['오늘의 출석', REWARDS.attendance]]); }
+    return this.walletView(u.id, reward);
+  }
+  stock(win) {
+    let row = this.one('SELECT stock FROM shop WHERE win = ?', win);
+    if (!row) {
+      const stock = rollStock(win).map((x) => ({ ...x, left: x.qty }));
+      this.sql.exec('INSERT OR IGNORE INTO shop (win, stock) VALUES (?, ?)', win, JSON.stringify(stock));
+      this.sql.exec('DELETE FROM shop WHERE win < ?', win - 6);
+      this.sql.exec('DELETE FROM buys WHERE win < ?', win - 6);
+      row = this.one('SELECT stock FROM shop WHERE win = ?', win);
+    }
+    return J(row.stock, []);
+  }
+  shopView(ctx) {
+    const win = windowOf(now());
+    const stock = this.stock(win);
+    const mine = ctx.user ? new Set(this.q('SELECT item FROM buys WHERE win = ? AND user = ?', win, ctx.user.id).map((x) => x.item)) : new Set();
+    const owned = ctx.user ? this.ownedSet(ctx.user.id) : new Set();
+    return {
+      window: win, endsAt: windowEnds(win), serverNow: now(),
+      stock: stock.map((x) => ({ ...itemOf(x.item), qty: x.qty, left: x.left, bought: mine.has(x.item), owned: owned.has(x.item) })),
+      wallet: ctx.user ? this.walletView(ctx.user.id) : null,
+    };
+  }
+  buy(ctx) {
+    const u = this.need(ctx);
+    const win = windowOf(now());
+    const id = String(ctx.body.item || '');
+    if (ctx.body.window != null && Number(ctx.body.window) !== win) bad('상점 재고가 새로 바뀌었어요. 목록을 다시 확인해 주세요.', 409);
+    const it = itemOf(id);
+    if (!it) bad('없는 물건이에요.', 404);
+    const stock = this.stock(win);
+    const slot = stock.find((x) => x.item === id);
+    if (!slot) bad('이번 재고에 없는 물건이에요.', 409);
+    if (this.one('SELECT 1 AS x FROM owned WHERE user = ? AND item = ?', u.id, id)) bad('이미 갖고 있어요.', 409);
+    if (this.one('SELECT 1 AS x FROM buys WHERE win = ? AND item = ? AND user = ?', win, id, u.id)) bad('이번 재고에서는 한 사람당 하나만 살 수 있어요.', 409);
+    if (slot.left <= 0) bad('아쉽지만 다 팔렸어요.', 409);
+    const w = this.wallet(u.id);
+    if (w.credits < it.price) bad(`크레딧이 ${it.price - w.credits} 모자라요.`, 402);
+    // a Durable Object runs one request at a time, so this check-and-take is safe
+    slot.left -= 1;
+    this.sql.exec('UPDATE shop SET stock = ? WHERE win = ?', JSON.stringify(stock), win);
+    this.sql.exec('INSERT INTO buys (win, item, user, at) VALUES (?, ?, ?, ?)', win, id, u.id, now());
+    this.sql.exec('INSERT INTO owned (user, item, at) VALUES (?, ?, ?)', u.id, id, now());
+    this.sql.exec('UPDATE wallet SET credits = credits - ? WHERE user = ?', it.price, u.id);
+    return { ok: true, item: it, ...this.shopView(ctx) };
+  }
+  adminCredits(ctx) {
+    const b = ctx.body;
+    let uid = String(b.user || '');
+    if (b.robot) { const r = this.one('SELECT owner FROM robots WHERE id = ?', String(b.robot)); if (!r || r.owner === 'official') bad('로봇 주인을 찾을 수 없어요.', 404); uid = r.owner; }
+    if (!this.one('SELECT id FROM users WHERE id = ?', uid)) bad('사용자를 찾을 수 없어요.', 404);
+    const n = Math.round(Number(b.amount) || 0);
+    if (!n || Math.abs(n) > 100000) bad('지급할 크레딧은 1~100000 사이로 적어 주세요.');
+    return { reward: this.give(uid, [[String(b.reason || '운영자 지급').slice(0, 40), n]]) };
+  }
+  adminReroll() {
+    const win = windowOf(now());
+    const salt = (Number(this.one('SELECT COUNT(*) AS n FROM buys WHERE win = ?', win).n) + now()) % 100000;
+    const stock = rollStock(win, salt).map((x) => ({ ...x, left: x.qty }));
+    this.sql.exec('INSERT OR REPLACE INTO shop (win, stock) VALUES (?, ?)', win, JSON.stringify(stock));
+    return { stock };
   }
 
   // ---- developer console ----------------------------------------------------------

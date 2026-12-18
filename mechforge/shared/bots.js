@@ -80,7 +80,49 @@ export const OFFICIAL_ROBOTS = [
           iff(cmp('>', get('후퇴시간'), 50), go('추격')))),
     ]),
   },
+  // showcase robots for shop parts: anyone can fight them before buying
+  {
+    id: 'off-pyro', name: '불꽃 돌격대', maker: OFFICIAL, level: 3, rating: 1300, shop: true,
+    desc: '추진기로 순간 대시해 붙은 다음 화염방사기를 뿜는다. 탄환이 오면 옆으로 대시한다.', tags: ['돌격형'],
+    parts: { chassis: 'std', mobility: 'thruster', cpu: 'basic', sensor: 'camera', weapon: 'flame', module: 'none' },
+    colors: { main: '#e2553a', sub: '#3a1d17', glow: '#ffc26b' },
+    program: program(({ ev, iff, guard, b, s, cmp, face, aim, fire, fwd, turn, tturn, dash }) => [
+      ev('tick',
+        guard(and2(b('bullet_coming'), b('dash_ready')), iff(cmp('>', s('bullet_dir'), 0), dash('l'), dash('r'))),
+        iff(b('enemy_visible'),
+          [face(), aim(), iff(cmp('>', s('enemy_dist'), 110), [fwd(100), iff(cmp('>', s('enemy_dist'), 260), dash('f'))]), iff(cmp('<', s('enemy_dist'), 170), fire())],
+          [fwd(70), tturn('right', 9), iff(cmp('<', s('wall_dist'), 60), turn('right', 60))])),
+    ]),
+  },
+  {
+    id: 'off-lancer', name: '충전 창기병', maker: OFFICIAL, level: 3, rating: 1350, shop: true,
+    desc: '레이저를 끝까지 충전한 뒤 한 방에 쏜다. 충전 중에 탄이 오면 옆걸음으로 피한다.', tags: ['저격형'],
+    parts: { chassis: 'std', mobility: 'legs', cpu: 'fast', sensor: 'camera', weapon: 'laser', module: 'none' },
+    colors: { main: '#8a66cc', sub: '#271d3d', glow: '#ff9fb2' },
+    program: program(({ ev, iff, guard, b, s, cmp, face, aim, fire, back, fwd, turn, tturn, strafe, charge }) => [
+      ev('tick',
+        guard(b('bullet_coming'), iff(cmp('>', s('bullet_dir'), 0), strafe('left'), strafe('right')), aim(), charge()),
+        iff(b('enemy_visible'),
+          [face(), aim(), iff(cmp('>=', s('laser_charge'), 100), fire(), charge()),
+            iff(cmp('<', s('enemy_dist'), 260), back(80), iff(cmp('>', s('enemy_dist'), 480), fwd(80)))],
+          [fwd(60), tturn('right', 8), iff(cmp('<', s('wall_dist'), 60), turn('right', 70))])),
+    ]),
+  },
+  {
+    id: 'off-artillery', name: '벙커 포병', maker: OFFICIAL, level: 3, rating: 1250, shop: true,
+    desc: '레이더로 벽 너머의 적을 찾아 박격포를 떨어뜨린다. 거리를 재서 포격 거리를 맞춘다.', tags: ['방어형'],
+    parts: { chassis: 'heavy', mobility: 'treads', cpu: 'basic', sensor: 'radar', weapon: 'mortar', module: 'none' },
+    colors: { main: '#6f8a5a', sub: '#25301e', glow: '#d8ffb0' },
+    program: program(({ ev, iff, b, s, cmp, face, aim, fire, back, fwd, turn, tturn, mrange }) => [
+      ev('tick',
+        iff(b('enemy_visible'),
+          [aim(), mrange(s('enemy_dist')), fire(), iff(cmp('<', s('enemy_dist'), 200), [face(), back(90)])],
+          [fwd(60), tturn('right', 12), iff(cmp('<', s('wall_dist'), 60), turn('right', 60))])),
+    ]),
+  },
 ];
+
+function and2(a, c) { return { type: 'logic_operation', fields: { OP: 'AND' }, inputs: { A: { block: a }, B: { block: c } } }; }
 
 export const TEMPLATES = [
   {

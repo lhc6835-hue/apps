@@ -6,6 +6,7 @@ import { auth, useAccountCode, ensureSession } from './api.js';
 import { robotThumbnail } from './robot3d.js';
 import { PARTS } from '../shared/parts.js';
 import { audioPrefs, setAudio, onAudioChange } from './audio.js';
+import { creditChip } from './wallet.js';
 
 export function badgeEl(key, small) {
   const b = BADGES[key];
@@ -47,8 +48,10 @@ export function topbar() {
       h('a', { href: '#/ranking' }, '랭킹'),
       h('a', { href: '#/learn' }, '학습'),
       h('a', { href: '#/tournaments' }, '대회'),
+      h('a', { href: '#/shop' }, '상점'),
       auth.adminKey ? h('a', { href: '#/admin', class: 'admin-link' }, '개발자 콘솔') : null),
     h('div', { class: 'spacer' }),
+    creditChip(),
     audioToggles(),
     nick);
 }

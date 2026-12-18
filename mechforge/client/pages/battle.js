@@ -10,6 +10,7 @@ import { MAPS } from '../../shared/parts.js';
 import { tipsFor, statRows } from '../tips.js';
 import { audioToggles } from '../components.js';
 import { chime } from '../audio.js';
+import { applyReward } from '../wallet.js';
 
 const loading = (root, msg) => root.replaceChildren(h('main', { class: 'page-msg' }, h('div', { class: 'spinner' }), h('p', { class: 'muted' }, msg)));
 const failed = (root, msg) => root.replaceChildren(h('main', { class: 'page-msg' }, h('h2', {}, msg), h('a', { class: 'btn', href: '#/' }, '갤러리로')));
@@ -62,8 +63,13 @@ export async function renderMatch(root, id, cleanup) {
     h('span', { class: 'delta ' + (delta >= 0 ? 'up' : 'down') }, (delta >= 0 ? '+' : '') + delta),
     t0.name !== t1.name ? h('span', { class: 'tier-up', style: { color: t1.color } }, delta > 0 ? `${t1.name} 티어 승급!` : `${t1.name} 티어로 내려갔어요`) : null) : null;
   const mine = mySide >= 0 ? robots[mySide] : null;
+  // credits come with the result card, so the balance updates quietly now
+  const rw = d.reward && !d.rewardShown ? d.reward : null;
+  if (rw) { d.rewardShown = true; applyReward(rw, { quiet: true }); }
+  const header = rw && rating ? h('div', { class: 'result-extra' }, rating,
+    h('div', { class: 'reward-line' }, icon('coin', 15), h('b', {}, `+${rw.total} 크레딧`), h('span', { class: 'muted' }, rw.gained.filter((g) => g.n > 0).map((g) => `${g.label} ${g.n}`).join(' · ') + (rw.capped ? ' (오늘 랭크전 한도에 닿았어요)' : '')), h('span', { class: 'muted' }, `· 보유 ${rw.credits.toLocaleString()}`))) : rating;
   viewer(root, cleanup, {
-    result, robots, map: m.map, mySide, ranked: m.kind === 'ranked', test: m.kind === 'test', tour: m.kind === 'tour', header: rating,
+    result, robots, map: m.map, mySide, ranked: m.kind === 'ranked', test: m.kind === 'test', tour: m.kind === 'tour', header,
     exit: d.exit || (m.tour ? '#/tournament/' + m.tour : mine ? '#/robot/' + encodeURIComponent(mine.id) : '#/ranking'),
     actions: [
       mine ? h('a', { class: 'btn primary', href: '#/edit/' + encodeURIComponent(mine.id) + (robots[1 - mySide].official ? '?vs=' + encodeURIComponent(robots[1 - mySide].id) + '&map=' + m.map + '&seed=' + m.seed : '') }, icon('edit', 16), '에디터에서 고치기') : null,
