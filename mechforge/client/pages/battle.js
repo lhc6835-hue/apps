@@ -8,6 +8,8 @@ import { Arena3D, SIDE_COLORS } from '../arena3d.js';
 import { simulate } from '../../shared/sim.js';
 import { MAPS } from '../../shared/parts.js';
 import { tipsFor, statRows } from '../tips.js';
+import { audioToggles } from '../components.js';
+import { chime } from '../audio.js';
 
 const loading = (root, msg) => root.replaceChildren(h('main', { class: 'page-msg' }, h('div', { class: 'spinner' }), h('p', { class: 'muted' }, msg)));
 const failed = (root, msg) => root.replaceChildren(h('main', { class: 'page-msg' }, h('h2', {}, msg), h('a', { class: 'btn', href: '#/' }, '갤러리로')));
@@ -103,7 +105,7 @@ function viewer(root, cleanup, { result, robots: [A, B], map, mySide, ranked, te
   }
   const speeds = [0.5, 1, 2, 4];
   const speedBtns = speeds.map((s) => h('button', { class: 'spd' + (s === 1 ? ' on' : ''), onclick: () => { arena.speed = s; speedBtns.forEach((b, i) => b.classList.toggle('on', speeds[i] === s)); } }, s + '×'));
-  const skip = h('button', { class: 'ctl', title: '결과 바로 보기', onclick: () => { arena.pause(); arena.seek(last); showResult(); } }, icon('play', 14), icon('play', 14));
+  const skip = h('button', { class: 'ctl skip', title: '결과 바로 보기', onclick: () => { arena.pause(); arena.seek(last); showResult(); } }, icon('play', 14), icon('play', 14));
   const resultBox = h('div', { class: 'result hidden' });
 
   root.replaceChildren(h('div', { class: 'battle' },
@@ -116,10 +118,11 @@ function viewer(root, cleanup, { result, robots: [A, B], map, mySide, ranked, te
       h('div', { class: 'tl-wrap' }, marks, slider),
       h('div', { class: 'speeds' }, ...speedBtns),
       skip,
-      h('button', { class: 'ctl', title: '카메라 되돌리기', onclick: () => arena.resetCamera() }, icon('camera', 18))),
+      h('button', { class: 'ctl', title: '카메라 되돌리기', onclick: () => arena.resetCamera() }, icon('camera', 18)),
+      audioToggles()),
     resultBox));
 
-  const arena = new Arena3D(stageEl, { controls: true, margin: [0.96, 0.74] });
+  const arena = new Arena3D(stageEl, { controls: true, margin: [0.96, 0.74], sound: true });
   arena.load(result, [A, B]);
   const startT = setTimeout(() => arena.play(), 400);
 
@@ -170,6 +173,7 @@ function viewer(root, cleanup, { result, robots: [A, B], map, mySide, ranked, te
           h('button', { class: 'btn', onclick: () => { resultBox.classList.add('hidden'); arena.seek(0); arena.play(); } }, icon('replay', 16), '다시 보기'),
           h('a', { class: 'btn ghost', href: exit }, '나가기'))));
     resultBox.classList.remove('hidden');
+    if (outcome === 'win') chime(2);
   }
 
   cleanup.push(() => { clearTimeout(startT); arena.dispose(); document.removeEventListener('keydown', key); });

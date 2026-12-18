@@ -1,6 +1,7 @@
 // 3D battle viewer. The battle is computed by shared/sim.js on a 2D plane;
 // this only draws the recorded frames and events, interpolated to 60 fps.
 import * as THREE from 'three';
+import { sfx } from './audio.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -22,8 +23,9 @@ const rad = (d) => (d * Math.PI) / 180;
 function lerpAngle(a, b, k) { let d = ((b - a + 540) % 360) - 180; return a + d * k; }
 
 export class Arena3D {
-  constructor(container, { controls = true, bloom = true, shadows = true, margin = [0.94, 0.94] } = {}) {
+  constructor(container, { controls = true, bloom = true, shadows = true, margin = [0.94, 0.94], sound = false } = {}) {
     this.margin = margin;
+    this.sound = sound;
     this.el = container;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'arena-canvas';
@@ -84,7 +86,7 @@ export class Arena3D {
     let last = performance.now();
     const loop = (now) => {
       if (!this.running) return;
-      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
       this.frame(dt);
       this.raf = requestAnimationFrame(loop);
     };
@@ -183,7 +185,7 @@ export class Arena3D {
   play() { if (this.t >= this.duration) this.seek(0); this.playing = true; }
   pause() { this.playing = false; }
   seek(t) {
-    t = Math.max(0, Math.min(this.duration, t));
+    t = Math.max(0, Math.min(this.duration, t || 0));
     const back = t < this.t;
     this.t = t;
     this.fx.clear();
@@ -280,6 +282,7 @@ export class Arena3D {
 
   event(e) {
     const fx = this.fx;
+    if (this.sound && this.playing) this.audio(e);
     if (e.k === 'fire') {
       const R = this.robots[e.r];
       if (!R) return;
@@ -324,6 +327,17 @@ export class Arena3D {
       const R = this.robots[e.r];
       fx.ring(R.holder.position.clone(), '#ffb35c', 2, 0.35);
     }
+  }
+
+  // sounds follow the action: panned by where it happens, quieter when fast-forwarding
+  audio(e) {
+    const pan = e.x != null ? ((e.x / 960) * 2 - 1) * 0.7 : 0;
+    const v = this.speed > 1 ? 0.6 : 1;
+    if (e.k === 'fire') sfx(e.w, { pan, vol: (e.w === 'gun' ? 0.45 : 0.7) * v, gap: e.w === 'gun' ? 0.06 : 0.02 });
+    else if (e.k === 'hit') sfx(e.shield ? 'shield' : 'hit', { pan, vol: (e.shield ? 0.35 : e.dmg >= 15 ? 0.9 : 0.5) * v, rate: e.dmg >= 15 ? 0.8 : 1.1, gap: 0.07 });
+    else if (e.k === 'destroyed') sfx('boom', { pan, vol: 1, gap: 0 });
+    else if (e.k === 'module:shield') sfx('shield', { vol: 0.7 * v });
+    else if (e.k === 'module:boost') sfx('boost', { vol: 0.6 * v });
   }
 
   makeWreck(i, p, explode) {

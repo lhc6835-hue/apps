@@ -108,3 +108,15 @@ export const BADGES = {
   clean: { label: '깔끔한 코드', color: '#5fc8ff', ink: '#06202e' },
   teach: { label: '배울 만한 로봇', color: '#3fe0b5', ink: '#08241c' },
 };
+
+// ---- learning course progress (this browser) ----
+const LEARN = 'mf.learn.v1';
+export function lessons() { return read(LEARN, {}); }
+export function lesson(id) { return lessons()[id] || {}; }
+export function saveLesson(id, patch) { const all = lessons(); all[id] = { ...(all[id] || {}), ...patch }; write(LEARN, all); return all[id]; }
+// keep the best result: more stars, then fewer blocks, then faster
+export function recordLesson(id, j) {
+  const cur = lesson(id);
+  const better = !cur.stars || j.stars > cur.stars || (j.stars === cur.stars && (j.blocks < (cur.blocks ?? 1e9) || j.sec < (cur.sec ?? 1e9)));
+  return saveLesson(id, { cleared: true, clearedAt: cur.clearedAt || Date.now(), ...(better ? { stars: j.stars, blocks: j.blocks, sec: j.sec } : {}) });
+}

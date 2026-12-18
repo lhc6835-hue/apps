@@ -1,8 +1,9 @@
 // Block editor with a live 3D preview: every change re-runs the battle, and
 // the blocks that ran at the viewed tick light up.
 import { h, icon, modal, toast, fmtTime } from '../ui.js';
-import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot } from '../store.js';
-import { Blockly, toolbox, theme, registerVariableCategory, live } from '../blocks.js';
+import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot, lesson, saveLesson, recordLesson } from '../store.js';
+import { MISSIONS, CHAPTERS, missionRuns, judge } from '../../shared/missions.js';
+import { Blockly, toolboxFor, theme, registerVariableCategory, live } from '../blocks.js';
 import { Arena3D, SIDE_COLORS } from '../arena3d.js';
 import { RobotStage } from '../robot3d.js';
 import { simulate } from '../../shared/sim.js';
@@ -11,29 +12,49 @@ import { toMechScript } from '../../shared/mechscript.js';
 import { PARTS, SLOT_NAMES, MAPS, weightOf } from '../../shared/parts.js';
 import { tipsFor, statRows } from '../tips.js';
 import { logo } from '../ui.js';
+import { audioToggles } from '../components.js';
+import { sfx, chime } from '../audio.js';
 
 const TAGS = ['돌격형', '회피형', '저격형', '방어형', '상태 머신', '실험작'];
 
-export function renderEditor(root, id, query, cleanup) {
-  const robot = getMine(id);
+export function renderEditor(root, id, query, cleanup, { mission } = {}) {
+  let robot;
+  if (mission) {
+    const saved = lesson(mission.id);
+    robot = { id: 'lesson-' + mission.id, name: mission.title, parts: { ...(saved.parts || mission.parts) }, colors: { ...(saved.colors || PALETTES[0]) }, program: saved.program || JSON.parse(JSON.stringify(mission.start)) };
+  } else robot = getMine(id);
   if (!robot) { location.hash = '#/robot/' + encodeURIComponent(id); return; }
-  const opponents = [...localOfficial(), ...myRobots().filter((m) => m.id !== robot.id)];
-  let oppId = opponents.find((o) => o.id === query.get('vs')) ? query.get('vs') : 'off-rusher';
-  let mapId = MAPS[query.get('map')] ? query.get('map') : 'plain';
-  let seed = Number(query.get('seed')) || 7;
+  const runs = mission ? missionRuns(mission) : null;
+  let runIdx = 0;
+  const opponents = mission ? [mission.target] : [...localOfficial(), ...myRobots().filter((m) => m.id !== robot.id)];
+  let oppId = mission ? mission.target.id : opponents.find((o) => o.id === query.get('vs')) ? query.get('vs') : 'off-rusher';
+  let mapId = mission ? runs[0].map : MAPS[query.get('map')] ? query.get('map') : 'plain';
+  let seed = mission ? runs[0].seed : Number(query.get('seed')) || 7;
   let result = null, compiled = null, lastTick = -1, lit = new Set();
+  let verdictJ = null, wasClear = !!(mission && lesson(mission.id).cleared), hintsShown = 0, celebrated = false;
 
   // ---- header ----
   const pubBtn = h('button', { class: 'btn', onclick: () => openPublish() }, icon('upload', 16), h('span', {}, robot.published ? '공개 설정' : '갤러리에 올리기'));
   const nameIn = h('input', { class: 'name-input', value: robot.name, maxlength: 24, oninput: () => { robot.name = nameIn.value.trim() || '이름 없는 로봇'; persist(); } });
   const saved = h('span', { class: 'saved' }, '저장됨');
-  const header = h('header', { class: 'topbar editor-bar' },
+  const mIdx = mission ? MISSIONS.indexOf(mission) : -1;
+  const header = mission ? h('header', { class: 'topbar editor-bar' },
+    logo(),
+    h('a', { class: 'icon-btn ghost', href: '#/learn', title: '학습 코스로' }, icon('back', 18)),
+    h('div', { class: 'mission-title' }, h('span', {}, `${CHAPTERS.find((c) => c.id === mission.chapter).title} · 미션 ${mIdx + 1}`), h('b', {}, mission.title)), saved,
+    h('div', { class: 'spacer' }),
+    h('button', { class: 'btn ghost', onclick: () => { if (!confirm('블록을 미션 처음 상태로 되돌릴까요?')) return; robot.program = JSON.parse(JSON.stringify(mission.start)); robot.parts = { ...mission.parts }; Blockly.serialization.workspaces.load(robot.program, ws); persist(); run(true); } }, icon('replay', 16), '처음 상태로'),
+    mission.hardware ? h('button', { class: 'btn', onclick: () => openHardware() }, icon('wrench', 16), '하드웨어') : null,
+    audioToggles(),
+    h('button', { class: 'btn primary', onclick: () => showJudge(true) }, icon('check', 16), '채점하기'))
+  : h('header', { class: 'topbar editor-bar' },
     logo(),
     h('a', { class: 'icon-btn ghost', href: '#/', title: '갤러리로' }, icon('back', 18)),
     nameIn, saved,
     h('div', { class: 'spacer' }),
     h('button', { class: 'btn', onclick: () => openHardware() }, icon('wrench', 16), '하드웨어'),
     pubBtn,
+    audioToggles(),
     h('a', { class: 'btn primary', href: '#/robot/' + encodeURIComponent(robot.id) }, icon('swords', 16), '도전하러 가기'));
 
   // ---- side panel ----
@@ -46,11 +67,12 @@ export function renderEditor(root, id, query, cleanup) {
   const oppSel = h('select', { class: 'select', onchange: () => { oppId = oppSel.value; run(true); } }, ...opponents.map((o) => h('option', { value: o.id, selected: o.id === oppId }, (o.official ? '' : '[내 로봇] ') + o.name)));
   const mapSel = h('select', { class: 'select', onchange: () => { mapId = mapSel.value; run(true); } }, ...Object.entries(MAPS).map(([k, m]) => h('option', { value: k, selected: k === mapId }, m.name)));
   const seedBtn = h('button', { class: 'icon-btn', title: '다른 시드로 다시 (같은 시드는 항상 같은 결과)', onclick: () => { seed = Math.floor(Math.random() * 1e6); run(true); } }, icon('shuffle', 16));
-  const tabBodies = { watch: h('div', { class: 'tab-body' }), notes: h('div', { class: 'tab-body' }), code: h('div', { class: 'tab-body' }) };
+  const runSel = mission ? h('select', { class: 'select', onchange: () => { runIdx = Number(runSel.value); mapId = runs[runIdx].map; seed = runs[runIdx].seed; run(true); } }, ...runs.map((r, i) => h('option', { value: i }, `${i + 1}판 · ${MAPS[r.map].name}`))) : null;
+  const tabBodies = { ...(mission ? { mission: h('div', { class: 'tab-body' }) } : {}), watch: h('div', { class: 'tab-body' }), notes: h('div', { class: 'tab-body' }), code: h('div', { class: 'tab-body' }) };
   const tabBtns = {};
-  let curTab = 'watch';
+  let curTab = mission ? 'mission' : 'watch';
   const setTab = (t) => { curTab = t; for (const k in tabBodies) { tabBodies[k].style.display = k === t ? '' : 'none'; tabBtns[k].classList.toggle('on', k === t); } if (t === 'code') drawCode(); };
-  for (const [k, label] of [['watch', '관찰'], ['notes', '메모'], ['code', 'MechScript']]) tabBtns[k] = h('button', { class: 'tab', onclick: () => setTab(k) }, label);
+  for (const [k, label] of [...(mission ? [['mission', '미션']] : []), ['watch', '관찰'], ['notes', '메모'], ['code', 'MechScript']]) tabBtns[k] = h('button', { class: 'tab', onclick: () => setTab(k) }, label);
 
   const blocklyBox = h('div', { class: 'blockly-box' });
   const footer = h('div', { class: 'ws-footer' });
@@ -63,14 +85,15 @@ export function renderEditor(root, id, query, cleanup) {
         h('div', { class: 'preview' }, stageEl, miniHud, verdict),
         h('div', { class: 'pb-row' }, playBtn, slider, timeLbl,
           h('button', { class: 'icon-btn', title: '처음부터', onclick: () => { arena.seek(0); arena.play(); } }, icon('replay', 16))),
-        h('div', { class: 'match-row' }, h('label', {}, '상대', oppSel), h('label', {}, '맵', mapSel), seedBtn),
+        mission ? h('div', { class: 'match-row' }, h('span', { class: 'vs' }, '상대 ', h('b', {}, mission.target.name)), h('label', {}, '경기', runSel))
+          : h('div', { class: 'match-row' }, h('label', {}, '상대', oppSel), h('label', {}, '맵', mapSel), seedBtn),
         h('div', { class: 'tabs small' }, ...Object.values(tabBtns)),
         ...Object.values(tabBodies)))));
-  setTab('watch');
+  setTab(curTab);
 
   // ---- blockly ----
   const ws = Blockly.inject(blocklyBox, {
-    toolbox, theme, renderer: 'mechforge', trashcan: true, sounds: false, media: '/media/',
+    toolbox: toolboxFor(mission ? mission.allow : null), theme, renderer: 'mechforge', trashcan: true, sounds: false, media: '/media/',
     grid: { spacing: 24, length: 2, colour: '#232c3d', snap: false },
     zoom: { controls: true, wheel: true, startScale: 0.9, maxScale: 2, minScale: 0.4, scaleSpeed: 1.15 },
     move: { scrollbars: true, drag: true, wheel: false },
@@ -78,8 +101,10 @@ export function renderEditor(root, id, query, cleanup) {
   registerVariableCategory(ws);
   Blockly.serialization.workspaces.load(robot.program, ws);
   let timer = null;
+  let gone = false;
   ws.addChangeListener((e) => {
-    if (e.isUiEvent || e.type === Blockly.Events.FINISHED_LOADING) return;
+    if (gone || e.isUiEvent || e.type === Blockly.Events.FINISHED_LOADING) return;
+    if (e.type === Blockly.Events.BLOCK_MOVE && e.newParentId && e.newParentId !== e.oldParentId) sfx('snap', { vol: 0.6 });
     saved.textContent = '변경됨'; saved.classList.add('dirty');
     clearTimeout(timer);
     timer = setTimeout(() => { robot.program = Blockly.serialization.workspaces.save(ws); persist(); run(false); }, 380);
@@ -91,7 +116,11 @@ export function renderEditor(root, id, query, cleanup) {
   slider.oninput = () => { arena.pause(); arena.seek(Number(slider.value)); };
   arena.onFrame = (t) => onFrame(t);
 
-  function persist() { saveRobot(robot); saved.textContent = '저장됨'; saved.classList.remove('dirty'); }
+  function persist() {
+    if (mission) saveLesson(mission.id, { program: robot.program, parts: robot.parts, colors: robot.colors });
+    else saveRobot(robot);
+    saved.textContent = '저장됨'; saved.classList.remove('dirty');
+  }
 
   function run(restartView) {
     const opp = opponents.find((o) => o.id === oppId) || opponents[0];
@@ -118,6 +147,53 @@ export function renderEditor(root, id, query, cleanup) {
       compiled.warnings.length ? h('span', { class: 'warn' }, `경고 ${compiled.warnings.length}`) : h('span', { class: 'ok' }, icon('check', 13), '문제 없음'));
     drawNotes();
     if (curTab === 'code') drawCode();
+    if (mission) {
+      // judge every battle of the mission on each change: they are cheap without traces
+      const all = runs.map((r, i) => (i === runIdx ? result : simulate({ robots: [robot, opp], map: r.map, seed: r.seed, trace: [false, false] })));
+      verdictJ = judge(mission, robot.program, all, n);
+      drawMission();
+      if (verdictJ.clear && !restartView && !celebrated && !wasClear) { celebrated = true; setTimeout(() => showJudge(false), 700); }
+      if (verdictJ.clear) { recordLesson(mission.id, verdictJ); wasClear = true; }
+    }
+  }
+
+  function drawMission() {
+    const j = verdictJ, m = mission;
+    const best = lesson(m.id);
+    const next = MISSIONS[mIdx + 1];
+    tabBodies.mission.replaceChildren(...[
+      h('p', { class: 'm-brief' }, m.brief),
+      h('div', { class: 'kv-title' }, '목표'),
+      h('ul', { class: 'm-checks' }, ...j.checks.map((c) => h('li', { class: c.ok ? 'ok' : '' }, h('i', {}, c.ok ? icon('check', 12) : null), c.label))),
+      h('div', { class: 'kv-title' }, '추가 별'),
+      h('ul', { class: 'm-checks stars' },
+        h('li', { class: j.clear && j.blocks <= m.par.blocks ? 'ok' : '' }, h('i', {}, '★'), `블록 ${m.par.blocks}개 이하 (지금 ${j.blocks}개)`),
+        h('li', { class: j.clear && j.sec <= m.par.sec ? 'ok' : '' }, h('i', {}, '★'), `모든 판을 ${m.par.sec}초 안에 승리 (지금 ${j.clear ? Math.ceil(j.sec) + '초' : '-'})`)),
+      best.cleared ? h('p', { class: 'muted small' }, `최고 기록 ${'★'.repeat(best.stars)}${'☆'.repeat(3 - best.stars)} · 블록 ${best.blocks}개 · ${Math.ceil(best.sec)}초`) : null,
+      h('div', { class: 'kv-title' }, '할 일'),
+      h('ul', { class: 'm-goals' }, ...m.goals.map((g) => h('li', {}, g))),
+      h('div', { class: 'm-hints' },
+        ...m.hints.slice(0, hintsShown).map((t, i) => h('p', { class: 'tip note' }, h('b', {}, `힌트 ${i + 1} `), t)),
+        hintsShown < m.hints.length ? h('button', { class: 'btn small ghost', onclick: () => { hintsShown++; drawMission(); } }, `힌트 보기 (${hintsShown + 1}/${m.hints.length})`) : null),
+      j.clear ? h('div', { class: 'm-clear' }, h('b', {}, '미션 완료!'), h('p', {}, m.learn),
+        next ? h('a', { class: 'btn primary small', href: '#/learn/' + next.id }, `다음 미션: ${next.title}`) : h('a', { class: 'btn primary small', href: '#/' }, '갤러리로 가서 내 로봇 만들기')) : null,
+    ].filter(Boolean));
+  }
+
+  function showJudge(manual) {
+    const j = verdictJ, m = mission;
+    const next = MISSIONS[mIdx + 1];
+    if (j.clear) chime(j.stars);
+    const md = modal(j.clear ? '미션 완료' : '아직이에요', h('div', { class: 'judge' + (j.clear ? ' clear' : '') },
+      j.clear ? h('div', { class: 'big-stars' }, ...[0, 1, 2].map((i) => h('span', { class: i < j.stars ? 'on' : '' }, '★'))) : null,
+      h('ul', { class: 'm-checks' }, ...j.checks.map((c) => h('li', { class: c.ok ? 'ok' : '' }, h('i', {}, c.ok ? icon('check', 12) : null), c.label)),
+        h('li', { class: j.clear && j.blocks <= m.par.blocks ? 'ok' : '' }, h('i', {}, '★'), `블록 ${m.par.blocks}개 이하 (${j.blocks}개)`),
+        h('li', { class: j.clear && j.sec <= m.par.sec ? 'ok' : '' }, h('i', {}, '★'), `${m.par.sec}초 안에 승리 (${j.clear ? Math.ceil(j.sec) + '초' : '-'})`)),
+      j.clear ? h('p', { class: 'm-learn' }, m.learn) : h('p', { class: 'muted' }, manual ? '체크되지 않은 목표를 확인해 보세요. 오른쪽 미리보기에서 경기를 바꿔 가며 어디서 지는지 볼 수 있어요.' : ''),
+      h('div', { class: 'row-btns' },
+        j.clear && next ? h('a', { class: 'btn primary', href: '#/learn/' + next.id, onclick: () => md.close() }, `다음 미션: ${next.title}`) : null,
+        j.clear && !next ? h('a', { class: 'btn primary', href: '#/', onclick: () => md.close() }, '갤러리로') : null,
+        h('button', { class: 'btn', onclick: () => md.close() }, j.clear ? '계속 다듬기' : '닫기'))));
   }
 
   function onFrame(t) {
@@ -236,5 +312,5 @@ export function renderEditor(root, id, query, cleanup) {
   }
 
   run(true);
-  cleanup.push(() => { clearTimeout(timer); arena.dispose(); ws.dispose(); live.sensors = null; });
+  cleanup.push(() => { gone = true; clearTimeout(timer); arena.dispose(); ws.dispose(); live.sensors = null; });
 }

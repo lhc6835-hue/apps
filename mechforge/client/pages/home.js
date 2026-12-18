@@ -6,6 +6,16 @@ import { robotThumbnail } from '../robot3d.js';
 import { TEMPLATES } from '../../shared/bots.js';
 import { countBlocks } from '../../shared/compile.js';
 import { robotCard, topbar, ratingChip } from '../components.js';
+import { lessons } from '../store.js';
+import { MISSIONS } from '../../shared/missions.js';
+
+function learnCta() {
+  const done = lessons();
+  const n = MISSIONS.filter((m) => done[m.id]?.cleared).length;
+  const next = MISSIONS.find((m) => !done[m.id]?.cleared);
+  if (!n) return h('a', { class: 'btn primary', href: '#/learn/m1' }, icon('play', 14), '처음이라면: 첫 미션 해 보기 (5분)');
+  return h('a', { class: 'btn', href: next ? '#/learn' : '#/learn' }, icon('play', 14), next ? `학습 코스 이어 하기 · ${n}/${MISSIONS.length}` : `학습 코스 완료 · ★ ${MISSIONS.reduce((a, m) => a + (done[m.id]?.stars || 0), 0)}`);
+}
 
 export { topbar };
 
@@ -51,7 +61,8 @@ export function renderHome(root, query) {
       h('section', { class: 'hero' },
         h('div', { class: 'hero-text' },
           h('h1', {}, '로봇의 두뇌를 ', h('em', {}, '블록'), '으로 만들고,', h('br'), '다른 사람의 로봇과 붙어 보세요.'),
-          h('p', {}, '조종은 하지 않아요. 내가 짠 알고리즘이 전투를 치러요. 로봇을 누르면 바로 도전할 수 있어요.')),
+          h('p', {}, '조종은 하지 않아요. 내가 짠 알고리즘이 전투를 치러요. 로봇을 누르면 바로 도전할 수 있어요.'),
+          h('div', { class: 'hero-cta' }, learnCta())),
         statsEl),
       note,
       h('div', { class: 'home-cols' },

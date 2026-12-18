@@ -4,6 +4,7 @@ import { profile, setNick, tierOf, BADGES } from './store.js';
 import { auth, useAccountCode, ensureSession } from './api.js';
 import { robotThumbnail } from './robot3d.js';
 import { PARTS } from '../shared/parts.js';
+import { audioPrefs, setAudio, onAudioChange } from './audio.js';
 
 export function badgeEl(key, small) {
   const b = BADGES[key];
@@ -46,7 +47,19 @@ export function topbar() {
       h('a', { href: '#/learn' }, '학습'),
       auth.adminKey ? h('a', { href: '#/admin', class: 'admin-link' }, '개발자 콘솔') : null),
     h('div', { class: 'spacer' }),
+    audioToggles(),
     nick);
+}
+
+// music and sound effect switches, kept in sync wherever they appear
+export function audioToggles() {
+  const mk = (k, ic, label) => {
+    const b = h('button', { class: 'snd-btn', title: label, 'aria-label': label, onclick: (e) => { e.stopPropagation(); setAudio(k, !audioPrefs()[k]); } }, icon(ic, 16));
+    const sync = () => { const on = audioPrefs()[k]; b.classList.toggle('off', !on); b.title = `${label} ${on ? '끄기' : '켜기'}`; };
+    sync(); const off = onAudioChange(() => { if (!b.isConnected) return off(); sync(); });
+    return b;
+  };
+  return h('div', { class: 'snd' }, mk('music', 'music', '음악'), mk('sfx', 'speaker', '효과음'));
 }
 
 function accountMenu() {

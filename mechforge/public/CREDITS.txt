@@ -1,0 +1,31 @@
+MECHFORGE - sound and music credits
+
+All audio below is CC0 (public domain dedication). Credit is not required,
+but we are grateful to the authors.
+
+Music
+- "Loading screen loop" by haeldb (CC0)
+  https://opengameart.org/content/loading-screen-loop
+  used as: workshop.mp3 (gallery, editor, learning course)
+- "Neon Hyperdrive" by Adiutorium (CC0)
+  https://opengameart.org/content/neon-hyperdrive
+  used as: battle.mp3
+
+Sound effects
+- "Sci-fi Sounds" by Kenney (www.kenney.nl) (CC0)
+  https://opengameart.org/content/sci-fi-sounds
+  used as: gun.mp3 (laserSmall_000), rail.mp3 (laserLarge_000), shot.mp3 (laserRetro_001),
+  hit.mp3 (impactMetal_002), boom.mp3 (lowFrequency_explosion_000), shield.mp3 (forceField_000),
+  boost.mp3 (thrusterFire_000, trimmed)
+- "100 CC0 SFX" by rubberduck (CC0)
+  https://opengameart.org/content/100-cc0-sfx
+  used as: click.mp3 (switch_01), snap.mp3 (switch_02, trimmed)
+
+All files were re-encoded to mono/stereo MP3 at 64-80 kbps and loudness-normalized.
+The mission-clear chime is synthesized in the browser.
+
+Fonts
+- Pretendard by Kil Hyung-jin (SIL Open Font License 1.1), subset to the characters used.
+
+Code libraries
+- three.js (MIT), Blockly (Apache 2.0)

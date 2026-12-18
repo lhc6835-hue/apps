@@ -131,6 +131,22 @@ export const toolbox = {
   ],
 };
 
+// a smaller toolbox for learning missions: allow is a list of block types
+// (null = everything). Variable, function and state categories stay out unless allowed.
+const CUSTOM_CAT = { MF_VARIABLES: 'variables_set', PROCEDURE: 'procedures_defnoreturn' };
+export function toolboxFor(allow) {
+  if (!allow) return toolbox;
+  const ok = new Set(allow);
+  const contents = [];
+  for (const c of toolbox.contents) {
+    if (c.custom) { if (ok.has(CUSTOM_CAT[c.custom])) contents.push(c); continue; }
+    const items = c.contents.filter((b) => b.kind !== 'block' || ok.has(b.type));
+    while (items.length && items[items.length - 1].kind === 'sep') items.pop();
+    if (items.some((b) => b.kind === 'block')) contents.push({ ...c, contents: items });
+  }
+  return { ...toolbox, contents };
+}
+
 export function registerVariableCategory(ws) {
   ws.registerToolboxCategoryCallback('MF_VARIABLES', (w) => {
     const list = Blockly.Variables.flyoutCategoryBlocks(w);

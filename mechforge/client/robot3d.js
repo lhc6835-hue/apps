@@ -279,7 +279,7 @@ export class RobotStage {
   start() {
     if (this.running) return; this.running = true;
     let last = performance.now();
-    const loop = (now) => { if (!this.running) return; this.render(Math.min(0.05, (now - last) / 1000)); last = now; requestAnimationFrame(loop); };
+    const loop = (now) => { if (!this.running) return; this.render(Math.max(0, Math.min(0.05, (now - last) / 1000))); last = now; requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
   }
   stop() { this.running = false; }

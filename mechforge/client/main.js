@@ -10,6 +10,7 @@ import { tierOf, TIERS, localOfficial } from './store.js';
 import { api } from './api.js';
 import { robotThumbnail } from './robot3d.js';
 import { badgeEl } from './components.js';
+import { music, sfx } from './audio.js';
 
 const root = document.getElementById('app');
 let cleanup = [];
@@ -24,6 +25,7 @@ function route() {
   const query = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   document.body.dataset.page = parts[0] || 'home';
+  music(parts[0] === 'battle' || parts[0] === 'match' ? 'battle' : 'workshop');
   window.scrollTo(0, 0);
   const done = (p) => p?.catch?.((e) => console.error(e));
   if (!parts.length) return renderHome(root, query);
@@ -72,4 +74,6 @@ async function renderRanking(cl) {
 }
 
 window.addEventListener('hashchange', route);
+// a soft click for buttons and links that act like buttons
+document.addEventListener('click', (e) => { if (e.target.closest?.('.btn, .tab, .chip, .card-cta, .mission-card, .new-btn, .hw-opt, .vis-opt')) sfx('click', { vol: 0.5, gap: 0.03 }); }, true);
 route();
