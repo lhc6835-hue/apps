@@ -272,7 +272,7 @@ export function compileProgram(ws) {
     code[c.at].nl = p.params.length;
   }
   if (loose) warnings.push(`이벤트에 연결되지 않은 블록 묶음 ${loose}개는 실행되지 않아요.`);
-  if (!handlers.tick.length && !handlers.start.length && !handlers.timers.length) warnings.push('"매 틱마다" 이벤트 블록이 없어서 로봇이 아무것도 하지 않아요.');
+  if (!handlers.tick.length && !handlers.start.length && !handlers.timers.length) warnings.push('"계속 반복하기" 같은 이벤트 블록이 없어서 로봇이 아무것도 하지 않아요.');
 
   return { code, handlers, varNames, nVars: varNames.length, states, idList, warnings, blockCount: countBlocks(ws) };
 }

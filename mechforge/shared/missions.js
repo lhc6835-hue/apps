@@ -25,10 +25,10 @@ const T = (id, name, parts, colors, prog, desc) => ({ id, name, maker: COURSE, p
 export const MISSIONS = [
   {
     id: 'm1', chapter: 'c1', title: '첫 발사',
-    brief: '허수아비는 정면에서 제자리를 돌기만 해요. "매 틱마다" 아래에 블록을 끼우면 1초에 20번 실행돼요. 쏘는 블록 하나로 시작해 보세요.',
-    goals: ['"매 틱마다" 아래에 "발사"를 끼워요.'],
+    brief: '허수아비는 정면에서 제자리를 돌기만 해요. "계속 반복하기" 아래에 블록을 끼우면 1초에 20번씩 실행돼요. 쏘는 블록 하나로 시작해 보세요.',
+    goals: ['"계속 반복하기" 아래에 "발사"를 끼워요.'],
     hints: ['"무기" 칸 맨 위 블록이 "발사"예요.', '포탑이 적을 향하지 않을 때는 "포탑을 적에게 조준"을 "발사" 위에 넣어요.'],
-    learn: '이벤트 블록 아래 블록은 위에서부터 순서대로 실행돼요. 매 틱마다는 1초에 20번이에요.',
+    learn: '이벤트 블록 아래 블록은 위에서부터 순서대로 실행돼요. "계속 반복하기"는 1초에 20번 되풀이돼요.',
     parts: { chassis: 'std', mobility: 'wheels', cpu: 'basic', sensor: 'camera', weapon: 'gun', module: 'none' },
     target: off('off-dummy'), map: 'plain', seeds: [11, 12],
     allow: BASIC, par: { blocks: 2, sec: 12 },
@@ -76,7 +76,7 @@ export const MISSIONS = [
     id: 'm5', chapter: 'c2', title: '탄 피하기',
     brief: '포탑지기는 움직이지 않고 정확하게 쏴요. 다리가 달린 로봇은 옆걸음을 할 수 있어요. 탄환이 다가오면 먼저 피하세요.',
     goals: ['"우선 처리" 블록으로 탄환이 오면 옆걸음해요.', '포탑지기를 이겨요.'],
-    hints: ['"우선 처리: 탄환이 다가오는가?"는 그 틱의 나머지를 건너뛰어요. 피하면서도 쏘려면 안쪽에 조준과 발사를 같이 넣어요.', '"탄환이 오는 방향"이 0보다 크면 왼쪽, 아니면 오른쪽으로 피해 보세요.'],
+    hints: ['"우선 처리: 탄환이 다가오는가?"는 이번 차례의 나머지 블록을 건너뛰어요. 피하면서도 쏘려면 안쪽에 조준과 발사를 같이 넣어요.', '"탄환이 오는 방향"이 0보다 크면 왼쪽, 아니면 오른쪽으로 피해 보세요.'],
     learn: '우선 처리 블록은 위급한 일을 먼저 처리하는 패턴이에요. 프로그램 맨 위에 두면 다른 블록보다 먼저 검사해요.',
     parts: { chassis: 'light', mobility: 'legs', cpu: 'basic', sensor: 'camera', weapon: 'gun', module: 'none' },
     target: off('off-turret'), map: 'plain', seeds: [51, 52, 53],

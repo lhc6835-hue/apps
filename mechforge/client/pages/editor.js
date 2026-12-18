@@ -67,7 +67,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
   const timeLbl = h('span', { class: 'time' }, '0:00');
   const oppSel = h('select', { class: 'select', onchange: () => { oppId = oppSel.value; run(true); } }, ...opponents.map((o) => h('option', { value: o.id, selected: o.id === oppId }, (o.official ? '' : '[내 로봇] ') + o.name)));
   const mapSel = h('select', { class: 'select', onchange: () => { mapId = mapSel.value; run(true); } }, ...Object.entries(MAPS).map(([k, m]) => h('option', { value: k, selected: k === mapId }, m.name)));
-  const seedBtn = h('button', { class: 'icon-btn', title: '다른 시드로 다시 (같은 시드는 항상 같은 결과)', onclick: () => { seed = Math.floor(Math.random() * 1e6); run(true); } }, icon('shuffle', 16));
+  const seedBtn = h('button', { class: 'icon-btn', title: '다른 경기로 다시 해 보기 (경기 번호가 같으면 결과도 항상 같아요)', onclick: () => { seed = Math.floor(Math.random() * 1e6); run(true); } }, icon('shuffle', 16));
   const runSel = mission ? h('select', { class: 'select', onchange: () => { runIdx = Number(runSel.value); mapId = runs[runIdx].map; seed = runs[runIdx].seed; run(true); } }, ...runs.map((r, i) => h('option', { value: i }, `${i + 1}판 · ${MAPS[r.map].name}`))) : null;
   const tabBodies = { ...(mission ? { mission: h('div', { class: 'tab-body' }) } : {}), watch: h('div', { class: 'tab-body' }), notes: h('div', { class: 'tab-body' }), code: h('div', { class: 'tab-body' }) };
   const tabBtns = {};
@@ -154,8 +154,8 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
     footer.replaceChildren(
       h('span', {}, `블록 ${n}개`),
       h('span', {}, `코드 ${compiled.code.length}줄`),
-      h('span', {}, `틱당 최대 ${PARTS.cpu[robot.parts.cpu].cycles} 사이클`),
-      h('span', { class: 'muted' }, `계산 ${ms.toFixed(1)}ms · 시드 ${seed}`),
+      h('span', { title: '로봇은 1초에 20번 생각해요. 한 번 생각할 때 쓸 수 있는 계산량이에요. 블록이 많으면 모자랄 수 있어요.' }, `계산량 한도 ${PARTS.cpu[robot.parts.cpu].cycles}`),
+      h('span', { class: 'muted', title: `경기 번호가 같으면 결과도 항상 같아요. (미리보기 계산 ${ms.toFixed(1)}ms)` }, `경기 번호 ${seed}`),
       compiled.warnings.length ? h('span', { class: 'warn' }, `경고 ${compiled.warnings.length}`) : h('span', { class: 'ok' }, icon('check', 13), '문제 없음'));
     drawNotes();
     if (curTab === 'code') drawCode();
@@ -244,9 +244,9 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
     const pct = Math.min(100, (tr.used / tr.cap) * 100);
     tabBodies.watch.replaceChildren(...[
       h('div', { class: 'watch-head' },
-        h('span', {}, `${(tick / 20).toFixed(2)}초 · 틱 ${tick}`),
+        h('span', {}, `${(tick / 20).toFixed(2)}초`),
         h('span', { class: 'state-pill' }, tr.state >= 0 ? `상태: ${R.states[tr.state]}` : '상태 없음')),
-      h('div', { class: 'cpu' }, h('span', {}, 'CPU'), h('div', { class: 'bar' + (tr.logs.includes('cpu') ? ' over' : '') }, h('i', { style: { width: pct + '%' } })), h('b', {}, `${tr.used} / ${tr.cap}`)),
+      h('div', { class: 'cpu', title: '이번 차례에 쓴 계산량 / 한도. 한도를 넘으면 남은 블록은 다음 차례로 밀려요.' }, h('span', {}, '계산량'), h('div', { class: 'bar' + (tr.logs.includes('cpu') ? ' over' : '') }, h('i', { style: { width: pct + '%' } })), h('b', {}, `${tr.used} / ${tr.cap}`)),
       vars.length || Object.keys(tr.mem).length ? h('div', { class: 'kv-title' }, '변수와 기억') : null,
       h('div', { class: 'kv' }, ...vars.map(([n, v]) => kv(n, v)), ...Object.entries(tr.mem).map(([k, v]) => kv('기억 ' + k, v))),
       h('div', { class: 'kv-title' }, '센서'),

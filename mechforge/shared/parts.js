@@ -14,9 +14,9 @@ export const PARTS = {
     hover:  { name: '호버', w: 12, speed: 3.6, turn: 5, strafe: true, desc: '옆으로 이동 가능' },
   },
   cpu: {
-    basic: { name: '기본 칩', w: 4,  cycles: 24, desc: '틱당 24 사이클' },
-    fast:  { name: '고속 칩', w: 10, cycles: 48, desc: '틱당 48 사이클' },
-    quad:  { name: '쿼드코어', w: 16, cycles: 80, desc: '틱당 80 사이클' },
+    basic: { name: '기본 칩', w: 4,  cycles: 24, desc: '한 번 생각할 때 계산량 24' },
+    fast:  { name: '고속 칩', w: 10, cycles: 48, desc: '한 번 생각할 때 계산량 48' },
+    quad:  { name: '쿼드코어', w: 16, cycles: 80, desc: '한 번 생각할 때 계산량 80' },
   },
   sensor: {
     camera: { name: '카메라', w: 4, fov: 110, range: 760, desc: '시야 110°, 거리 760' },

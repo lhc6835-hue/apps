@@ -6,6 +6,90 @@ import * as Ko from 'blockly/msg/ko';
 import { SENSORS } from '../shared/compile.js';
 
 Blockly.setLocale(Ko);
+// Blockly's own Korean wording is written for programmers ("랜덤정수(1<= n <=100)",
+// "값을 반환합니다"). Students read these, so say them in plain words.
+Object.assign(Blockly.Msg, {
+  MATH_RANDOM_INT_TITLE: '%1 부터 %2 사이의 아무 수',
+  MATH_RANDOM_INT_TOOLTIP: '두 수 사이에서 아무 수나 하나 뽑아요. 1부터 6이면 주사위처럼 1, 2, 3, 4, 5, 6 중 하나가 나와요. 소수점 없는 수만 나와요.',
+  MATH_ROUND_TOOLTIP: '소수점 아래를 정리해요. 3.5를 반올림하면 4, 올림하면 4, 버림하면 3이에요.',
+  MATH_NUMBER_TOOLTIP: '숫자를 직접 적어요.',
+  MATH_ARITHMETIC_TOOLTIP_ADD: '두 수를 더해요.',
+  MATH_ARITHMETIC_TOOLTIP_MINUS: '앞의 수에서 뒤의 수를 빼요.',
+  MATH_ARITHMETIC_TOOLTIP_MULTIPLY: '두 수를 곱해요.',
+  MATH_ARITHMETIC_TOOLTIP_DIVIDE: '앞의 수를 뒤의 수로 나눠요.',
+  MATH_ARITHMETIC_TOOLTIP_POWER: '앞의 수를 뒤의 수만큼 거듭 곱해요. 2 ^ 3 은 2 × 2 × 2 = 8 이에요.',
+  MATH_SINGLE_TOOLTIP_ABS: '마이너스를 떼고 크기만 남겨요. -30 이면 30 이 돼요.',
+  MATH_SINGLE_TOOLTIP_NEG: '+ 와 - 를 바꿔요. 30 이면 -30 이 돼요.',
+  MATH_SINGLE_TOOLTIP_ROOT: '두 번 곱해서 이 수가 되는 수예요. 9 면 3 이에요.',
+  MATH_CHANGE_TITLE: '%1 에 %2 더하기',
+  MATH_CHANGE_TOOLTIP: '변수 "%1" 에 이 수를 더해요. 빼고 싶으면 -1 처럼 마이너스 수를 넣어요.',
+  LOGIC_BOOLEAN_TOOLTIP: '참 또는 거짓 중 하나를 골라요.',
+  LOGIC_COMPARE_TOOLTIP_EQ: '두 값이 같으면 참이에요.',
+  LOGIC_COMPARE_TOOLTIP_NEQ: '두 값이 다르면 참이에요.',
+  LOGIC_COMPARE_TOOLTIP_LT: '왼쪽 값이 오른쪽보다 작으면 참이에요.',
+  LOGIC_COMPARE_TOOLTIP_LTE: '왼쪽 값이 오른쪽보다 작거나 같으면 참이에요.',
+  LOGIC_COMPARE_TOOLTIP_GT: '왼쪽 값이 오른쪽보다 크면 참이에요.',
+  LOGIC_COMPARE_TOOLTIP_GTE: '왼쪽 값이 오른쪽보다 크거나 같으면 참이에요.',
+  LOGIC_OPERATION_TOOLTIP_AND: '양쪽 조건이 모두 맞아야 참이에요.',
+  LOGIC_OPERATION_TOOLTIP_OR: '둘 중 하나만 맞아도 참이에요.',
+  LOGIC_NEGATE_TITLE: '%1 (이)가 아니다',
+  LOGIC_NEGATE_TOOLTIP: '참은 거짓으로, 거짓은 참으로 뒤집어요.',
+  CONTROLS_IF_MSG_ELSEIF: '아니고 만약',
+  CONTROLS_IF_ELSEIF_TITLE_ELSEIF: '아니고 만약',
+  CONTROLS_IF_TOOLTIP_1: '조건이 맞으면 안쪽 블록을 실행해요.',
+  CONTROLS_IF_TOOLTIP_2: '조건이 맞으면 위쪽 블록을, 아니면 아래쪽 블록을 실행해요.',
+  CONTROLS_IF_TOOLTIP_3: '위에서부터 조건을 하나씩 확인해서, 처음 맞는 칸의 블록만 실행해요.',
+  CONTROLS_IF_TOOLTIP_4: '위에서부터 조건을 하나씩 확인해서, 처음 맞는 칸의 블록만 실행해요. 하나도 안 맞으면 "아니라면" 칸을 실행해요.',
+  CONTROLS_IF_IF_TOOLTIP: '"아니고 만약"이나 "아니라면" 칸을 끌어다 넣거나 빼서 블록 모양을 바꿔요.',
+  CONTROLS_IF_ELSEIF_TOOLTIP: '조건을 하나 더 확인하는 칸을 더해요.',
+  CONTROLS_IF_ELSE_TOOLTIP: '어떤 조건도 맞지 않을 때 실행할 칸을 더해요.',
+  CONTROLS_REPEAT_TITLE: '%1 번 반복하기',
+  CONTROLS_REPEAT_TOOLTIP: '안쪽 블록을 정한 횟수만큼 되풀이해요.',
+  VARIABLES_SET: '%1 에 %2 넣기',
+  VARIABLES_SET_TOOLTIP: '변수(이름 붙인 상자)에 값을 넣어요. 전에 있던 값은 지워져요.',
+  VARIABLES_GET_TOOLTIP: '변수에 들어 있는 값을 꺼내 써요.',
+  VARIABLES_SET_CREATE_GET: '"%1" 꺼내기 블록 만들기',
+  VARIABLES_GET_CREATE_SET: '"%1" 에 넣기 블록 만들기',
+  PROCEDURES_DEFNORETURN_TITLE: '함수 만들기',
+  PROCEDURES_DEFRETURN_TITLE: '함수 만들기',
+  PROCEDURES_DEFRETURN_RETURN: '결과로 돌려줄 값',
+  PROCEDURES_DEFNORETURN_TOOLTIP: '블록 묶음에 이름을 붙여요. 같은 동작을 여러 곳에서 쓸 때 편해요.',
+  PROCEDURES_DEFRETURN_TOOLTIP: '계산을 해서 결과 값을 돌려주는 함수를 만들어요.',
+  PROCEDURES_CALLNORETURN_TOOLTIP: '"%1" 함수를 실행해요.',
+  PROCEDURES_CALLRETURN_TOOLTIP: '"%1" 함수를 실행하고, 그 결과 값을 써요.',
+  PROCEDURES_BEFORE_PARAMS: '받는 값:',
+  PROCEDURES_CALL_BEFORE_PARAMS: '넘겨줄 값:',
+  PROCEDURES_MUTATORCONTAINER_TITLE: '받는 값',
+  PROCEDURES_MUTATORCONTAINER_TOOLTIP: '이 함수가 받을 값을 더하거나 빼요.',
+  PROCEDURES_MUTATORARG_TITLE: '값 이름:',
+  PROCEDURES_MUTATORARG_TOOLTIP: '함수가 받을 값 하나예요.',
+  PROCEDURES_IFRETURN_TOOLTIP: '조건이 맞으면 여기서 함수를 끝내고 값을 돌려줘요.',
+  PROCEDURES_IFRETURN_WARNING: '이 블록은 "함수 만들기" 블록 안에서만 쓸 수 있어요.',
+  PROCEDURES_DEF_DUPLICATE_WARNING: '받는 값 이름이 서로 겹쳐요.',
+  PROCEDURES_DEFNORETURN_COMMENT: '이 함수가 하는 일을 적어 주세요',
+  PROCEDURES_DEFRETURN_COMMENT: '이 함수가 하는 일을 적어 주세요',
+  PROCEDURES_CALL_DISABLED_DEF_WARNING: '"%1" 함수 만들기 블록이 꺼져 있어서 실행할 수 없어요.',
+});
+
+// what each sensor value means, in plain words (shown when hovering the block)
+const SENSOR_HELP = {
+  enemy_dist: '적까지의 거리예요. 경기장 가로 길이가 960 이에요. 적이 안 보이면 9999 가 나와요.',
+  enemy_dir: '적이 내 몸 정면에서 몇 도 옆에 있는지예요. 0 이면 정면, + 면 오른쪽, - 면 왼쪽이에요. 적이 안 보이면 0.',
+  turret_dir: '포탑이 몸 정면에서 몇 도 돌아가 있는지예요. + 면 오른쪽, - 면 왼쪽이에요.',
+  my_hp: '내 체력이에요. 0 이 되면 져요.',
+  enemy_hp: '적의 체력이에요.',
+  wall_dist: '몸이 향한 쪽으로 벽이나 장애물까지의 거리예요.',
+  energy: '모듈(방어막, 부스터)을 쓰는 데 드는 에너지예요. 0~100 이고 시간이 지나면 다시 차요.',
+  heat: '쏠 때마다 올라가는 열이에요. 100 이 되면 과열돼서 35 까지 식을 때까지 못 쏴요.',
+  bullet_dir: '가장 위험한 적 탄환이 어느 쪽에서 오는지예요. + 면 오른쪽, - 면 왼쪽이에요.',
+  hit_dir: '마지막으로 맞은 탄환이 날아온 쪽이에요. + 면 오른쪽, - 면 왼쪽이에요.',
+  time: '전투가 시작되고 몇 초 지났는지예요. 전투는 90초예요.',
+  enemy_visible: '적이 센서 시야 안에 있으면 참이에요.',
+  bullet_coming: '적 탄환이 곧 나에게 맞을 것 같으면 참이에요.',
+  can_fire: '재장전이 끝났고 과열도 아니어서 지금 쏠 수 있으면 참이에요.',
+  overheated: '열이 너무 올라서 잠깐 쏠 수 없는 상태면 참이에요.',
+  module_ready: '모듈이 준비됐고 에너지도 넉넉하면 참이에요.',
+};
 
 export const CAT = {
   event: '#d29a3a', move: '#3f8fd9', weapon: '#d9573f', sensor: '#2aa591', logic: '#7a6be0',
@@ -19,15 +103,15 @@ const bool = (name) => ({ type: 'input_value', name, check: 'Boolean' });
 const defs = [
   // ---- events (hats) ----
   { type: 'mf_on_start', message0: '▶  전투가 시작되면', nextStatement: null, style: 'event_blocks', tooltip: '전투가 시작될 때 한 번 실행해요.' },
-  { type: 'mf_on_tick', message0: '↻  매 틱마다', nextStatement: null, style: 'event_blocks', tooltip: '1초에 20번, 매 틱마다 실행해요. 로봇 두뇌의 중심이에요.' },
-  { type: 'mf_on_hit', message0: '✦  공격을 받으면', nextStatement: null, style: 'event_blocks', tooltip: '탄환에 맞은 다음 틱에 실행해요.' },
+  { type: 'mf_on_tick', message0: '↻  계속 반복하기', nextStatement: null, style: 'event_blocks', tooltip: '전투 내내 1초에 20번씩, 아래 블록을 위에서부터 차례로 실행해요. 로봇 두뇌의 중심이에요.' },
+  { type: 'mf_on_hit', message0: '✦  공격을 받으면', nextStatement: null, style: 'event_blocks', tooltip: '탄환에 맞으면 바로 실행해요.' },
   { type: 'mf_on_wall', message0: '▣  벽에 부딪히면', nextStatement: null, style: 'event_blocks', tooltip: '벽이나 장애물에 막혔을 때 실행해요.' },
   { type: 'mf_on_seen', message0: '◉  적을 발견하면', nextStatement: null, style: 'event_blocks', tooltip: '적이 시야에 새로 들어왔을 때 실행해요.' },
   { type: 'mf_on_timer', message0: '⏱  %1 초마다', args0: [{ type: 'field_number', name: 'SEC', value: 2, min: 0.05, max: 90, precision: 0.05 }], nextStatement: null, style: 'event_blocks', tooltip: '정해 둔 간격마다 실행해요.' },
 
   // ---- movement ----
   { type: 'mf_move', message0: '%1 %2 % 속도로 이동', args0: [{ type: 'field_dropdown', name: 'DIR', options: [['앞으로', 'fwd'], ['뒤로', 'back']] }, num('SPEED')], previousStatement: null, nextStatement: null, style: 'move_blocks', tooltip: '속도는 0~100. 뒤로 갈 때는 70%까지만 나와요.' },
-  { type: 'mf_turn', message0: '몸체를 %1 으로 %2 ° 돌리기', args0: [{ type: 'field_dropdown', name: 'DIR', options: DIR_LR }, num('DEG')], previousStatement: null, nextStatement: null, style: 'move_blocks', tooltip: '이동부의 회전 속도만큼 여러 틱에 걸쳐 돌아요.' },
+  { type: 'mf_turn', message0: '몸체를 %1 으로 %2 ° 돌리기', args0: [{ type: 'field_dropdown', name: 'DIR', options: DIR_LR }, num('DEG')], previousStatement: null, nextStatement: null, style: 'move_blocks', tooltip: '한 번에 휙 돌지 않고 조금씩 돌아요. 도는 빠르기는 이동부마다 달라요.' },
   { type: 'mf_stop', message0: '멈추기', previousStatement: null, nextStatement: null, style: 'move_blocks' },
   { type: 'mf_face_enemy', message0: '적 쪽으로 몸 돌리기', previousStatement: null, nextStatement: null, style: 'move_blocks', tooltip: '적이 안 보이면 마지막으로 본 위치를 향해요(2초까지).' },
   { type: 'mf_strafe', message0: '%1 으로 옆걸음', args0: [{ type: 'field_dropdown', name: 'DIR', options: DIR_LR }], previousStatement: null, nextStatement: null, style: 'move_blocks', tooltip: '다리나 호버 이동부에서만 동작해요.' },
@@ -37,17 +121,17 @@ const defs = [
   { type: 'mf_aim_enemy', message0: '포탑을 적에게 조준', previousStatement: null, nextStatement: null, style: 'weapon_blocks' },
   { type: 'mf_turret_turn', message0: '포탑을 %1 으로 %2 ° 돌리기', args0: [{ type: 'field_dropdown', name: 'DIR', options: DIR_LR }, num('DEG')], previousStatement: null, nextStatement: null, style: 'weapon_blocks' },
   { type: 'mf_turret_center', message0: '포탑을 정면으로', previousStatement: null, nextStatement: null, style: 'weapon_blocks' },
-  { type: 'mf_aim_predict', message0: '적의 %1 초 뒤 위치를 예측 조준', args0: [num('SEC')], previousStatement: null, nextStatement: null, style: 'weapon_blocks', tooltip: '적의 지금 속도로 앞날 위치를 계산해 조준해요. 6사이클.' },
+  { type: 'mf_aim_predict', message0: '적의 %1 초 뒤 위치를 예측 조준', args0: [num('SEC')], previousStatement: null, nextStatement: null, style: 'weapon_blocks', tooltip: '적이 지금처럼 움직인다고 치고, 몇 초 뒤에 있을 자리를 겨눠요. 계산량 6.' },
   { type: 'mf_module', message0: '모듈 작동', previousStatement: null, nextStatement: null, style: 'weapon_blocks', tooltip: '장착한 모듈(방어막, 부스터)을 켜요. 에너지가 필요해요.' },
 
   // ---- logic extras ----
-  { type: 'mf_guard', message0: '우선 처리: %1 이면', args0: [bool('COND')], message1: '%1', args1: [{ type: 'input_statement', name: 'DO' }], message2: '이번 틱은 여기서 끝', previousStatement: null, nextStatement: null, style: 'logic_blocks', tooltip: '조건이 참이면 안쪽만 실행하고 이번 틱 실행을 끝내요. 회피나 위급 상황에 써요.' },
+  { type: 'mf_guard', message0: '우선 처리: %1 이면', args0: [bool('COND')], message1: '%1', args1: [{ type: 'input_statement', name: 'DO' }], message2: '이번 차례는 여기서 끝', previousStatement: null, nextStatement: null, style: 'logic_blocks', tooltip: '조건이 맞으면 안쪽 블록만 실행하고, 이번 차례의 나머지 블록은 건너뛰어요. 피하기처럼 급한 일에 써요.' },
 
   // ---- math ----
   { type: 'math_single', message0: '%1 %2', args0: [{ type: 'field_dropdown', name: 'OP', options: [['절댓값', 'ABS'], ['부호 바꾸기', 'NEG'], ['제곱근', 'ROOT']] }, num('NUM')], output: 'Number', style: 'math_blocks' },
   { type: 'mf_minmax', message0: '%1 ( %2 , %3 )', args0: [{ type: 'field_dropdown', name: 'OP', options: [['작은 값', 'MIN'], ['큰 값', 'MAX']] }, num('A'), num('B')], inputsInline: true, output: 'Number', style: 'math_blocks' },
-  { type: 'mf_angle_diff', message0: '각도 차이 %1 - %2', args0: [num('A'), num('B')], inputsInline: true, output: 'Number', style: 'math_blocks', tooltip: '-180~180 사이로 정리한 두 각도의 차이.' },
-  { type: 'mf_tune', message0: '조정값 %1', args0: [{ type: 'field_number', name: 'NUM', value: 50 }], output: 'Number', style: 'math_blocks', tooltip: '훈련장의 자동 조정이 이 숫자를 바꿔 가며 최적값을 찾아요.' },
+  { type: 'mf_angle_diff', message0: '각도 차이 %1 - %2', args0: [num('A'), num('B')], inputsInline: true, output: 'Number', style: 'math_blocks', tooltip: '두 방향이 몇 도 차이 나는지 알려 줘요. 결과는 -180 부터 180 사이로 나와요.' },
+  { type: 'mf_tune', message0: '실험할 숫자 %1', args0: [{ type: 'field_number', name: 'NUM', value: 50 }], output: 'Number', style: 'math_blocks', tooltip: '그냥 숫자예요. 나중에 바꿔 가며 실험할 값을 이 블록에 두면 찾기 쉬워요.' },
 
   // ---- state ----
   { type: 'mf_state', message0: '상태가 %1 일 때', args0: [{ type: 'field_input', name: 'NAME', text: '탐색' }], message1: '%1', args1: [{ type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, style: 'state_blocks', tooltip: '로봇이 이 상태일 때만 안쪽을 실행해요.' },
@@ -67,7 +151,26 @@ for (const [k, s] of Object.entries(SENSORS)) {
   defs.push({ type: (isBool ? 'mf_b_' : 'mf_s_') + k, message0: s.label, output: isBool ? 'Boolean' : 'Number', style: 'sensor_blocks', tooltip: '' });
 }
 
+// plain explanations for blocks that had none
+const EXTRA_TIPS = {
+  mf_stop: '움직임과 회전을 모두 멈춰요.',
+  mf_aim_enemy: '포탑을 적 쪽으로 돌려요. 적이 안 보이면 마지막으로 본 자리를 겨눠요.',
+  mf_turret_turn: '몸은 그대로 두고 포탑만 돌려요.',
+  mf_turret_center: '포탑을 몸 정면 쪽으로 되돌려요.',
+  mf_minmax: '두 수 중에서 작은 값(또는 큰 값)을 골라요. 값이 너무 커지거나 작아지지 않게 막을 때 써요.',
+  mf_state: '로봇의 지금 상태가 이 이름일 때만 안쪽 블록을 실행해요.',
+  mf_goto: '로봇의 상태를 바꿔요. 다음 차례부터 그 상태의 블록이 실행돼요.',
+  mf_state_is: '로봇의 지금 상태가 이 이름이면 참이에요.',
+  mf_memory_get: '기억해 둔 값을 꺼내요. 저장한 적이 없으면 0 이에요.',
+};
+for (const d of defs) if (!d.tooltip && EXTRA_TIPS[d.type]) d.tooltip = EXTRA_TIPS[d.type];
+const MATH_SINGLE_TIPS = { ABS: 'MATH_SINGLE_TOOLTIP_ABS', NEG: 'MATH_SINGLE_TOOLTIP_NEG', ROOT: 'MATH_SINGLE_TOOLTIP_ROOT' };
+
 Blockly.common.defineBlocksWithJsonArray(defs);
+{
+  const def = Blockly.Blocks.math_single, orig = def.init;
+  def.init = function () { orig.call(this); this.setTooltip(() => Blockly.Msg[MATH_SINGLE_TIPS[this.getFieldValue('OP')]] || ''); };
+}
 
 // live values in tooltips: the editor sets this to look values up at the
 // tick being viewed
@@ -81,11 +184,11 @@ for (const k of Object.keys(SENSORS)) {
       orig.call(this);
       this.setTooltip(() => {
         const s = SENSORS[k];
-        const base = `${s.label}  ·  ${s.cost}사이클`;
+        const base = `${SENSOR_HELP[k] || s.label}\n(계산량 ${s.cost})`;
         if (!live.sensors) return base;
         let v = live.sensors[k];
         if (s.kind === 'bool') v = v ? '참' : '거짓';
-        return `${base}\n${(live.tick / 20).toFixed(2)}초 시점 값: ${v}`;
+        return `${base}\n지금 보고 있는 ${(live.tick / 20).toFixed(2)}초의 값: ${v}`;
       });
     };
   }
