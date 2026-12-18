@@ -5,6 +5,7 @@ import 'blockly/blocks';
 import * as Ko from 'blockly/msg/ko';
 import { SENSORS, BLOCK_NEEDS, NEED_LABEL, MODULE_BLOCKS } from '../shared/compile.js';
 import { features } from '../shared/parts.js';
+import { useInGameDialogs } from './widgets.js';
 
 Blockly.setLocale(Ko);
 // Blockly's own Korean wording uses math notation ("랜덤정수(1<= n <=100)") and stiff
@@ -364,3 +365,5 @@ export function partBlockLabels(slot, id) {
   const added = [...f].filter((x) => !base.has(x) && x !== 'module');
   return Object.entries(BLOCK_NEEDS).filter(([t, need]) => added.includes(need) && t !== 'mf_module').map(([t]) => labelOf(t));
 }
+
+useInGameDialogs(Blockly);

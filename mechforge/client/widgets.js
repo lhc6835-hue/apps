@@ -110,7 +110,7 @@ export function ask(message, { title = '확인', ok = '확인', cancel = '취소
     const okBtn = h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => finish(true) }, ok);
     const m = modal(title, h('div', { class: 'ask' },
       h('p', {}, message),
-      h('div', { class: 'row-btns end' }, h('button', { class: 'btn ghost', onclick: () => finish(false) }, cancel), okBtn)),
+      h('div', { class: 'row-btns end' }, cancel ? h('button', { class: 'btn ghost', onclick: () => finish(false) }, cancel) : null, okBtn)),
     { onClose: () => { if (!done) { done = true; resolve(false); } } });
     m.el.classList.add('ask-wrap');
     okBtn.focus();
@@ -118,10 +118,10 @@ export function ask(message, { title = '확인', ok = '확인', cancel = '취소
 }
 
 // askText('제목', '처음 값', { placeholder, maxlength, ok }) -> Promise<string | null>
-export function askText(title, value = '', { placeholder = '', maxlength = 40, ok = '확인', label } = {}) {
+export function askText(title, value = '', { placeholder = '', maxlength = 40, ok = '확인', label, numeric = false } = {}) {
   return new Promise((resolve) => {
     let done = false;
-    const input = h('input', { class: 'search', value, placeholder, maxlength });
+    const input = h('input', { class: 'search' + (numeric ? ' num' : ''), value, placeholder, maxlength, inputmode: numeric ? 'decimal' : null, enterkeyhint: 'done', autocomplete: 'off' });
     const finish = (v) => { if (done) return; done = true; m.close(); resolve(v); };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(input.value); } });
     const m = modal(title, h('div', { class: 'ask' },
@@ -229,4 +229,16 @@ export function toggle(label, checked = false) {
   el.addEventListener('click', () => { el.classList.toggle('on'); el.setAttribute('aria-checked', String(el.classList.contains('on'))); sfx('click', { vol: 0.5 }); });
   Object.defineProperty(el, 'checked', { get: () => el.classList.contains('on') });
   return el;
+}
+
+// Blockly normally falls back to window.prompt / confirm / alert (on phones
+// every number or text field is edited through prompt). Route them here.
+export function useInGameDialogs(Blockly) {
+  const title = (m) => String(m || '').replace(/[:：]\s*$/, '').trim() || '입력';
+  Blockly.dialog.setPrompt((msg, def, cb) => {
+    const numeric = def !== '' && def != null && !isNaN(Number(def));
+    askText(title(msg), def ?? '', { numeric, maxlength: 200 }).then((v) => cb(v));
+  });
+  Blockly.dialog.setConfirm((msg, cb) => { ask(msg, { title: '확인' }).then(cb); });
+  Blockly.dialog.setAlert((msg, cb) => { ask(msg, { title: '알림', cancel: null }).then(() => cb?.()); });
 }
