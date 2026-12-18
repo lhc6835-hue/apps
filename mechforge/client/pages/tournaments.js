@@ -7,6 +7,7 @@ import { api, ensureSession } from '../api.js';
 import { robotThumbnail } from '../robot3d.js';
 import { MAPS } from '../../shared/parts.js';
 import { checkRules, describeRules } from '../../shared/rules.js';
+import { dropdown } from '../widgets.js';
 
 const STATUS = { open: ['참가 신청 중', 'open'], closed: ['신청 마감 · 경기 준비 중', 'closed'], done: ['종료', 'done'] };
 const date = (t) => new Date(t).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -73,10 +74,10 @@ export async function renderTournament(root, id, cl) {
         h('p', { class: 'muted small' }, '에디터의 하드웨어에서 부품을 바꾸고 새 버전을 올리면 참가할 수 있어요.'));
       return box;
     }
-    const sel = h('select', { class: 'select' }, ...pub.map((r) => {
+    const sel = dropdown({ value: t.mine?.robot, options: pub.map((r) => {
       const why = checkRules(t.rules, r.parts, r.program);
-      return h('option', { value: r.id, selected: t.mine?.robot === r.id, disabled: why.length > 0 }, r.name + (why.length ? ` (규칙 위반: ${why.join(', ')})` : ''));
-    }));
+      return { value: r.id, label: r.name, disabled: why.length > 0, note: why.length ? `규칙 위반: ${why.join(', ')}` : null };
+    }) });
     const act = async (method) => {
       try { await ensureSession(); const d = await api(`/tournament/${t.id}/enter`, { method, body: method === 'POST' ? { robot: sel.value } : undefined }); toast(method === 'POST' ? '참가 신청했어요. 마감 전까지는 언제든 바꿀 수 있어요.' : '참가를 취소했어요.'); draw(d); } catch (e) { toast(e.message, 'bad'); }
     };

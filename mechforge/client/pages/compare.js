@@ -5,6 +5,7 @@ import { h, icon, modal, toast } from '../ui.js';
 import { versions, snapshot, sameAsVersion, renameVersion, deleteVersion, localOfficial, myRobots } from '../store.js';
 import { countBlocks } from '../../shared/compile.js';
 import { MAPS } from '../../shared/parts.js';
+import { ask, askText } from '../widgets.js';
 
 const ROUNDS = [20, 50, 100];
 const pct = (x) => Math.round(x * 100) + '%';
@@ -104,9 +105,9 @@ export function openCompare(robot, { onRestore }) {
           h('b', {}, v.label), cur ? h('span', { class: 'ver-tag' }, '지금과 같음') : null,
           h('span', { class: 'muted small' }, `${when(v.at)} · 블록 ${countBlocks(v.program)}개`)),
         h('div', { class: 'ver-act' },
-          cur ? null : h('button', { class: 'icon-btn', title: '이 버전으로 되돌리기 (지금 블록은 자동 저장돼요)', onclick: (e) => { e.stopPropagation(); if (!confirm(`"${v.label}" 버전으로 되돌릴까요? 지금 블록은 버전 목록에 남아요.`)) return; snapshot(robot); onRestore(v); drawList(); out.replaceChildren(h('p', { class: 'muted small' }, '블록이 바뀌었어요. 다시 비교해 보세요.')); toast('되돌렸어요.'); } }, icon('replay', 15)),
-          h('button', { class: 'icon-btn', title: '이름 바꾸기', onclick: (e) => { e.stopPropagation(); const t = prompt('버전 이름', v.label); if (t && t.trim()) { renameVersion(robot.id, v.id, t.trim().slice(0, 24)); drawList(); } } }, icon('edit', 15)),
-          h('button', { class: 'icon-btn', title: '삭제', onclick: (e) => { e.stopPropagation(); if (!confirm('이 버전을 지울까요?')) return; deleteVersion(robot.id, v.id); drawList(); } }, icon('trash', 15))));
+          cur ? null : h('button', { class: 'icon-btn', title: '이 버전으로 되돌리기 (지금 블록은 자동 저장돼요)', onclick: async (e) => { e.stopPropagation(); if (!(await ask(`"${v.label}" 버전으로 되돌릴까요? 지금 블록은 버전 목록에 남아요.`, { title: '버전 되돌리기', ok: '되돌리기' }))) return; snapshot(robot); onRestore(v); drawList(); out.replaceChildren(h('p', { class: 'muted small' }, '블록이 바뀌었어요. 다시 비교해 보세요.')); toast('되돌렸어요.'); } }, icon('replay', 15)),
+          h('button', { class: 'icon-btn', title: '이름 바꾸기', onclick: async (e) => { e.stopPropagation(); const t = await askText('버전 이름', v.label, { maxlength: 24, ok: '바꾸기' }); if (t && t.trim()) { renameVersion(robot.id, v.id, t.trim().slice(0, 24)); drawList(); } } }, icon('edit', 15)),
+          h('button', { class: 'icon-btn', title: '삭제', onclick: async (e) => { e.stopPropagation(); if (!(await ask(`"${v.label}" 버전을 지울까요?`, { title: '버전 삭제', ok: '지우기', danger: true }))) return; deleteVersion(robot.id, v.id); drawList(); } }, icon('trash', 15))));
     }));
     if (!list.length) listEl.append(h('li', { class: 'muted small' }, '저장된 버전이 없어요.'));
   }

@@ -10,6 +10,7 @@ import { LOOKS, LOOK_CATS, lookItemId } from '../../shared/looks.js';
 import { partBlockLabels } from '../blocks.js';
 import { wallet, applyWallet, onWallet, refreshWallet } from '../wallet.js';
 import { sfx } from '../audio.js';
+import { ask } from '../widgets.js';
 
 // each card shows the part on a plain robot painted in the grade's colour
 const SHOW_MAIN = ['#7d8896', '#4f9e72', '#4f82c4', '#8a66cc', '#c9973a'];
@@ -108,8 +109,9 @@ export async function renderShop(root, cl) {
   async function buy(it) {
     if (busy) return;
     if (wallet.credits != null && wallet.credits < it.price) { toast(`크레딧이 ${it.price - wallet.credits} 모자라요. 랭크전이나 미션으로 모을 수 있어요.`, 'bad'); return; }
-    if (!confirm(`${it.name} (${GRADES[it.grade].name})을(를) ${it.price.toLocaleString()} 크레딧에 살까요?`)) return;
     busy = true;
+    const yes = await ask(`${it.name} (${GRADES[it.grade].name})을(를) ${it.price.toLocaleString()} 크레딧에 살까요? 남은 크레딧은 ${((wallet.credits ?? 0) - it.price).toLocaleString()}이 돼요.`, { title: '구매', ok: `${it.price.toLocaleString()} 크레딧에 사기` });
+    if (!yes) { busy = false; return; }
     try {
       const d = await api('/shop/buy', { method: 'POST', body: { item: it.id, window: data.window } });
       data = d; offset = d.serverNow - Date.now();

@@ -17,6 +17,7 @@ import { tipsFor, statRows } from '../tips.js';
 import { logo } from '../ui.js';
 import { audioToggles } from '../components.js';
 import { sfx, jingle } from '../audio.js';
+import { dropdown, ask, colorPick } from '../widgets.js';
 
 const TAGS = ['돌격형', '회피형', '저격형', '방어형', '상태 머신', '실험작'];
 
@@ -47,7 +48,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
     h('a', { class: 'icon-btn ghost', href: '#/learn', title: '학습 코스로' }, icon('back', 18)),
     h('div', { class: 'mission-title' }, h('span', {}, `${CHAPTERS.find((c) => c.id === mission.chapter).title} · 미션 ${mIdx + 1}`), h('b', {}, mission.title)), saved,
     h('div', { class: 'spacer' }),
-    h('button', { class: 'btn ghost', onclick: () => { if (!confirm('블록을 미션 처음 상태로 되돌릴까요?')) return; robot.program = JSON.parse(JSON.stringify(mission.start)); robot.parts = { ...mission.parts }; Blockly.serialization.workspaces.load(robot.program, ws); refreshToolbox(); persist(); markStale(); } }, icon('replay', 16), '처음 상태로'),
+    h('button', { class: 'btn ghost', onclick: async () => { if (!(await ask('블록을 미션 처음 상태로 되돌릴까요? 지금 짠 블록은 사라져요.', { title: '처음 상태로', ok: '되돌리기', danger: true }))) return; robot.program = JSON.parse(JSON.stringify(mission.start)); robot.parts = { ...mission.parts }; Blockly.serialization.workspaces.load(robot.program, ws); refreshToolbox(); persist(); markStale(); } }, icon('replay', 16), '처음 상태로'),
     mission.hardware ? h('button', { class: 'btn', onclick: () => openHardware() }, icon('wrench', 16), '하드웨어') : null,
     audioToggles(),
     h('button', { class: 'btn primary', onclick: () => { if (stale) run({ play: true }); showJudge(true); } }, icon('check', 16), '채점하기'))
@@ -73,10 +74,10 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
   const resizer = h('div', { class: 'side-resizer', title: '끌어서 미리보기 크기 조절 · 두 번 누르면 기본 크기' });
   const slider = h('input', { type: 'range', class: 'timeline', min: 0, max: 1, step: 0.1, value: 0 });
   const timeLbl = h('span', { class: 'time' }, '0:00');
-  const oppSel = h('select', { class: 'select', onchange: () => { oppId = oppSel.value; markStale('상대를 바꿨어요'); } }, ...opponents.map((o) => h('option', { value: o.id, selected: o.id === oppId }, (o.official ? '' : '[내 로봇] ') + o.name)));
-  const mapSel = h('select', { class: 'select', onchange: () => { mapId = mapSel.value; markStale('맵을 바꿨어요'); } }, ...Object.entries(MAPS).map(([k, m]) => h('option', { value: k, selected: k === mapId }, m.name)));
+  const oppSel = dropdown({ value: oppId, onchange: (v) => { oppId = v; markStale('상대를 바꿨어요'); }, options: opponents.map((o) => ({ value: o.id, label: o.name, group: o.official ? '공식 로봇' : '내 로봇' })) });
+  const mapSel = dropdown({ value: mapId, onchange: (v) => { mapId = v; markStale('맵을 바꿨어요'); }, options: Object.entries(MAPS).map(([k, m]) => ({ value: k, label: m.name })) });
   const seedBtn = h('button', { class: 'icon-btn', title: '다른 시드로 다시 (시드가 같으면 결과도 항상 같아요)', onclick: () => { seed = Math.floor(Math.random() * 1e6); run({ play: true }); } }, icon('shuffle', 16));
-  const runSel = mission ? h('select', { class: 'select', onchange: () => { runIdx = Number(runSel.value); mapId = runs[runIdx].map; seed = runs[runIdx].seed; markStale('경기를 바꿨어요'); } }, ...runs.map((r, i) => h('option', { value: i }, `${i + 1}판 · ${MAPS[r.map].name}`))) : null;
+  const runSel = mission ? dropdown({ value: 0, onchange: (v) => { runIdx = Number(v); mapId = runs[runIdx].map; seed = runs[runIdx].seed; markStale('경기를 바꿨어요'); }, options: runs.map((r, i) => ({ value: i, label: `${i + 1}판 · ${MAPS[r.map].name}` })) }) : null;
   const tabBodies = { ...(mission ? { mission: h('div', { class: 'tab-body' }) } : {}), watch: h('div', { class: 'tab-body' }), notes: h('div', { class: 'tab-body' }), code: h('div', { class: 'tab-body' }) };
   const tabBtns = {};
   let curTab = mission ? 'mission' : 'watch';
@@ -407,8 +408,8 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
       return opts;
     };
     const colorRow = h('div', { class: 'colors' },
-      ...['main', 'sub', 'glow'].map((k) => h('label', {}, { main: '주 색', sub: '보조 색', glow: '발광' }[k], h('input', { type: 'color', value: draft.colors[k], oninput: (e) => { draft.colors[k] = e.target.value; stage.setRobot(draft.parts, draft.colors); } }))),
-      h('div', { class: 'swatches' }, ...PALETTES.map((p) => h('button', { class: 'swatch', style: { background: `linear-gradient(135deg, ${p.main} 60%, ${p.glow} 60%)` }, onclick: () => { Object.assign(draft.colors, p); stage.setRobot(draft.parts, draft.colors); colorRow.querySelectorAll('input').forEach((el, i) => (el.value = draft.colors[['main', 'sub', 'glow'][i]])); } }))));
+      ...['main', 'sub', 'glow'].map((k) => h('div', { class: 'color-field' }, h('span', {}, { main: '주 색', sub: '보조 색', glow: '발광' }[k]), colorPick(draft.colors[k], (v) => { draft.colors[k] = v; stage.setRobot(draft.parts, draft.colors); }))),
+      h('div', { class: 'swatches' }, ...PALETTES.map((p) => h('button', { class: 'swatch', style: { background: `linear-gradient(135deg, ${p.main} 60%, ${p.glow} 60%)` }, onclick: () => { Object.assign(draft.colors, p); stage.setRobot(draft.parts, draft.colors); colorRow.querySelectorAll('.cp').forEach((el, i) => (el.value = draft.colors[['main', 'sub', 'glow'][i]])); } }))));
     const apply = () => {
       if (weightOf(draft.parts) > PARTS.chassis[draft.parts.chassis].cap) { toast('무게 한도를 넘었어요. 부품을 가볍게 바꿔 주세요.', 'bad'); return; }
       for (const cat of Object.keys(LOOKS)) if (draft.colors[cat] && !ownsItem(lookItemId(cat, draft.colors[cat]))) delete draft.colors[cat];
@@ -445,7 +446,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
           catch (err) { toast(err.message, 'bad'); btn.disabled = false; btn.textContent = was ? '새 버전 올리기' : '올리기'; }
         } }, robot.published ? '새 버전 올리기' : '올리기'),
         robot.published ? h('button', { class: 'btn ghost', onclick: async () => {
-          if (!confirm('공개를 취소하면 레이팅과 전적이 사라져요. 계속할까요?')) return;
+          if (!(await ask('공개를 취소하면 레이팅과 전적이 사라져요. 계속할까요?', { title: '공개 취소', ok: '공개 취소', cancel: '그대로 두기', danger: true }))) return;
           try { await unpublishRobot(robot); m.close(); toast('공개를 취소했어요.'); pubBtn.lastChild.textContent = '갤러리에 올리기'; } catch (err) { toast(err.message, 'bad'); }
         } }, '공개 취소') : null),
       robot.published ? h('p', { class: 'muted small' }, '에디터에서 고친 내용은 "새 버전 올리기"를 눌러야 갤러리와 랭크전에 반영돼요. 레이팅은 그대로 이어져요.') : null));

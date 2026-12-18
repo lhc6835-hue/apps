@@ -8,6 +8,7 @@ import { countBlocks } from '../../shared/compile.js';
 import { robotCard, topbar, ratingChip } from '../components.js';
 import { lessons } from '../store.js';
 import { MISSIONS } from '../../shared/missions.js';
+import { ask } from '../widgets.js';
 
 function learnCta() {
   const done = lessons();
@@ -120,13 +121,13 @@ function myItem(r, srv, refresh) {
       h('a', { class: 'icon-btn', href: '#/robot/' + r.id, title: '상세·랭크전' }, icon('trophy', 16)),
       h('button', { class: 'icon-btn', title: r.published ? (hasUnpublished(r) ? '고친 내용 올리기' : '공개 취소') : '갤러리에 올리기', onclick: async () => {
         try {
-          if (r.published && !hasUnpublished(r)) { if (!confirm('갤러리에서 내릴까요? 레이팅과 전적도 사라져요.')) return; await unpublishRobot(r); toast('공개를 취소했어요.'); }
+          if (r.published && !hasUnpublished(r)) { if (!(await ask('갤러리에서 내릴까요? 레이팅과 전적도 사라져요.', { title: '갤러리에서 내리기', ok: '내리기', danger: true }))) return; await unpublishRobot(r); toast('공개를 취소했어요.'); }
           else { await publishRobot(r); toast('갤러리에 올렸어요.'); }
           refresh();
         } catch (e) { toast(e.message, 'bad'); }
       } }, icon('upload', 16)),
       h('button', { class: 'icon-btn danger', title: '삭제', onclick: async () => {
-        if (!confirm(`"${r.name}"을(를) 삭제할까요?${r.published ? ' 갤러리에서도 내려가요.' : ''}`)) return;
+        if (!(await ask(`"${r.name}"을(를) 삭제할까요?${r.published ? ' 갤러리에서도 내려가요.' : ''}`, { title: '로봇 삭제', ok: '삭제', danger: true }))) return;
         try { if (r.published) await unpublishRobot(r); } catch { /* ignore */ }
         deleteRobot(r.id); refresh();
       } }, icon('trash', 16))));

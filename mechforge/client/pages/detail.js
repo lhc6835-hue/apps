@@ -8,6 +8,7 @@ import { countBlocks } from '../../shared/compile.js';
 import { toMechScript } from '../../shared/mechscript.js';
 import { topbar, badgeEl, ratingChip } from '../components.js';
 import { Blockly, theme } from '../blocks.js';
+import { dropdown } from '../widgets.js';
 
 const VIS = { battle: '대전만 공개', blocks: '블록 공개', remix: '리믹스 허용' };
 const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 60 ? '방금' : s < 3600 ? `${Math.floor(s / 60)}분 전` : s < 86400 ? `${Math.floor(s / 3600)}시간 전` : `${Math.floor(s / 86400)}일 전`; };
@@ -24,8 +25,8 @@ export async function renderDetail(root, id, cleanup) {
   const stageBox = h('div', { class: 'stage-box', style: { '--glow': r.colors?.main } }, canvas);
   const mine = myRobots();
   const pool = [...mine.filter((m) => m.id !== r.id).map((m) => ({ id: m.id, label: m.name })), ...localOfficial().filter((g) => g.id !== r.id && g.id !== 'off-dummy').sort((a, b) => b.rating - a.rating).map((g) => ({ id: g.id, label: `[빌려 쓰기] ${g.name}` }))];
-  const pick = h('select', { class: 'select' }, ...pool.map((p) => h('option', { value: p.id }, p.label)));
-  const mapSel = h('select', { class: 'select' }, h('option', { value: 'random' }, '무작위 맵'), ...Object.entries(MAPS).map(([k, m]) => h('option', { value: k }, m.name)));
+  const pick = dropdown({ options: pool.map((p) => ({ value: p.id, label: p.label.replace('[빌려 쓰기] ', ''), group: p.label.startsWith('[빌려 쓰기]') ? '공식 로봇 빌려 쓰기' : '내 로봇' })) });
+  const mapSel = dropdown({ options: [{ value: 'random', label: '무작위 맵' }, ...Object.entries(MAPS).map(([k, m]) => ({ value: k, label: m.name }))] });
   const recs = records().filter((x) => x.b === r.id);
   const wins = recs.filter((x) => x.result === 'win').length, losses = recs.filter((x) => x.result === 'lose').length;
   const weight = weightOf(r.parts), cap = PARTS.chassis[r.parts.chassis].cap;

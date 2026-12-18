@@ -63,6 +63,8 @@ export function program(fn) {
     set: (name, v) => blk('variables_set', { fields: { VAR: { id: varId(name) } }, inputs: { VALUE: val(v) } }),
     change: (name, v) => blk('math_change', { fields: { VAR: { id: varId(name) } }, inputs: { DELTA: val(v) } }),
     get: (name) => blk('variables_get', { fields: { VAR: { id: varId(name) } } }),
+    def: (name, ...body) => { const b = blk('procedures_defnoreturn', { fields: { NAME: name } }); const s = stack(body); if (s) b.inputs = { STACK: s }; return b; },
+    call: (name) => blk('procedures_callnoreturn', { extraState: { name } }),
     remember: (key, v) => blk('mf_memory_set', { fields: { KEY: key }, inputs: { VALUE: val(v) } }),
     recall: (key) => blk('mf_memory_get', { fields: { KEY: key } }),
   };
