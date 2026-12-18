@@ -101,7 +101,7 @@ export function newRobot(templateId) {
 export function remix(src) {
   return saveRobot({
     id: newId(), name: (src.name + ' 리믹스').slice(0, 24), maker: profile().nick, mine: true,
-    parts: { ...src.parts }, colors: { ...src.colors }, program: JSON.parse(JSON.stringify(src.program)),
+    parts: { ...src.parts }, colors: { main: src.colors?.main, sub: src.colors?.sub, glow: src.colors?.glow }, program: JSON.parse(JSON.stringify(src.program)),
     desc: '', tags: [...(src.tags || [])].slice(0, 4), visibility: 'remix', published: false, createdAt: Date.now(),
     remixOf: { id: src.id, name: src.name, maker: src.maker },
   });

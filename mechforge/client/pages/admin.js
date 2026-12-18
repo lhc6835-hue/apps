@@ -35,6 +35,7 @@ export async function renderAdmin(root, query, cl) {
       tile('플레이어', stats.users), tile('공개 로봇', stats.robots), tile('만든 사람', stats.makers), tile('전체 경기', stats.matches), tile('오늘 경기', stats.today),
       ...Object.entries(BADGES).map(([k, b]) => h('div', { class: 'tile', style: { '--c': b.color } }, h('b', {}, String(stats.badges?.[k] || 0)), h('span', {}, b.label)))),
     tourPanel(cl),
+    shopPanel(),
     h('h2', { class: 'admin-sub' }, '로봇 살펴보기'),
     h('div', { class: 'admin-tools' }, sortsEl, search),
     list));
@@ -68,6 +69,7 @@ export async function renderAdmin(root, query, cl) {
         })),
         h('div', { class: 'ar-actions' },
           h('button', { class: 'btn small', onclick: () => inspect(r) }, icon('code', 14), '살펴보기'),
+          r.official ? null : h('button', { class: 'btn small ghost', title: '이 로봇을 만든 사람에게 크레딧 주기', onclick: () => grantCredits(r) }, icon('coin', 14), '크레딧'),
           h('button', { class: 'btn small ' + (r.hidden ? '' : 'ghost'), onclick: () => edit({ hidden: !r.hidden }) }, r.hidden ? '다시 보이기' : '숨기기')));
     };
     const edit = async (body) => {
@@ -78,6 +80,37 @@ export async function renderAdmin(root, query, cl) {
   }
 
   load();
+}
+
+// shop tools: reroll the shared stock now
+function shopPanel() {
+  return h('section', { class: 'tour-admin' },
+    h('div', { class: 'ta-head' }, h('h2', { class: 'admin-sub' }, '상점 · 크레딧'),
+      h('div', { class: 'row-btns' },
+        h('a', { class: 'btn small ghost', href: '#/shop' }, icon('shop', 14), '상점 보기'),
+        h('button', { class: 'btn small', onclick: async (e) => {
+          if (!confirm('지금 재고를 버리고 새로 뽑을까요? 이번 12시간 동안 이미 산 사람은 같은 물건을 다시 살 수 없어요.')) return;
+          const b = e.currentTarget; b.disabled = true;
+          try { const d = await api('/admin/shop/reroll', { method: 'POST', body: {}, admin: true }); toast(`새 재고 ${d.stock.length}칸을 뽑았어요.`, 'good'); } catch (err) { toast(err.message, 'bad'); }
+          b.disabled = false;
+        } }, '재고 다시 뽑기'))),
+    h('p', { class: 'muted small' }, '크레딧은 아래 로봇 목록의 "크레딧" 버튼으로 그 로봇을 만든 사람에게 줄 수 있어요. 음수를 적으면 회수해요.'));
+}
+
+function grantCredits(r) {
+  const amount = h('input', { class: 'search', type: 'number', value: '500', step: '50' });
+  const reason = h('input', { class: 'search', maxlength: 40, value: '운영자 지급', placeholder: '이유 (받는 사람에게 보여요)' });
+  const m = modal(`${r.maker}에게 크레딧 주기`, h('div', { class: 'publish' },
+    h('p', { class: 'muted small' }, `"${r.name}"을(를) 만든 사람에게 줘요.`),
+    h('label', { class: 'field' }, '크레딧', amount),
+    h('label', { class: 'field' }, '이유', reason),
+    h('div', { class: 'row-btns' }, h('button', { class: 'btn primary', onclick: async () => {
+      try {
+        const d = await api('/admin/credits', { method: 'POST', body: { robot: r.id, amount: Number(amount.value), reason: reason.value.trim() }, admin: true });
+        m.close(); toast(`${d.reward.total > 0 ? '+' : ''}${d.reward.total} 크레딧을 줬어요. (지금 ${d.reward.credits.toLocaleString()})`, 'good');
+      } catch (e) { toast(e.message, 'bad'); }
+    } }, '주기'))));
+  amount.focus();
 }
 
 async function inspect(meta) {

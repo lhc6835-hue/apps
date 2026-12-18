@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { toon, glowMat, solid, prism, regular, shade } from './gfx.js';
 import { PARTS, GRADES } from '../shared/parts.js';
+import { skinMaterial, bakeSkin, addHead, addBack, emitTrail, TRAIL_STEP, tickLooks } from './look3d.js';
+import { Particles } from './fx3d.js';
 
 export const DEFAULT_COLORS = { main: '#3fc7a2', sub: '#24303f', glow: '#b6fff0' };
 
@@ -12,7 +14,7 @@ const grade = (slot, id) => PARTS[slot]?.[id]?.grade || 0;
 
 export function buildRobot(parts, colors = DEFAULT_COLORS) {
   const C = { ...DEFAULT_COLORS, ...colors };
-  const main = toon(C.main), mainDark = toon(shade(C.main, 0.72)), sub = toon(C.sub), metal = toon('#59606b'), dark = toon('#1b1f27');
+  const main = skinMaterial(C.main, C.skin, C) || toon(C.main), mainDark = skinMaterial(C.main, C.skin, C, true) || toon(shade(C.main, 0.72)), sub = toon(C.sub), metal = toon('#59606b'), dark = toon('#1b1f27');
   const glow = glowMat(C.glow, 2.2);
 
   const root = new THREE.Group();
@@ -310,6 +312,12 @@ export function buildRobot(parts, colors = DEFAULT_COLORS) {
     turret.add(lens); anim.lights.push(lens);
   }
 
+  // ---- cosmetics -------------------------------------------------------------
+  const looks = [];
+  if (C.head) looks.push(...addHead(turret, C.head, C, { x: sensor === 'radar' ? -0.4 : -0.22, y: tTop }));
+  if (C.back) looks.push(...addBack(body, C.back, C, { x: ch === 'heavy' ? -0.86 : -0.76, y: hullTop }));
+  if (C.skin) bakeSkin(root);
+
   // shield bubble (shown while the module is active)
   const bubble = makeShieldBubble();
   bubble.position.y = hullTop * 0.6;
@@ -350,6 +358,8 @@ export function buildRobot(parts, colors = DEFAULT_COLORS) {
       if (anim.drone) anim.drone.position.y = robot.hullTop + (active === 'repair' ? 0.75 + Math.sin(t * 5) * 0.08 : 0.32);
       if (anim.orb) anim.orb.scale.setScalar(1 + Math.sin(t * 7) * 0.15);
       for (const c of anim.charge) c.scale.setScalar(1 + charge * 0.6 + (charge > 0.98 ? Math.sin(t * 30) * 0.12 : 0));
+      for (const f of looks) f(t, speed, dt);
+      if (C.skin) tickLooks(performance.now() / 1000);
       setCloak(cloak);
       const hk = Math.min(1, heat / 100);
       for (const m of anim.heatParts) {
@@ -418,20 +428,49 @@ export class RobotStage {
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.005; this.scene.add(ring);
     if (!transparent) this.scene.background = new THREE.Color(0x141a26);
     this.autoRotate = autoRotate; this.yaw = 0.35; this.robot = null; this.running = false;
+    this.trail = null; this.trailAcc = 0; this.trailT = 0;
+  }
+  // a trail preview: the robot "drives" forward, so puffs slide away behind it
+  setTrail(id) {
+    if (!id) { if (this.trail) { this.scene.remove(this.trail.add.points, this.trail.smoke.points); this.trail = null; } return; }
+    if (!this.trail) {
+      this.trail = { add: new Particles(500, true), smoke: new Particles(300, false) };
+      this.scene.add(this.trail.add.points, this.trail.smoke.points);
+      this.updateTrailScale();
+    }
+    this.trail.add.clear(); this.trail.smoke.clear();
+    this.trail.id = id; this.trailAcc = 0;
+  }
+  updateTrailScale() {
+    if (!this.trail) return;
+    const h = this.renderer.domElement.height;
+    const k = h / 2 / Math.tan((this.camera.fov * Math.PI) / 360);
+    this.trail.add.uniforms.uScale.value = this.trail.smoke.uniforms.uScale.value = k;
+  }
+  stepTrail(dt) {
+    const T = this.trail, v = 2.6;
+    const fx = Math.cos(this.yaw), fz = -Math.sin(this.yaw);
+    for (const P of [T.add, T.smoke]) for (let i = 0; i < P.n; i++) { P.x[i] -= fx * v * dt; P.z[i] -= fz * v * dt; }
+    this.trailT += dt; this.trailAcc += v * dt;
+    const step = TRAIL_STEP[T.id] || 0.4;
+    while (this.trailAcc > step) { this.trailAcc -= step; emitTrail(T, T.id, new THREE.Vector3(-fx * 0.9, 0, -fz * 0.9), 1, this.robot.colors, this.trailT); }
+    T.add.update(dt); T.smoke.update(dt);
   }
   setRobot(parts, colors) {
     if (this.robot) this.scene.remove(this.robot.root);
     this.robot = buildRobot(parts, colors);
     this.robot.root.rotation.y = this.yaw;
     this.scene.add(this.robot.root);
+    this.setTrail(colors?.trail);
     this.render(0);
   }
-  resize(w, h) { this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
+  resize(w, h) { this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.updateTrailScale(); }
   render(dt) {
     if (this.robot) {
       if (this.autoRotate) this.yaw += dt * 0.5;
       this.robot.root.rotation.y = this.yaw;
-      this.robot.animate(dt, {});
+      this.robot.animate(dt, { speed: this.trail ? 0.04 : 0 });
+      if (this.trail && dt > 0) this.stepTrail(dt);
     }
     this.renderer.render(this.scene, this.camera);
   }
@@ -448,16 +487,17 @@ export class RobotStage {
 // One offscreen renderer makes every gallery thumbnail.
 let thumbStage = null;
 const thumbCache = new Map();
-export function robotThumbnail(parts, colors, size = 320) {
-  const key = JSON.stringify([parts, colors, size]);
+export function robotThumbnail(parts, colors, size = 320, yaw = 0.35) {
+  const key = JSON.stringify([parts, colors, size, yaw]);
   if (thumbCache.has(key)) return thumbCache.get(key);
   if (!thumbStage) {
     const c = document.createElement('canvas');
     thumbStage = new RobotStage(c, { autoRotate: false, transparent: true });
   }
   thumbStage.resize(size, size);
-  thumbStage.yaw = 0.35;
+  thumbStage.yaw = yaw;
   thumbStage.setRobot(parts, colors);
+  if (colors?.trail) for (let i = 0; i < 50; i++) thumbStage.render(1 / 30);
   const url = thumbStage.renderer.domElement.toDataURL('image/png');
   thumbCache.set(key, url);
   return url;

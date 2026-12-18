@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs && wrangler dev --port 8788 --ip 127.0.0.1",
-    "test": "node tests/sim.test.mjs && node tests/missions.test.mjs && node tests/parts.test.mjs"
+    "test": "node tests/sim.test.mjs && node tests/missions.test.mjs && node tests/parts.test.mjs && node tests/looks.test.mjs"
   },
   "dependencies": {
     "blockly": "^11.2.2",

@@ -10,6 +10,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { MAPS, ARENA_W, ARENA_H, PARTS } from '../shared/parts.js';
 const wkind = (id) => PARTS.weapon[id]?.kind || id;
 import { buildRobot } from './robot3d.js';
+import { emitTrail, TRAIL_STEP } from './look3d.js';
 import { Effects } from './fx3d.js';
 import { toon, glowMat, solid } from './gfx.js';
 
@@ -264,6 +265,15 @@ export class Arena3D {
           const mp = new THREE.Vector3(); R.model.muzzle.getWorldPosition(mp);
           const off = new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 1.2, (Math.random() - 0.5) * 2);
           this.fx.add.emit({ pos: mp.clone().add(off), count: 1, speed: [off.length() * 3, off.length() * 3.4], dir: off.clone().negate(), spread: 0, life: [0.28, 0.32], size: [0.12, 0.18], grow: 0.4, color0: '#ffd0d6', color1: '#ff5f6d', bright: 2.5 + a[15] * 2, drag: 0 });
+        }
+        // cosmetic trail, dropped every few steps of travel (hidden while cloaked)
+        const tr = R.model.colors.trail;
+        if (tr && !a[12]) {
+          R.trailAcc = (R.trailAcc || 0) + Math.abs(speed);
+          const step = (TRAIL_STEP[tr] || 0.4) * ROBOT_SCALE;
+          let guard = 0;
+          while (R.trailAcc > step && guard++ < 4) { R.trailAcc -= step; emitTrail(this.fx, tr, R.holder.position, ROBOT_SCALE, R.model.colors, this.t / 20); }
+          if (R.trailAcc > step) R.trailAcc = 0;
         }
         // thruster dash trail
         if (a[16]) this.fx.add.emit({ pos: at(0.6), jitter: 0.8, count: 2, speed: [0.5, 1], life: [0.2, 0.35], size: [0.5, 0.8], grow: 0.3, color0: '#bfeaff', color1: '#3f8fff', bright: 2, alpha: 0.6 });

@@ -11,7 +11,8 @@ import { simulate } from '../../shared/sim.js';
 import { compileProgram, SENSORS, countBlocks } from '../../shared/compile.js';
 import { toMechScript } from '../../shared/mechscript.js';
 import { PARTS, SLOT_NAMES, MAPS, weightOf, GRADES, isStarter, features } from '../../shared/parts.js';
-import { ownsPart, refreshWallet } from '../wallet.js';
+import { ownsPart, ownsItem, refreshWallet } from '../wallet.js';
+import { LOOKS, LOOK_CATS, lookItemId } from '../../shared/looks.js';
 import { tipsFor, statRows } from '../tips.js';
 import { logo } from '../ui.js';
 import { audioToggles } from '../components.js';
@@ -291,12 +292,36 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
     stage.resize(360, 300);
     const weightBar = h('div', { class: 'weight' });
     const slots = h('div', { class: 'hw-slots' });
+    let tab = 'parts';
+    const tabBtns = h('div', { class: 'hw-tabs' }, ...[['parts', '부품'], ['looks', '꾸미기']].map(([k, label]) => h('button', { class: 'hw-tab' + (tab === k ? ' on' : ''), 'data-k': k, onclick: () => { tab = k; tabBtns.querySelectorAll('.hw-tab').forEach((b) => b.classList.toggle('on', b.dataset.k === k)); draw(); } }, label)));
+    const restage = () => stage.setRobot(draft.parts, draft.colors);
     const draw = () => {
       const w = weightOf(draft.parts), cap = PARTS.chassis[draft.parts.chassis].cap;
       weightBar.replaceChildren(h('span', {}, '무게'), h('div', { class: 'bar' + (w > cap ? ' over' : '') }, h('i', { style: { width: Math.min(100, (w / cap) * 100) + '%' } })), h('b', {}, `${w} / ${cap}`));
+      if (tab === 'looks') {
+        slots.replaceChildren(h('p', { class: 'muted small' }, '꾸미기는 모습만 바꿔요. 전투 능력에는 영향이 없어요.'), ...Object.keys(LOOKS).map((cat) => h('div', { class: 'hw-slot' },
+          h('h4', {}, LOOK_CATS[cat]),
+          h('div', { class: 'hw-opts looks' }, ...lookOptions(cat)))));
+        return;
+      }
       slots.replaceChildren(...Object.keys(SLOT_NAMES).map((slot) => h('div', { class: 'hw-slot' },
         h('h4', {}, SLOT_NAMES[slot]),
         h('div', { class: 'hw-opts' }, ...partOptions(slot)))));
+    };
+    // cosmetics: "none" plus what the player owns; the rest are listed locked
+    const lookOptions = (cat) => {
+      const all = Object.entries(LOOKS[cat]);
+      const own = all.filter(([id]) => ownsItem(lookItemId(cat, id)));
+      const pick = (id) => { if (id) draft.colors[cat] = id; else delete draft.colors[cat]; restage(); draw(); };
+      const opts = [h('button', { class: 'hw-opt look' + (!draft.colors[cat] ? ' on' : ''), onclick: () => pick(null) }, h('b', {}, '없음'))];
+      for (const [id, l] of own) opts.push(h('button', { class: 'hw-opt look graded' + (draft.colors[cat] === id ? ' on' : ''), style: { '--g': GRADES[l.grade].color }, title: l.desc, onclick: () => pick(id) }, h('b', {}, h('i', { class: 'gdot' }), l.name), h('span', {}, l.desc)));
+      const locked = all.filter(([id]) => !ownsItem(lookItemId(cat, id)));
+      if (locked.length) {
+        opts.push(h('details', { class: 'hw-locked' }, h('summary', {}, icon('lock', 12), own.length ? `상점 ${LOOK_CATS[cat]} ${locked.length}개 더` : `상점에서 살 수 있는 ${LOOK_CATS[cat]} ${locked.length}개`),
+          ...locked.map(([id, l]) => h('div', { class: 'hw-lock-row', style: { '--g': GRADES[l.grade].color }, title: l.desc }, h('i', { class: 'gdot' }), h('b', {}, l.name), h('span', { class: 'muted small' }, GRADES[l.grade].name))),
+          h('a', { class: 'hw-shop-link', href: '#/shop' }, '상점에서 보기 →')));
+      }
+      return opts;
     };
     // owned parts first; the rest are shown locked (missions use starter parts only)
     const partOptions = (slot) => {
@@ -324,11 +349,12 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
       h('div', { class: 'swatches' }, ...PALETTES.map((p) => h('button', { class: 'swatch', style: { background: `linear-gradient(135deg, ${p.main} 60%, ${p.glow} 60%)` }, onclick: () => { Object.assign(draft.colors, p); stage.setRobot(draft.parts, draft.colors); colorRow.querySelectorAll('input').forEach((el, i) => (el.value = draft.colors[['main', 'sub', 'glow'][i]])); } }))));
     const apply = () => {
       if (weightOf(draft.parts) > PARTS.chassis[draft.parts.chassis].cap) { toast('무게 한도를 넘었어요. 부품을 가볍게 바꿔 주세요.', 'bad'); return; }
+      for (const cat of Object.keys(LOOKS)) if (draft.colors[cat] && !ownsItem(lookItemId(cat, draft.colors[cat]))) delete draft.colors[cat];
       robot.parts = draft.parts; robot.colors = draft.colors; refreshToolbox(); persist(); m.close(); run(true); toast('하드웨어를 바꿨어요.');
     };
     const m = modal('하드웨어', h('div', { class: 'hw' },
       h('div', { class: 'hw-left' }, canvas, weightBar, colorRow, h('p', { class: 'muted small' }, '부품마다 쓸 수 있는 블록과 능력이 달라요. 무게 한도 안에서 골라 주세요.'), h('button', { class: 'btn primary big', onclick: apply }, '적용')),
-      slots), { wide: true, onClose: () => stage.dispose() });
+      h('div', { class: 'hw-right' }, tabBtns, slots)), { wide: true, onClose: () => stage.dispose() });
     stage.setRobot(draft.parts, draft.colors); stage.start();
     draw();
     if (!mission) refreshWallet().then(() => { if (slots.isConnected) draw(); });

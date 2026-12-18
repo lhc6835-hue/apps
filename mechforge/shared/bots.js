@@ -15,7 +15,7 @@ export const OFFICIAL_ROBOTS = [
     id: 'off-rusher', name: '직진이', maker: OFFICIAL, level: 2, rating: 1000,
     desc: '보이면 달려들어 쏘고, 안 보이면 벽을 피해 돌아다닌다.', tags: ['돌격형'],
     parts: { chassis: 'std', mobility: 'wheels', cpu: 'basic', sensor: 'camera', weapon: 'gun', module: 'none' },
-    colors: { main: '#e0643c', sub: '#5a2a1e', glow: '#ffb35c' },
+    colors: { main: '#e0643c', sub: '#5a2a1e', glow: '#ffb35c', head: 'spike', trail: 'dust' },
     program: program(({ ev, iff, b, s, cmp, face, aim, fwd, fire, turn, tturn }) => [
       ev('tick',
         iff(b('enemy_visible'),
@@ -52,7 +52,7 @@ export const OFFICIAL_ROBOTS = [
     id: 'off-sniper', name: '외눈 저격수', maker: OFFICIAL, level: 3, rating: 1160,
     desc: '멀리서 움직임을 예측해 레일건을 쏜다. 가까이 오면 물러난다.', tags: ['저격형'],
     parts: { chassis: 'std', mobility: 'hover', cpu: 'fast', sensor: 'scope', weapon: 'rail', module: 'none' },
-    colors: { main: '#5b6fd6', sub: '#1d2452', glow: '#c9d3ff' },
+    colors: { main: '#5b6fd6', sub: '#1d2452', glow: '#c9d3ff', skin: 'carbon', back: 'fins' },
     program: program(({ ev, iff, b, s, cmp, math, abs, predict, fire, back, stop, tturn, turn, face, fwd }) => [
       ev('tick',
         iff(b('enemy_visible'),
@@ -66,7 +66,7 @@ export const OFFICIAL_ROBOTS = [
     id: 'off-hunter', name: '사냥꾼 MK-II', maker: OFFICIAL, level: 4, rating: 1480,
     desc: '탐색, 추격, 후퇴 세 가지 상태를 오가며 방어막을 아껴 쓴다.', tags: ['상태 머신', '돌격형'],
     parts: { chassis: 'std', mobility: 'treads', cpu: 'fast', sensor: 'camera', weapon: 'gun', module: 'shield' },
-    colors: { main: '#d6b13f', sub: '#3d3416', glow: '#fff1a8' },
+    colors: { main: '#d6b13f', sub: '#3d3416', glow: '#fff1a8', skin: 'hex', head: 'crest', back: 'cape' },
     program: program(({ ev, iff, guard, state, go, b, s, cmp, and, not, face, aim, fire, fwd, back, turn, tturn, module, set, change, get, say }) => [
       ev('start', say('사냥 개시')),
       ev('tick',
@@ -85,7 +85,7 @@ export const OFFICIAL_ROBOTS = [
     id: 'off-pyro', name: '불꽃 돌격대', maker: OFFICIAL, level: 3, rating: 1300, shop: true,
     desc: '추진기로 순간 대시해 붙은 다음 화염방사기를 뿜는다. 탄환이 오면 옆으로 대시한다.', tags: ['돌격형'],
     parts: { chassis: 'std', mobility: 'thruster', cpu: 'basic', sensor: 'camera', weapon: 'flame', module: 'none' },
-    colors: { main: '#e2553a', sub: '#3a1d17', glow: '#ffc26b' },
+    colors: { main: '#e2553a', sub: '#3a1d17', glow: '#ffc26b', skin: 'lava', head: 'flame', trail: 'spark' },
     program: program(({ ev, iff, guard, b, s, cmp, face, aim, fire, fwd, turn, tturn, dash }) => [
       ev('tick',
         guard(and2(b('bullet_coming'), b('dash_ready')), iff(cmp('>', s('bullet_dir'), 0), dash('l'), dash('r'))),
@@ -98,7 +98,7 @@ export const OFFICIAL_ROBOTS = [
     id: 'off-lancer', name: '충전 창기병', maker: OFFICIAL, level: 3, rating: 1350, shop: true,
     desc: '레이저를 끝까지 충전한 뒤 한 방에 쏜다. 충전 중에 탄이 오면 옆걸음으로 피한다.', tags: ['저격형'],
     parts: { chassis: 'std', mobility: 'legs', cpu: 'fast', sensor: 'camera', weapon: 'laser', module: 'none' },
-    colors: { main: '#8a66cc', sub: '#271d3d', glow: '#ff9fb2' },
+    colors: { main: '#8a66cc', sub: '#271d3d', glow: '#ff9fb2', skin: 'circuit', back: 'ewings', trail: 'neon' },
     program: program(({ ev, iff, guard, b, s, cmp, face, aim, fire, back, fwd, turn, tturn, strafe, charge }) => [
       ev('tick',
         guard(b('bullet_coming'), iff(cmp('>', s('bullet_dir'), 0), strafe('left'), strafe('right')), aim(), charge()),
@@ -112,7 +112,7 @@ export const OFFICIAL_ROBOTS = [
     id: 'off-artillery', name: '벙커 포병', maker: OFFICIAL, level: 3, rating: 1250, shop: true,
     desc: '레이더로 벽 너머의 적을 찾아 박격포를 떨어뜨린다. 거리를 재서 포격 거리를 맞춘다.', tags: ['방어형'],
     parts: { chassis: 'heavy', mobility: 'treads', cpu: 'basic', sensor: 'radar', weapon: 'mortar', module: 'none' },
-    colors: { main: '#6f8a5a', sub: '#25301e', glow: '#d8ffb0' },
+    colors: { main: '#6f8a5a', sub: '#25301e', glow: '#d8ffb0', skin: 'camo', back: 'banner' },
     program: program(({ ev, iff, b, s, cmp, face, aim, fire, back, fwd, turn, tturn, mrange }) => [
       ev('tick',
         iff(b('enemy_visible'),

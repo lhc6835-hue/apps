@@ -9,6 +9,7 @@ import { OFFICIAL_ROBOTS } from '../shared/bots.js';
 import { update as glicko, PLACEMENT_GAMES } from '../shared/rating.js';
 import { findMission, missionRuns, judge } from '../shared/missions.js';
 import { checkRules } from '../shared/rules.js';
+import { cleanLooks } from '../shared/looks.js';
 import { ITEMS, itemOf, rollStock, windowOf, windowEnds, dayKey, partsOwned, REWARDS } from '../shared/shop.js';
 
 export const BADGES = ['staff', 'week', 'creative', 'clean', 'teach', 'champion'];
@@ -239,6 +240,7 @@ export class Hub extends DurableObject {
     if (compiled.blockCount > 600) bad('블록은 600개까지 올릴 수 있어요.');
     const colors = {};
     for (const k of ['main', 'sub', 'glow']) colors[k] = /^#[0-9a-f]{6}$/i.test(r.colors?.[k] || '') ? r.colors[k] : '#888888';
+    Object.assign(colors, cleanLooks(r.colors));
     return {
       id: r.id, name, desc: String(r.desc || '').trim().slice(0, 140), tags: (Array.isArray(r.tags) ? r.tags : []).filter((t) => TAGS.includes(t)).slice(0, 4),
       parts: r.parts, colors, program: r.program, visibility: VIS.includes(r.visibility) ? r.visibility : 'blocks', blocks: compiled.blockCount,
@@ -251,6 +253,9 @@ export class Hub extends DurableObject {
     const r = this.validate(ctx.body);
     const missing = partsOwned(r.parts, this.ownedSet(u.id));
     if (missing.length) bad(`아직 갖고 있지 않은 부품이 있어요: ${missing.join(', ')}`, 403);
+    // cosmetics the player does not own are simply left off
+    const owned = this.ownedSet(u.id);
+    r.colors = { main: r.colors.main, sub: r.colors.sub, glow: r.colors.glow, ...cleanLooks(r.colors, owned) };
     const ex = this.one('SELECT owner, version FROM robots WHERE id = ?', r.id);
     if (ex && ex.owner !== u.id) bad('다른 사람의 로봇이에요.', 403);
     if (!ex && this.one('SELECT COUNT(*) AS n FROM robots WHERE owner = ?', u.id).n >= 30) bad('한 사람이 올릴 수 있는 로봇은 30개까지예요.');
@@ -614,6 +619,8 @@ export class Hub extends DurableObject {
     if (!this.one('SELECT id FROM users WHERE id = ?', uid)) bad('사용자를 찾을 수 없어요.', 404);
     const n = Math.round(Number(b.amount) || 0);
     if (!n || Math.abs(n) > 100000) bad('지급할 크레딧은 1~100000 사이로 적어 주세요.');
+    const have = this.wallet(uid).credits;
+    if (n < 0 && have + n < 0) bad(`이 사람은 ${have} 크레딧만 갖고 있어요.`);
     return { reward: this.give(uid, [[String(b.reason || '운영자 지급').slice(0, 40), n]]) };
   }
   adminReroll() {
