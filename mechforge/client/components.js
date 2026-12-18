@@ -1,4 +1,5 @@
 // Shared pieces: top bar with account menu, robot cards, badges.
+import { canFullscreen, isFull, toggleFull, onFullChange } from './fullscreen.js';
 import { h, icon, logo, modal, toast } from './ui.js';
 import { profile, setNick, tierOf, BADGES } from './store.js';
 import { auth, useAccountCode, ensureSession } from './api.js';
@@ -60,7 +61,13 @@ export function audioToggles() {
     sync(); const off = onAudioChange(() => { if (!b.isConnected) return off(); sync(); });
     return b;
   };
-  return h('div', { class: 'snd' }, mk('music', 'music', '음악'), mk('sfx', 'speaker', '효과음'));
+  let fs = null;
+  if (canFullscreen) {
+    fs = h('button', { class: 'snd-btn fs-btn', onclick: (e) => { e.stopPropagation(); toggleFull(); } });
+    const sync = (on) => { fs.replaceChildren(icon(on ? 'shrink' : 'expand', 16)); fs.title = on ? '전체화면 끝내기' : '전체화면'; fs.setAttribute('aria-label', fs.title); };
+    sync(isFull()); const off = onFullChange((on) => { if (!fs.isConnected) return off(); sync(on); });
+  }
+  return h('div', { class: 'snd' }, mk('music', 'music', '음악'), mk('sfx', 'speaker', '효과음'), fs);
 }
 
 function accountMenu() {

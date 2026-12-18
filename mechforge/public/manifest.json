@@ -1,0 +1,10 @@
+{
+  "name": "MECHFORGE",
+  "short_name": "MECHFORGE",
+  "description": "로봇의 두뇌를 블록 코딩으로 만들고 3D로 대결하는 코딩 플랫폼",
+  "start_url": "/",
+  "display": "fullscreen",
+  "background_color": "#0b0f17",
+  "theme_color": "#0f141e",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
