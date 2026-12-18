@@ -1,7 +1,7 @@
 // Block editor with a live 3D preview: every change re-runs the battle, and
 // the blocks that ran at the viewed tick light up.
 import { h, icon, modal, toast, fmtTime } from '../ui.js';
-import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot, lesson, saveLesson, recordLesson } from '../store.js';
+import { getMine, saveRobot, localOfficial, myRobots, PALETTES, publishRobot, unpublishRobot, lesson, saveLesson, recordLesson, pushLesson } from '../store.js';
 import { MISSIONS, CHAPTERS, missionRuns, judge } from '../../shared/missions.js';
 import { Blockly, toolboxFor, theme, registerVariableCategory, live } from '../blocks.js';
 import { Arena3D, SIDE_COLORS } from '../arena3d.js';
@@ -31,6 +31,7 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
   let mapId = mission ? runs[0].map : MAPS[query.get('map')] ? query.get('map') : 'plain';
   let seed = mission ? runs[0].seed : Number(query.get('seed')) || 7;
   let result = null, compiled = null, lastTick = -1, lit = new Set();
+  let pushTimer = null, pushedSig = '';
   let verdictJ = null, wasClear = !!(mission && lesson(mission.id).cleared), hintsShown = 0, celebrated = false;
 
   // ---- header ----
@@ -77,8 +78,17 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
   const blocklyBox = h('div', { class: 'blockly-box' });
   const footer = h('div', { class: 'ws-footer' });
 
-  root.replaceChildren(h('div', { class: 'editor' },
-    header,
+  // phones show either the blocks or the battle preview, switched from a bar at the bottom
+  const mBtns = {};
+  const editorEl = h('div', { class: 'editor m-blocks' });
+  const setView = (v) => {
+    editorEl.classList.toggle('m-blocks', v === 'blocks'); editorEl.classList.toggle('m-side', v === 'side');
+    for (const k in mBtns) mBtns[k].classList.toggle('on', k === v);
+    if (v === 'blocks') requestAnimationFrame(() => ws && Blockly.svgResize(ws));
+  };
+  mBtns.blocks = h('button', { class: 'tab on', onclick: () => setView('blocks') }, icon('code', 16), '블록');
+  mBtns.side = h('button', { class: 'tab', onclick: () => setView('side') }, icon('swords', 16), mission ? '미리보기 · 미션' : '미리보기 · 관찰');
+  editorEl.append(header,
     h('div', { class: 'editor-main' },
       h('div', { class: 'ws-col' }, blocklyBox, footer),
       h('aside', { class: 'side-panel' },
@@ -88,7 +98,9 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
         mission ? h('div', { class: 'match-row' }, h('span', { class: 'vs' }, '상대 ', h('b', {}, mission.target.name)), h('label', {}, '경기', runSel))
           : h('div', { class: 'match-row' }, h('label', {}, '상대', oppSel), h('label', {}, '맵', mapSel), seedBtn),
         h('div', { class: 'tabs small' }, ...Object.values(tabBtns)),
-        ...Object.values(tabBodies)))));
+        ...Object.values(tabBodies))));
+  editorEl.append(h('div', { class: 'm-switch tabs' }, mBtns.blocks, mBtns.side));
+  root.replaceChildren(editorEl);
   setTab(curTab);
 
   // ---- blockly ----
@@ -153,7 +165,12 @@ export function renderEditor(root, id, query, cleanup, { mission } = {}) {
       verdictJ = judge(mission, robot.program, all, n);
       drawMission();
       if (verdictJ.clear && !restartView && !celebrated && !wasClear) { celebrated = true; setTimeout(() => showJudge(false), 700); }
-      if (verdictJ.clear) { recordLesson(mission.id, verdictJ); wasClear = true; }
+      if (verdictJ.clear) {
+        recordLesson(mission.id, verdictJ); wasClear = true;
+        // the account copy: sent a moment after the last change, only when the result changed
+        const sig = `${verdictJ.stars}|${verdictJ.blocks}|${verdictJ.sec}`;
+        if (sig !== pushedSig) { clearTimeout(pushTimer); pushTimer = setTimeout(() => { pushedSig = sig; pushLesson(mission.id, robot.program, robot.parts).catch(() => { pushedSig = ''; }); }, 1500); }
+      }
     }
   }
 

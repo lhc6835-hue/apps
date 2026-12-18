@@ -1,7 +1,7 @@
 // Learning course: chapters of missions. A mission opens when the one before it is cleared.
 import { h, icon, toast } from '../ui.js';
 import { topbar } from '../components.js';
-import { lessons } from '../store.js';
+import { lessons, pullLessons } from '../store.js';
 import { MISSIONS, CHAPTERS, findMission } from '../../shared/missions.js';
 import { robotThumbnail } from '../robot3d.js';
 import { renderEditor } from './editor.js';
@@ -17,6 +17,7 @@ export function renderLearn(root, id, query, cleanup) {
     if (!unlocked(i, done)) { toast('앞 미션을 먼저 끝내 주세요.'); location.hash = '#/learn'; return; }
     return renderEditor(root, null, query, cleanup, { mission: m });
   }
+  pullLessons().then((changed) => { if (changed && !cleanup.dead && location.hash.replace(/^#/, '') === '/learn') renderLearn(root, null, query, cleanup); }).catch(() => {});
   const cleared = MISSIONS.filter((m) => done[m.id]?.cleared).length;
   const stars = MISSIONS.reduce((a, m) => a + (done[m.id]?.stars || 0), 0);
   const nextIdx = MISSIONS.findIndex((m, i) => unlocked(i, done) && !done[m.id]?.cleared);
@@ -48,5 +49,5 @@ export function renderLearn(root, id, query, cleanup) {
             h('span', {}, '상대 ', h('b', {}, m.target.name)),
             open ? h('span', { class: 'mc-go' }, st.cleared ? '다시 하기' : '도전', icon('play', 12)) : h('span', { class: 'mc-lock' }, '잠김')));
       })))),
-    h('p', { class: 'muted small learn-foot' }, '진행 상황은 이 브라우저에 저장돼요.')));
+    h('p', { class: 'muted small learn-foot' }, '진행 상황은 내 계정에 저장돼서 다른 기기에서도 이어 할 수 있어요.')));
 }

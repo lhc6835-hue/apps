@@ -5,6 +5,7 @@ import { api, auth, matchCache } from '../api.js';
 import { robotThumbnail } from '../robot3d.js';
 import { topbar, ratingChip } from '../components.js';
 import { PARTS, MAPS } from '../../shared/parts.js';
+import { describeRules } from '../../shared/rules.js';
 import { simulate } from '../../shared/sim.js';
 import { showBlocks } from './detail.js';
 
@@ -33,6 +34,8 @@ export async function renderAdmin(root, query, cl) {
     h('div', { class: 'tiles' },
       tile('플레이어', stats.users), tile('공개 로봇', stats.robots), tile('만든 사람', stats.makers), tile('전체 경기', stats.matches), tile('오늘 경기', stats.today),
       ...Object.entries(BADGES).map(([k, b]) => h('div', { class: 'tile', style: { '--c': b.color } }, h('b', {}, String(stats.badges?.[k] || 0)), h('span', {}, b.label)))),
+    tourPanel(cl),
+    h('h2', { class: 'admin-sub' }, '로봇 살펴보기'),
     h('div', { class: 'admin-tools' }, sortsEl, search),
     list));
 
@@ -112,4 +115,62 @@ function gate(root) {
     h('p', { class: 'muted' }, '운영자만 쓸 수 있어요. 배포할 때 정한 개발자 키를 넣어 주세요.'),
     h('div', { class: 'row' }, key, h('button', { class: 'btn primary', onclick: go }, '들어가기'))));
   setTimeout(() => key.focus(), 50);
+}
+
+// ---- tournaments ----
+const TS = { open: '신청 중', closed: '마감', done: '종료' };
+function tourPanel(cl) {
+  const box = h('section', { class: 'tour-admin' });
+  const load = async () => {
+    let d;
+    try { d = await api('/tournaments'); } catch (e) { box.replaceChildren(h('p', { class: 'net-note' }, e.message)); return; }
+    if (cl.dead) return;
+    box.replaceChildren(
+      h('div', { class: 'ta-head' }, h('h2', { class: 'admin-sub' }, '대회 관리'), h('button', { class: 'btn primary small', onclick: () => createForm(load) }, icon('plus', 14), '새 대회')),
+      d.tournaments.length ? h('div', { class: 'ta-list' }, ...d.tournaments.map((t) => h('div', { class: 'ta-row' },
+        h('div', {}, h('a', { href: '#/tournament/' + t.id }, h('b', {}, t.title)), h('div', { class: 'muted small' }, `${TS[t.status]} · 참가 ${t.entries} · ${describeRules(t.rules).join(', ')}`)),
+        h('div', { class: 'row-btns' },
+          t.status === 'open' ? h('button', { class: 'btn small', onclick: () => act(t, { status: 'closed' }) }, '신청 마감') : null,
+          t.status === 'closed' ? h('button', { class: 'btn small ghost', onclick: () => act(t, { status: 'open' }) }, '다시 열기') : null,
+          t.status !== 'done' ? h('button', { class: 'btn small primary', onclick: () => run(t) }, icon('play', 12), '경기 진행') : null,
+          h('button', { class: 'btn small ghost', onclick: () => { if (confirm(`"${t.title}" 대회를 지울까요? 경기 기록도 사라져요.`)) act(t, { status: 'delete' }); } }, icon('trash', 14)))))) : h('p', { class: 'muted small' }, '아직 만든 대회가 없어요.'));
+  };
+  const act = async (t, body) => { try { await api('/admin/tournament/' + t.id, { method: 'POST', body, admin: true }); toast('반영했어요.'); load(); } catch (e) { toast(e.message, 'bad'); } };
+  const run = async (t) => {
+    if (!confirm(`"${t.title}" 경기를 진행할까요? 참가 ${t.entries}개 로봇이 서로 두 판씩 붙어요. 끝나면 되돌릴 수 없어요.`)) return;
+    try { toast('경기를 계산하는 중…'); await api('/admin/tournament/' + t.id + '/run', { method: 'POST', admin: true }); toast('대회가 끝났어요. 우승 로봇에 뱃지를 줬어요.'); location.hash = '#/tournament/' + t.id; } catch (e) { toast(e.message, 'bad'); }
+  };
+  load();
+  return box;
+}
+
+function createForm(done) {
+  const title = h('input', { class: 'search', maxlength: 40, placeholder: '예: 기본 칩 리그 1회' });
+  const desc = h('textarea', { class: 'textarea', rows: 2, maxlength: 300, placeholder: '대회 소개 (선택)' });
+  const maxBlocks = h('input', { class: 'search', type: 'number', min: 0, max: 600, placeholder: '없음' });
+  const deadline = h('input', { class: 'search', type: 'datetime-local' });
+  const pick = (slot) => {
+    const set = new Set();
+    return { set, el: h('div', { class: 'chips' }, ...Object.entries(PARTS[slot]).map(([k, p]) => { const b = h('button', { class: 'chip', onclick: () => { set.has(k) ? set.delete(k) : set.add(k); b.classList.toggle('on'); } }, p.name); return b; })) };
+  };
+  const P = { weapon: pick('weapon'), cpu: pick('cpu'), chassis: pick('chassis'), mobility: pick('mobility') };
+  const noModule = h('input', { type: 'checkbox' });
+  const m = modal('새 대회', h('div', { class: 'publish' },
+    h('label', { class: 'field' }, '이름', title),
+    h('label', { class: 'field' }, '소개', desc),
+    h('label', { class: 'field' }, '신청 마감 (선택)', deadline),
+    h('label', { class: 'field' }, '최대 블록 수 (선택)', maxBlocks),
+    h('div', { class: 'field' }, '허용 무기 (안 고르면 전부)', P.weapon.el),
+    h('div', { class: 'field' }, '허용 프로세서', P.cpu.el),
+    h('div', { class: 'field' }, '허용 섀시', P.chassis.el),
+    h('div', { class: 'field' }, '허용 이동부', P.mobility.el),
+    h('label', { class: 'check' }, noModule, ' 모듈 금지'),
+    h('div', { class: 'row-btns' }, h('button', { class: 'btn primary', onclick: async () => {
+      const rules = { maxBlocks: Number(maxBlocks.value) || 0, noModule: noModule.checked };
+      for (const k in P) if (P[k].set.size) rules[k] = [...P[k].set];
+      try {
+        await api('/admin/tournaments', { method: 'POST', admin: true, body: { title: title.value, desc: desc.value, rules, deadline: deadline.value ? new Date(deadline.value).getTime() : null } });
+        m.close(); toast('대회를 열었어요.'); done();
+      } catch (e) { toast(e.message, 'bad'); }
+    } }, '대회 열기'))), { wide: false });
 }

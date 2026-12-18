@@ -107,6 +107,7 @@ export const BADGES = {
   creative: { label: '기발한 설계', color: '#b88bff', ink: '#1a0f2e' },
   clean: { label: '깔끔한 코드', color: '#5fc8ff', ink: '#06202e' },
   teach: { label: '배울 만한 로봇', color: '#3fe0b5', ink: '#08241c' },
+  champion: { label: '대회 우승', color: '#ff5fa2', ink: '#2a0716' },
 };
 
 // ---- learning course progress (this browser) ----
@@ -119,4 +120,21 @@ export function recordLesson(id, j) {
   const cur = lesson(id);
   const better = !cur.stars || j.stars > cur.stars || (j.stars === cur.stars && (j.blocks < (cur.blocks ?? 1e9) || j.sec < (cur.sec ?? 1e9)));
   return saveLesson(id, { cleared: true, clearedAt: cur.clearedAt || Date.now(), ...(better ? { stars: j.stars, blocks: j.blocks, sec: j.sec } : {}) });
+}
+
+// lesson records also live on the account (the server re-judges them), so another device can continue
+export async function pullLessons() {
+  if (!auth.token) return false;
+  const d = await api('/me/lessons');
+  const all = lessons(); let changed = false;
+  for (const [id, r] of Object.entries(d.lessons)) {
+    const cur = all[id] || {};
+    if (!cur.cleared || r.stars > (cur.stars || 0)) { all[id] = { ...cur, cleared: true, stars: r.stars, blocks: r.blocks, sec: r.sec }; changed = true; }
+  }
+  if (changed) write(LEARN, all);
+  return changed;
+}
+export async function pushLesson(id, program, parts) {
+  await ensureSession();
+  return api('/me/lessons', { method: 'POST', body: { mission: id, program, parts } });
 }

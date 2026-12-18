@@ -63,11 +63,11 @@ export async function renderMatch(root, id, cleanup) {
     t0.name !== t1.name ? h('span', { class: 'tier-up', style: { color: t1.color } }, delta > 0 ? `${t1.name} 티어 승급!` : `${t1.name} 티어로 내려갔어요`) : null) : null;
   const mine = mySide >= 0 ? robots[mySide] : null;
   viewer(root, cleanup, {
-    result, robots, map: m.map, mySide, ranked: m.kind === 'ranked', test: m.kind === 'test', header: rating,
-    exit: d.exit || (mine ? '#/robot/' + encodeURIComponent(mine.id) : '#/ranking'),
+    result, robots, map: m.map, mySide, ranked: m.kind === 'ranked', test: m.kind === 'test', tour: m.kind === 'tour', header: rating,
+    exit: d.exit || (m.tour ? '#/tournament/' + m.tour : mine ? '#/robot/' + encodeURIComponent(mine.id) : '#/ranking'),
     actions: [
       mine ? h('a', { class: 'btn primary', href: '#/edit/' + encodeURIComponent(mine.id) + (robots[1 - mySide].official ? '?vs=' + encodeURIComponent(robots[1 - mySide].id) + '&map=' + m.map + '&seed=' + m.seed : '') }, icon('edit', 16), '에디터에서 고치기') : null,
-      mine && mySide === 0 ? h('button', { class: 'btn', onclick: async (e) => {
+      mine && mySide === 0 && m.kind === 'ranked' ? h('button', { class: 'btn', onclick: async (e) => {
         e.currentTarget.disabled = true;
         try { const n = await api('/ranked', { method: 'POST', body: { robot: mine.id } }); matchCache.set(n.match.id, n); location.hash = '#/match/' + n.match.id; } catch (err) { toast(err.message, 'bad'); e.currentTarget.disabled = false; }
       } }, icon('trophy', 16), '랭크전 한 판 더') : null,
@@ -75,7 +75,7 @@ export async function renderMatch(root, id, cleanup) {
   });
 }
 
-function viewer(root, cleanup, { result, robots: [A, B], map, mySide, ranked, test, header, actions, exit }) {
+function viewer(root, cleanup, { result, robots: [A, B], map, mySide, ranked, test, tour, header, actions, exit }) {
   const stageEl = h('div', { class: 'battle-stage' });
   const tagLayer = h('div', { class: 'tag-layer' });
   const side = (r, i) => {
@@ -112,7 +112,7 @@ function viewer(root, cleanup, { result, robots: [A, B], map, mySide, ranked, te
     stageEl, tagLayer,
     h('div', { class: 'hud-top' },
       h('a', { class: 'icon-btn ghost', href: exit, title: '나가기' }, icon('back', 18)),
-      S[0].el, h('div', { class: 'center' }, clock, h('span', { class: 'map-name' }, (ranked ? '랭크전 · ' : test ? '테스트 대전 · ' : '') + MAPS[map].name)), S[1].el),
+      S[0].el, h('div', { class: 'center' }, clock, h('span', { class: 'map-name' }, (ranked ? '랭크전 · ' : test ? '테스트 대전 · ' : tour ? '대회 · ' : '') + MAPS[map].name)), S[1].el),
     h('div', { class: 'hud-bottom' },
       playBtn,
       h('div', { class: 'tl-wrap' }, marks, slider),

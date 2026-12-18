@@ -105,11 +105,14 @@ export class Arena3D {
 
   // move the camera along its view direction until the whole arena fits
   fitCamera() {
-    const dir = new THREE.Vector3(0, 46, 37).normalize(), look = this.home.look;
+    // on a tall screen (a phone held upright) look along the arena's long side so it fills the height
+    const tall = this.camera.aspect < 0.9;
+    const dir = (tall ? new THREE.Vector3(37, 52, 0) : new THREE.Vector3(0, 46, 37)).normalize(), look = this.home.look;
+    if (tall) look.set(0, 0, 0); else look.set(0, 0, 1.6);
     const pts = [];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, 1.2]) pts.push(new THREE.Vector3(sx * (AW / 2 + 0.9), y, sz * (AH / 2 + 0.9)));
     const cam = this.camera, [mx, my] = this.margin;
-    let lo = 15, hi = 260;
+    let lo = 15, hi = 400;
     for (let i = 0; i < 24; i++) {
       const d = (lo + hi) / 2;
       cam.position.copy(look).addScaledVector(dir, d); cam.lookAt(look); cam.updateMatrixWorld();
@@ -117,6 +120,8 @@ export class Arena3D {
       if (ok) hi = d; else lo = d;
     }
     this.home.pos.copy(look).addScaledVector(dir, hi);
+    this.scene.fog.near = Math.max(60, hi + 8); this.scene.fog.far = Math.max(120, hi * 2.2);
+    cam.far = Math.max(300, hi * 3); cam.updateProjectionMatrix();
     cam.position.copy(this.home.pos); cam.lookAt(look);
     if (this.controls) { this.controls.target.copy(look); this.controls.maxDistance = hi * 1.6; }
   }

@@ -7,8 +7,10 @@ import { compileProgram, countBlocks } from '../shared/compile.js';
 import { validParts, MAPS } from '../shared/parts.js';
 import { OFFICIAL_ROBOTS } from '../shared/bots.js';
 import { update as glicko, PLACEMENT_GAMES } from '../shared/rating.js';
+import { findMission, missionRuns, judge } from '../shared/missions.js';
+import { checkRules } from '../shared/rules.js';
 
-export const BADGES = ['staff', 'week', 'creative', 'clean', 'teach'];
+export const BADGES = ['staff', 'week', 'creative', 'clean', 'teach', 'champion'];
 const START_RATING = 1200;
 const OFFICIAL_RATING = { 'off-dummy': 800, 'off-rusher': 1000, 'off-sniper': 1160, 'off-turret': 1250, 'off-dodger': 1410, 'off-hunter': 1480 };
 const OFFICIAL_BADGES = { 'off-hunter': ['staff'], 'off-sniper': ['staff'] };
@@ -51,7 +53,12 @@ export class Hub extends DurableObject {
       CREATE INDEX IF NOT EXISTS matches_a ON matches(a, created);
       CREATE INDEX IF NOT EXISTS matches_b ON matches(b, created);
       CREATE TABLE IF NOT EXISTS likes (user TEXT, robot TEXT, PRIMARY KEY (user, robot));
+      CREATE TABLE IF NOT EXISTS lessons (user TEXT, mission TEXT, stars INTEGER, blocks INTEGER, sec REAL, program TEXT, parts TEXT, updated INTEGER, PRIMARY KEY (user, mission));
+      CREATE TABLE IF NOT EXISTS tournaments (id TEXT PRIMARY KEY, title TEXT, descr TEXT, rules TEXT, status TEXT, created INTEGER, deadline INTEGER, ran INTEGER, standings TEXT);
+      CREATE TABLE IF NOT EXISTS entries (tour TEXT, owner TEXT, robot TEXT, version TEXT, name TEXT, maker TEXT, parts TEXT, colors TEXT, created INTEGER, PRIMARY KEY (tour, owner));
     `);
+    try { this.sql.exec('ALTER TABLE matches ADD COLUMN tour TEXT'); } catch { /* already there */ }
+    this.sql.exec('CREATE INDEX IF NOT EXISTS matches_tour ON matches(tour)');
   }
 
   async seedOfficial() {
@@ -116,10 +123,21 @@ export class Hub extends DurableObject {
     if (m === 'POST' && (r = p.match(/^\/robot\/([\w-]+)\/like$/))) return this.like(r[1], ctx);
     if (m === 'POST' && (r = p.match(/^\/robot\/([\w-]+)\/play$/))) { this.sql.exec('UPDATE robots SET plays = plays + 1 WHERE id = ?', r[1]); return { ok: true }; }
     if (m === 'GET' && (r = p.match(/^\/match\/([\w-]+)$/))) return this.match(r[1], ctx);
+    if (m === 'GET' && p === '/me/lessons') return this.myLessons(ctx);
+    if (m === 'POST' && p === '/me/lessons') return this.submitLesson(ctx);
+    if (m === 'GET' && p === '/tournaments') return this.tournaments(ctx);
+    if ((r = p.match(/^\/tournament\/([\w-]+)$/)) && m === 'GET') return this.tournament(r[1], ctx);
+    if ((r = p.match(/^\/tournament\/([\w-]+)\/enter$/))) {
+      if (m === 'POST') return this.enter(r[1], ctx);
+      if (m === 'DELETE') return this.withdraw(r[1], ctx);
+    }
     if (p.startsWith('/admin/')) {
       if (!ctx.admin) bad('개발자 키가 맞지 않아요.', 403);
       if (m === 'GET' && p === '/admin/stats') return this.adminStats();
       if (m === 'GET' && p === '/admin/robots') return this.adminRobots(ctx);
+      if (m === 'POST' && p === '/admin/tournaments') return this.createTournament(ctx);
+      if ((r = p.match(/^\/admin\/tournament\/([\w-]+)$/)) && m === 'POST') return this.editTournament(r[1], ctx);
+      if ((r = p.match(/^\/admin\/tournament\/([\w-]+)\/run$/)) && m === 'POST') return this.runTournament(r[1], ctx);
       if ((r = p.match(/^\/admin\/robot\/([\w-]+)$/))) {
         if (m === 'GET') return this.robot(r[1], ctx);
         if (m === 'POST') return this.adminEdit(r[1], ctx);
@@ -340,10 +358,128 @@ export class Hub extends DurableObject {
     const result = simulate({ robots: [{ name: m.an, parts: J(va.parts), program: J(va.program) }, { name: m.bn, parts: J(vb.parts), program: J(vb.program) }], map: m.map, seed: m.seed, trace: [false, false] });
     const fallback = (name, parts) => ({ name, maker: '알 수 없음', parts, colors: {}, rating: 0 });
     return {
-      match: { id: m.id, kind: m.kind, map: m.map, seed: m.seed, before: Math.round(m.ra0), after: Math.round(m.ra1), beforeB: Math.round(m.rb0), afterB: Math.round(m.rb1), created: m.created },
+      match: { id: m.id, kind: m.kind, map: m.map, seed: m.seed, tour: m.tour || null, created: m.created, ...(m.kind === 'ranked' ? { before: Math.round(m.ra0), after: Math.round(m.ra1), beforeB: Math.round(m.rb0), afterB: Math.round(m.rb1) } : {}) },
       robots: [ra ? { ...this.meta(ra, ctx), parts: J(va.parts) } : fallback(m.an, J(va.parts)), rb ? { ...this.meta(rb, ctx), parts: J(vb.parts) } : fallback(m.bn, J(vb.parts))],
       result: slim(result),
     };
+  }
+
+  // ---- learning course: the server re-judges every submission --------------------
+  myLessons(ctx) {
+    const u = this.need(ctx);
+    const out = {};
+    for (const r of this.q('SELECT mission, stars, blocks, sec FROM lessons WHERE user = ?', u.id)) out[r.mission] = { cleared: true, stars: r.stars, blocks: r.blocks, sec: r.sec };
+    return { lessons: out };
+  }
+  submitLesson(ctx) {
+    const u = this.need(ctx);
+    const b = ctx.body;
+    const m = findMission(String(b.mission || ''));
+    if (!m) bad('없는 미션이에요.', 404);
+    const parts = m.hardware ? b.parts : m.parts;
+    if (!parts || !validParts(parts)) bad('부품 구성이 올바르지 않아요.');
+    if (JSON.stringify(b.program || {}).length > 200000) bad('프로그램이 너무 커요.');
+    let results;
+    try { results = missionRuns(m).map(({ map, seed }) => simulate({ robots: [{ name: 'me', parts, program: b.program }, m.target], map, seed, trace: [false, false] })); } catch { bad('블록 프로그램을 읽을 수 없어요.'); }
+    const j = judge(m, b.program, results, countBlocks(b.program));
+    if (!j.clear) return { judge: { clear: false, checks: j.checks } };
+    const cur = this.one('SELECT stars, blocks, sec FROM lessons WHERE user = ? AND mission = ?', u.id, m.id);
+    const better = !cur || j.stars > cur.stars || (j.stars === cur.stars && (j.blocks < cur.blocks || (j.blocks === cur.blocks && j.sec < cur.sec)));
+    if (better) this.sql.exec('INSERT OR REPLACE INTO lessons (user, mission, stars, blocks, sec, program, parts, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', u.id, m.id, j.stars, j.blocks, j.sec, JSON.stringify(b.program), JSON.stringify(parts), now());
+    return { judge: { clear: true, stars: j.stars, blocks: j.blocks, sec: j.sec }, saved: better };
+  }
+
+  // ---- tournaments: staff open a league, players enter one robot each ------------
+  tourMeta(t, ctx) {
+    const n = this.one('SELECT COUNT(*) AS n FROM entries WHERE tour = ?', t.id).n;
+    const mine = ctx?.user ? this.one('SELECT robot, name FROM entries WHERE tour = ? AND owner = ?', t.id, ctx.user.id) : null;
+    const st = J(t.standings, null);
+    return { id: t.id, title: t.title, desc: t.descr, rules: J(t.rules, {}), status: t.status, created: t.created, deadline: t.deadline, ran: t.ran, entries: n, mine, podium: st ? st.slice(0, 3) : null };
+  }
+  tournaments(ctx) {
+    return { tournaments: this.q("SELECT * FROM tournaments ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'closed' THEN 1 ELSE 2 END, created DESC LIMIT 50").map((t) => this.tourMeta(t, ctx)) };
+  }
+  tournament(id, ctx) {
+    const t = this.one('SELECT * FROM tournaments WHERE id = ?', id);
+    if (!t) bad('대회를 찾을 수 없어요.', 404);
+    const out = this.tourMeta(t, ctx);
+    out.entryList = this.q('SELECT robot, name, maker, parts, colors, created FROM entries WHERE tour = ? ORDER BY created', id).map((e) => ({ id: e.robot, name: e.name, maker: e.maker, parts: J(e.parts, {}), colors: J(e.colors, {}), created: e.created }));
+    out.standings = J(t.standings, null);
+    if (t.status === 'done') out.matches = this.q('SELECT id, a, b, an, bn, winner, reason, ticks, map FROM matches WHERE tour = ? ORDER BY rowid', id);
+    return out;
+  }
+  enter(id, ctx) {
+    const u = this.need(ctx);
+    const t = this.one('SELECT * FROM tournaments WHERE id = ?', id);
+    if (!t) bad('대회를 찾을 수 없어요.', 404);
+    if (t.status !== 'open' || (t.deadline && now() > t.deadline)) bad('참가 신청이 마감됐어요.', 409);
+    const r = this.one('SELECT * FROM robots WHERE id = ?', String(ctx.body.robot || ''));
+    if (!r || r.owner !== u.id) bad('내가 갤러리에 올린 로봇만 참가할 수 있어요.', 403);
+    if (r.hidden) bad('운영 정책으로 숨겨진 로봇이에요.', 403);
+    const def = this.loadDef(r);
+    const why = checkRules(J(t.rules, {}), def.parts, def.program);
+    if (why.length) bad('대회 규칙에 맞지 않아요: ' + why.join(', '));
+    if (this.one('SELECT COUNT(*) AS n FROM entries WHERE tour = ? AND owner != ?', id, u.id).n >= 32) bad('참가 자리가 다 찼어요.', 409);
+    this.sql.exec('INSERT OR REPLACE INTO entries (tour, owner, robot, version, name, maker, parts, colors, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, u.id, r.id, r.version, r.name, r.maker, JSON.stringify(def.parts), r.colors, now());
+    return this.tournament(id, ctx);
+  }
+  withdraw(id, ctx) {
+    const u = this.need(ctx);
+    const t = this.one('SELECT status FROM tournaments WHERE id = ?', id);
+    if (!t) bad('대회를 찾을 수 없어요.', 404);
+    if (t.status !== 'open') bad('이미 마감된 대회예요.', 409);
+    this.sql.exec('DELETE FROM entries WHERE tour = ? AND owner = ?', id, u.id);
+    return this.tournament(id, ctx);
+  }
+  createTournament(ctx) {
+    const b = ctx.body;
+    const title = String(b.title || '').trim().slice(0, 40);
+    if (!title) bad('대회 이름을 입력해 주세요.');
+    const id = 't' + rid(8);
+    const rules = {};
+    if (Number(b.rules?.maxBlocks) > 0) rules.maxBlocks = Math.min(600, Math.floor(Number(b.rules.maxBlocks)));
+    for (const k of ['weapon', 'cpu', 'chassis', 'mobility']) if (Array.isArray(b.rules?.[k]) && b.rules[k].length) rules[k] = b.rules[k].map(String).slice(0, 6);
+    if (b.rules?.noModule) rules.noModule = true;
+    const deadline = Number(b.deadline) > now() ? Number(b.deadline) : null;
+    this.sql.exec('INSERT INTO tournaments (id, title, descr, rules, status, created, deadline) VALUES (?, ?, ?, ?, ?, ?, ?)', id, title, String(b.desc || '').trim().slice(0, 300), JSON.stringify(rules), 'open', now(), deadline);
+    return this.tournament(id, ctx);
+  }
+  editTournament(id, ctx) {
+    const t = this.one('SELECT * FROM tournaments WHERE id = ?', id);
+    if (!t) bad('대회를 찾을 수 없어요.', 404);
+    const st = ctx.body.status;
+    if (st === 'delete') { this.sql.exec('DELETE FROM entries WHERE tour = ?', id); this.sql.exec('DELETE FROM matches WHERE tour = ?', id); this.sql.exec('DELETE FROM tournaments WHERE id = ?', id); return { ok: true }; }
+    if (['open', 'closed'].includes(st) && t.status !== 'done') this.sql.exec('UPDATE tournaments SET status = ? WHERE id = ?', st, id);
+    return this.tournament(id, ctx);
+  }
+  // a league: every pair plays twice with sides swapped. win 3, draw 1; ties broken by damage dealt
+  runTournament(id, ctx) {
+    const t = this.one('SELECT * FROM tournaments WHERE id = ?', id);
+    if (!t) bad('대회를 찾을 수 없어요.', 404);
+    if (t.status === 'done') bad('이미 끝난 대회예요.', 409);
+    const es = this.q('SELECT * FROM entries WHERE tour = ? ORDER BY created', id);
+    if (es.length < 2) bad('참가 로봇이 2개 이상이어야 해요.', 409);
+    const defs = es.map((e) => { const v = this.one('SELECT program, parts FROM versions WHERE hash = ?', e.version); return { name: e.name, parts: J(v.parts, {}), program: J(v.program, null) }; });
+    const table = es.map((e) => ({ id: e.robot, name: e.name, maker: e.maker, owner: e.owner, parts: J(e.parts, {}), colors: J(e.colors, {}), p: 0, w: 0, d: 0, l: 0, dmg: 0 }));
+    const maps = Object.keys(MAPS);
+    let g = 0;
+    this.sql.exec('DELETE FROM matches WHERE tour = ?', id);
+    for (let i = 0; i < es.length; i++) for (let j = i + 1; j < es.length; j++) for (const [a, b] of [[i, j], [j, i]]) {
+      const map = maps[g % maps.length], seed = (g * 7919 + 17) >>> 0; g++;
+      const r = simulate({ robots: [defs[a], defs[b]], map, seed, trace: [false, false] });
+      const A = table[a], B = table[b];
+      A.dmg += r.robots[0].stats.dmg; B.dmg += r.robots[1].stats.dmg;
+      if (r.winner === 0) { A.w++; A.p += 3; B.l++; } else if (r.winner === 1) { B.w++; B.p += 3; A.l++; } else { A.d++; B.d++; A.p++; B.p++; }
+      this.sql.exec(`INSERT INTO matches (id, kind, a, b, va, vb, map, seed, winner, reason, ticks, created, an, bn, tour) VALUES (?, 'tour', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        'm' + rid(10), es[a].robot, es[b].robot, es[a].version, es[b].version, map, seed, r.winner, r.reason, r.ticks, now(), es[a].name, es[b].name, id);
+    }
+    table.sort((x, y) => y.p - x.p || y.dmg - x.dmg);
+    table.forEach((x, k) => { x.rank = k + 1; x.dmg = Math.round(x.dmg); });
+    this.sql.exec("UPDATE tournaments SET status = 'done', ran = ?, standings = ? WHERE id = ?", now(), JSON.stringify(table), id);
+    // the winner's robot gets the champion badge
+    const champ = this.one('SELECT badges FROM robots WHERE id = ?', table[0].id);
+    if (champ) { const bs = J(champ.badges, []); if (!bs.includes('champion')) this.sql.exec('UPDATE robots SET badges = ? WHERE id = ?', JSON.stringify([...bs, 'champion']), table[0].id); }
+    return this.tournament(id, ctx);
   }
 
   // ---- developer console ----------------------------------------------------------

@@ -38,13 +38,14 @@ export function robotCard(r) {
 
 export function topbar() {
   const me = profile();
-  const nick = h('button', { class: 'nick', title: '내 계정', onclick: accountMenu }, h('span', { class: 'avatar' }, me.nick.slice(0, 1)), me.nick);
+  const nick = h('button', { class: 'nick', title: '내 계정', onclick: accountMenu }, h('span', { class: 'avatar' }, me.nick.slice(0, 1)), h('span', { class: 'nick-name' }, me.nick));
   return h('header', { class: 'topbar' },
     logo(),
     h('nav', {},
       h('a', { href: '#/' }, '갤러리'),
       h('a', { href: '#/ranking' }, '랭킹'),
       h('a', { href: '#/learn' }, '학습'),
+      h('a', { href: '#/tournaments' }, '대회'),
       auth.adminKey ? h('a', { href: '#/admin', class: 'admin-link' }, '개발자 콘솔') : null),
     h('div', { class: 'spacer' }),
     audioToggles(),

@@ -5,6 +5,7 @@ import { renderBattle, renderMatch } from './pages/battle.js';
 import { renderEditor } from './pages/editor.js';
 import { renderAdmin } from './pages/admin.js';
 import { renderLearn } from './pages/learn.js';
+import { renderTournaments, renderTournament } from './pages/tournaments.js';
 import { h, icon } from './ui.js';
 import { tierOf, TIERS, localOfficial } from './store.js';
 import { api } from './api.js';
@@ -36,6 +37,8 @@ function route() {
   if (parts[0] === 'ranking') return done(renderRanking(cleanup));
   if (parts[0] === 'learn') return renderLearn(root, parts[1], query, cleanup);
   if (parts[0] === 'admin') return done(renderAdmin(root, query, cleanup));
+  if (parts[0] === 'tournaments') return done(renderTournaments(root, cleanup));
+  if (parts[0] === 'tournament') return done(renderTournament(root, parts[1], cleanup));
   renderHome(root, query);
 }
 
