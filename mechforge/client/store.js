@@ -92,7 +92,7 @@ export function newRobot(templateId) {
   const tpl = TEMPLATES.find((t) => t.id === templateId) || TEMPLATES[0];
   const n = myRobots().length + 1;
   return saveRobot({
-    id: newId(), name: tpl.id === 'blank' ? `새 로봇 ${n}` : `${tpl.name.replace(' 뼈대', '')} ${n}`,
+    id: newId(), name: tpl.id === 'blank' ? `새 로봇 ${n}` : `${tpl.name.replace(' 템플릿', '')} ${n}`,
     maker: profile().nick, mine: true, parts: { ...(tpl.parts || DEFAULT_PARTS) }, colors: { ...PALETTES[n % PALETTES.length] },
     program: JSON.parse(JSON.stringify(tpl.program || emptyProgram())),
     desc: '', tags: [], visibility: 'blocks', published: false, createdAt: Date.now(),

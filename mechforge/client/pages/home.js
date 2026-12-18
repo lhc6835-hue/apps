@@ -89,8 +89,8 @@ async function drawWorkshop(el) {
       h('div', { class: 'new-grid' },
         ...TEMPLATES.map((t) => h('button', { class: 'new-btn' + (t.id === 'blank' ? ' primary' : ''), onclick: () => { const r = newRobot(t.id); location.hash = '#/edit/' + r.id; } },
           t.id === 'blank' ? icon('plus', 20) : h('img', { src: robotThumbnail(t.parts, null, 120), alt: '' }),
-          h('b', {}, t.id === 'blank' ? '새 로봇' : t.name.replace(' 뼈대', '')),
-          h('span', {}, t.id === 'blank' ? '빈 작업대에서 시작' : '뼈대에서 시작')))),
+          h('b', {}, t.id === 'blank' ? '새 로봇' : t.name.replace(' 템플릿', '')),
+          h('span', {}, t.id === 'blank' ? '빈 작업대에서 시작' : '템플릿에서 시작')))),
       h('h3', { class: 'sub' }, `내 로봇 ${mine.length}`),
       mine.length ? h('ul', { class: 'my-list' }, ...mine.map((r) => myItem(r, server.get(r.id), () => drawWorkshop(el)))) : h('p', { class: 'muted' }, '아직 만든 로봇이 없어요. 위에서 하나 골라 시작해 보세요.'));
   };

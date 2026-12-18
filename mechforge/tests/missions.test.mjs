@@ -65,6 +65,6 @@ for (const m of MISSIONS) {
   const { OFFICIAL_ROBOTS } = await import('../shared/bots.js');
   const d = OFFICIAL_ROBOTS.find((r) => r.id === 'off-dodger');
   const res = missionRuns(m).map(({ map, seed }) => simulate({ robots: [d, m.target], map, seed, trace: [false, false] }));
-  console.log('m9 with 회피왕 wins', res.filter((r) => r.winner === 0).length, '/', res.length);
+  console.log('m9 with 미라지 wins', res.filter((r) => r.winner === 0).length, '/', res.length);
 }
 if (bad) { console.log('PROBLEMS', bad); process.exitCode = 1; }
