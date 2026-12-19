@@ -52,7 +52,7 @@ export function topbar() {
       h('a', { href: '#/live' }, '실시간 대전'),
       h('a', { href: '#/tournaments' }, '대회'),
       h('a', { href: '#/shop' }, '상점'),
-      auth.adminKey ? h('a', { href: '#/admin', class: 'admin-link' }, '개발자 콘솔') : null),
+      auth.adminKey || me.admin ? h('a', { href: '#/admin', class: 'admin-link' }, '개발자 콘솔') : null),
     h('div', { class: 'spacer' }),
     creditChip(),
     audioToggles(),

@@ -14,6 +14,7 @@ import { ITEMS, itemOf, rollStock, windowOf, windowEnds, dayKey, partsOwned, REW
 
 export const BADGES = ['staff', 'week', 'creative', 'clean', 'teach', 'champion'];
 const START_RATING = 1200;
+const DEV_ACCOUNTS = ['dev_'];
 const OFFICIAL_RATING = { 'off-dummy': 800, 'off-rusher': 1000, 'off-sniper': 1160, 'off-turret': 1250, 'off-dodger': 1410, 'off-hunter': 1480, 'off-pyro': 1300, 'off-lancer': 1280, 'off-artillery': 1250 };
 const OFFICIAL_BADGES = { 'off-hunter': ['staff'], 'off-sniper': ['staff'] };
 const VIS = ['battle', 'blocks', 'remix'];
@@ -84,7 +85,7 @@ export class Hub extends DurableObject {
     `);
     try { this.sql.exec('ALTER TABLE matches ADD COLUMN tour TEXT'); } catch { /* already there */ }
     // ID + password login, several signed-in devices, and a player rating for live battles
-    for (const col of ['username TEXT', 'pass TEXT', 'lr REAL', 'lrd REAL', 'lvol REAL', 'lgames INTEGER DEFAULT 0', 'lw INTEGER DEFAULT 0', 'll INTEGER DEFAULT 0', 'ld INTEGER DEFAULT 0']) {
+    for (const col of ['admin INTEGER DEFAULT 0', 'username TEXT', 'pass TEXT', 'lr REAL', 'lrd REAL', 'lvol REAL', 'lgames INTEGER DEFAULT 0', 'lw INTEGER DEFAULT 0', 'll INTEGER DEFAULT 0', 'ld INTEGER DEFAULT 0']) {
       try { this.sql.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch { /* already there */ }
     }
     this.sql.exec(`
@@ -95,6 +96,12 @@ export class Hub extends DurableObject {
       CREATE INDEX IF NOT EXISTS live_a ON live(a, created);
       CREATE INDEX IF NOT EXISTS live_b ON live(b, created);
     `);
+    // developer accounts named by the owner; more can be added from the dev console
+    for (const name of DEV_ACCOUNTS) {
+      const u = this.one('SELECT id, admin FROM users WHERE username = ?', name);
+      console.log(`dev account ${name}: ${u ? (u.admin ? 'already developer' : 'granted') : 'not registered yet'}`);
+      if (u && !u.admin) this.sql.exec('UPDATE users SET admin = 1 WHERE id = ?', u.id);
+    }
     this.sql.exec('CREATE INDEX IF NOT EXISTS matches_tour ON matches(tour)');
   }
 
@@ -128,7 +135,8 @@ export class Hub extends DurableObject {
     const body = method === 'POST' || method === 'PUT' ? await req.json().catch(() => ({})) : {};
     const token = req.headers.get('authorization')?.replace(/^Bearer /, '') || '';
     const user = token ? this.userByToken(await sha(token)) : null;
-    const admin = !!this.env.ADMIN_KEY && req.headers.get('x-admin-key') === this.env.ADMIN_KEY;
+    // the developer key, or an account the owner made a developer
+    const admin = (!!this.env.ADMIN_KEY && req.headers.get('x-admin-key') === this.env.ADMIN_KEY) || !!user?.admin;
     const ctx = { url, body, user, admin, token };
     try {
       const out = await this.route(method, path, ctx);
@@ -141,9 +149,9 @@ export class Hub extends DurableObject {
   }
 
   userByToken(hash) {
-    const s = this.one('SELECT u.id, u.nick, u.username FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ?', hash);
+    const s = this.one('SELECT u.id, u.nick, u.username, u.admin FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ?', hash);
     if (s) return s;
-    return this.one('SELECT id, nick, username FROM users WHERE token = ?', hash);
+    return this.one('SELECT id, nick, username, admin FROM users WHERE token = ?', hash);
   }
   need(ctx) { if (!ctx.user) bad('로그인이 필요해요.', 401); return ctx.user; }
 
@@ -187,6 +195,8 @@ export class Hub extends DurableObject {
       if (m === 'POST' && p === '/admin/tournaments') return this.createTournament(ctx);
       if (m === 'POST' && p === '/admin/credits') return this.adminCredits(ctx);
       if (m === 'POST' && p === '/admin/shop/reroll') return this.adminReroll(ctx);
+      if (m === 'GET' && p === '/admin/devs') return this.devList();
+      if (m === 'POST' && p === '/admin/devs') return this.devSet(ctx);
       if ((r = p.match(/^\/admin\/tournament\/([\w-]+)$/)) && m === 'POST') return this.editTournament(r[1], ctx);
       if ((r = p.match(/^\/admin\/tournament\/([\w-]+)\/run$/)) && m === 'POST') return this.runTournament(r[1], ctx);
       if ((r = p.match(/^\/admin\/robot\/([\w-]+)$/))) {
@@ -198,7 +208,7 @@ export class Hub extends DurableObject {
   }
 
   // ---- accounts ----------------------------------------------------------------
-  pub(u) { return { id: u.id, nick: u.nick, username: u.username || null }; }
+  pub(u) { return { id: u.id, nick: u.nick, username: u.username || null, ...(u.admin ? { admin: true } : {}) }; }
   async session(ctx) {
     if (ctx.user) return { user: this.pub(ctx.user) };
     const token = rid(24) + rid(24);
@@ -223,7 +233,7 @@ export class Hub extends DurableObject {
     this.sql.exec('UPDATE users SET username = ?, pass = ? WHERE id = ?', username, await hashPass(password), u.id);
     const nick = String(ctx.body.nick || '').trim().slice(0, 16);
     if (nick) { this.sql.exec('UPDATE users SET nick = ? WHERE id = ?', nick, u.id); this.sql.exec('UPDATE robots SET maker = ? WHERE owner = ?', nick, u.id); }
-    const row = this.one('SELECT id, nick, username FROM users WHERE id = ?', u.id);
+    const row = this.one('SELECT id, nick, username, admin FROM users WHERE id = ?', u.id);
     return { user: this.pub(row), ...(token ? { token } : {}) };
   }
 
@@ -232,7 +242,7 @@ export class Hub extends DurableObject {
     const password = String(ctx.body.password || '');
     const fail = this.loginFails.get(username);
     if (fail && fail.n >= 5 && now() - fail.at < 60_000) bad(`로그인을 여러 번 실패했어요. ${Math.ceil((60_000 - (now() - fail.at)) / 1000)}초 뒤에 다시 해 주세요.`, 429);
-    const row = username ? this.one('SELECT id, nick, username, pass FROM users WHERE username = ?', username) : null;
+    const row = username ? this.one('SELECT id, nick, username, pass, admin FROM users WHERE username = ?', username) : null;
     if (!row || !(await checkPass(password, row.pass))) {
       const f = fail && now() - fail.at < 60_000 ? fail : { n: 0 };
       this.loginFails.set(username, { n: f.n + 1, at: now() });
@@ -774,6 +784,18 @@ export class Hub extends DurableObject {
     const have = this.wallet(uid).credits;
     if (n < 0 && have + n < 0) bad(`이 사람은 ${have} 크레딧만 갖고 있어요.`);
     return { reward: this.give(uid, [[String(b.reason || '운영자 지급').slice(0, 40), n]]) };
+  }
+  devList() {
+    return { devs: this.q('SELECT id, nick, username FROM users WHERE admin = 1 ORDER BY username').map((u) => this.pub({ ...u, admin: 1 })) };
+  }
+  devSet(ctx) {
+    const username = String(ctx.body.username || '').trim().toLowerCase();
+    const u = username ? this.one('SELECT id FROM users WHERE username = ?', username) : null;
+    if (!u) bad('그 아이디로 가입한 계정이 없어요.', 404);
+    const on = ctx.body.on !== false;
+    if (!on && ctx.user?.id === u.id) bad('지금 쓰고 있는 계정의 권한은 뺄 수 없어요.');
+    this.sql.exec('UPDATE users SET admin = ? WHERE id = ?', on ? 1 : 0, u.id);
+    return this.devList();
   }
   adminReroll() {
     const win = windowOf(now());

@@ -14,10 +14,10 @@ const SORTS = [['new', '최근 수정'], ['top', '레이팅'], ['popular', '인�
 const VIS = { battle: '대전만', blocks: '블록 공개', remix: '리믹스' };
 
 export async function renderAdmin(root, query, cl) {
-  if (!auth.adminKey) return gate(root);
+  if (!auth.adminKey && !auth.me?.admin) return gate(root);
   let stats;
   try { stats = await api('/admin/stats', { admin: true }); } catch (e) {
-    if (e.status === 403) { auth.setAdminKey(''); toast('개발자 키가 맞지 않아요.', 'bad'); return gate(root); }
+    if (e.status === 403) { auth.setAdminKey(''); toast(auth.me?.admin ? '이 계정의 개발자 권한이 없어졌어요.' : '개발자 키가 맞지 않아요.', 'bad'); return gate(root); }
     root.replaceChildren(topbar(), h('main', { class: 'page-msg' }, h('h2', {}, e.message)));
     return;
   }
@@ -31,12 +31,13 @@ export async function renderAdmin(root, query, cl) {
   root.replaceChildren(topbar(), h('main', { class: 'admin' },
     h('div', { class: 'admin-head' },
       h('div', {}, h('h1', {}, '개발자 콘솔'), h('p', { class: 'muted' }, '로봇을 살펴보고 뱃지를 주거나, 문제가 있는 로봇을 숨길 수 있어요. 스태프 선정 뱃지를 받은 로봇은 갤러리 첫 탭에 올라가요.')),
-      h('button', { class: 'btn ghost', onclick: () => { auth.setAdminKey(''); location.hash = '#/'; toast('개발자 콘솔에서 나왔어요.'); } }, '키 지우고 나가기')),
+      auth.adminKey ? h('button', { class: 'btn ghost', onclick: () => { auth.setAdminKey(''); location.hash = '#/'; toast('개발자 콘솔에서 나왔어요.'); } }, '키 지우고 나가기') : h('span', { class: 'muted small' }, `${auth.me?.username} 계정의 개발자 권한으로 들어왔어요`)),
     h('div', { class: 'tiles' },
       tile('플레이어', stats.users), tile('공개 로봇', stats.robots), tile('만든 사람', stats.makers), tile('전체 경기', stats.matches), tile('오늘 경기', stats.today),
       ...Object.entries(BADGES).map(([k, b]) => h('div', { class: 'tile', style: { '--c': b.color } }, h('b', {}, String(stats.badges?.[k] || 0)), h('span', {}, b.label)))),
     tourPanel(cl),
     shopPanel(),
+    devPanel(),
     h('h2', { class: 'admin-sub' }, '로봇 살펴보기'),
     h('div', { class: 'admin-tools' }, sortsEl, search),
     list));
@@ -81,6 +82,26 @@ export async function renderAdmin(root, query, cl) {
   }
 
   load();
+}
+
+// developer accounts: these accounts open this console without the key
+function devPanel() {
+  const list = h('div', { class: 'dev-list' });
+  const name = h('input', { class: 'search', placeholder: '아이디', maxlength: 16, autocapitalize: 'off', spellcheck: false });
+  const draw = (devs) => list.replaceChildren(...(devs.length ? devs.map((u) => h('span', { class: 'dev-chip' }, h('b', {}, u.username), h('span', { class: 'muted' }, u.nick),
+    u.id === auth.me?.id ? h('span', { class: 'muted small' }, '(나)') : h('button', { class: 'icon-btn', title: '권한 빼기', onclick: async () => {
+      if (!(await ask(`${u.username} 계정의 개발자 권한을 뺄까요?`, { title: '개발자 권한', ok: '빼기', danger: true }))) return;
+      try { draw((await api('/admin/devs', { method: 'POST', body: { username: u.username, on: false }, admin: true })).devs); toast('권한을 뺐어요.'); } catch (e) { toast(e.message, 'bad'); }
+    } }, '✕'))) : [h('span', { class: 'muted small' }, '아직 없어요.')]));
+  api('/admin/devs', { admin: true }).then((d) => draw(d.devs)).catch(() => {});
+  return h('section', { class: 'tour-admin' },
+    h('div', { class: 'ta-head' }, h('h2', { class: 'admin-sub' }, '개발자 계정')),
+    h('p', { class: 'muted small' }, '여기 있는 계정은 로그인만 하면 개발자 키 없이 이 콘솔을 쓸 수 있어요.'),
+    list,
+    h('div', { class: 'row' }, name, h('button', { class: 'btn', onclick: async () => {
+      if (!name.value.trim()) return;
+      try { draw((await api('/admin/devs', { method: 'POST', body: { username: name.value.trim() }, admin: true })).devs); toast(`${name.value.trim()} 계정에 개발자 권한을 줬어요.`); name.value = ''; } catch (e) { toast(e.message, 'bad'); }
+    } }, '권한 주기')));
 }
 
 // shop tools: reroll the shared stock now

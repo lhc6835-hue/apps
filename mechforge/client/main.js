@@ -10,7 +10,7 @@ import { renderShop } from './pages/shop.js';
 import { renderLive, renderLiveRoom } from './pages/live.js';
 import { h, icon } from './ui.js';
 import { tierOf, TIERS, localOfficial } from './store.js';
-import { api } from './api.js';
+import { api, auth, ensureSession } from './api.js';
 import { robotThumbnail } from './robot3d.js';
 import { badgeEl } from './components.js';
 import { music, sfx } from './audio.js';
@@ -84,6 +84,11 @@ async function renderRanking(cl) {
 }
 
 window.addEventListener('hashchange', route);
+// the account may have changed on the server (developer rights, nickname): refresh once
+{
+  const before = JSON.stringify(auth.me || {});
+  ensureSession().then(() => { if (JSON.stringify(auth.me || {}) !== before && !cleanup.dead) { const top = document.querySelector('.topbar'); if (top) top.replaceWith(topbar()); } }).catch(() => {});
+}
 // a friend's invite link: /?room=CODE
 {
   const inv = new URLSearchParams(location.search).get('room');

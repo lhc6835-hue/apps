@@ -1070,3 +1070,7 @@ a.mission-card:hover { border-color: #46557a; transform: translateY(-2px); }
 }
 .code-in::placeholder { letter-spacing: normal; font-family: Pretendard, system-ui, sans-serif; }
 .lobby-controls .btn { justify-content: center; }
+.dev-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.dev-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-radius: 99px; background: var(--bg2); border: 1px solid var(--line); }
+.dev-chip .icon-btn { width: 24px; height: 24px; font-size: 11px; }
+.tour-admin > .row { max-width: 420px; }

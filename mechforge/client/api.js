@@ -16,7 +16,7 @@ export class ApiError extends Error { constructor(msg, status) { super(msg); thi
 export async function api(path, { method = 'GET', body, admin = false } = {}) {
   const headers = { 'content-type': 'application/json' };
   if (auth.token) headers.authorization = 'Bearer ' + auth.token;
-  if (admin) headers['x-admin-key'] = auth.adminKey;
+  if (admin && auth.adminKey) headers['x-admin-key'] = auth.adminKey;
   let res;
   try { res = await fetch('/api' + path, { method, headers, body: body ? JSON.stringify(body) : undefined }); } catch { throw new ApiError('서버에 연결할 수 없어요.', 0); }
   const data = await res.json().catch(() => ({}));
