@@ -4,7 +4,7 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "build": { "command": "node scripts/build.mjs", "watch_dir": ["client", "shared", "public"] },
-  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }, { "name": "MATCH", "class_name": "Matchmaker" }, { "name": "DUEL", "class_name": "Duel" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }, { "tag": "v2", "new_sqlite_classes": ["Matchmaker", "Duel"] }],
   "observability": { "enabled": true }
 }

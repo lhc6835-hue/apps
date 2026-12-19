@@ -24,6 +24,22 @@ const bad = (msg, status = 400) => { throw new HttpError(status, msg); };
 const now = () => Date.now();
 const rid = (n = 10) => { const b = crypto.getRandomValues(new Uint8Array(n)); return [...b].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, n * 1.5); };
 async function sha(text) { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)); return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+// passwords: PBKDF2-SHA256 with a per-user salt, stored as pbkdf2$iterations$salt$hash
+const PASS_ITER = 20000;
+const hex = (buf) => [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, '0')).join('');
+async function derive(password, salt, iter) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: iter }, key, 256));
+}
+async function hashPass(password) { const salt = hex(crypto.getRandomValues(new Uint8Array(16))); return `pbkdf2$${PASS_ITER}$${salt}$${await derive(password, salt, PASS_ITER)}`; }
+async function checkPass(password, stored) {
+  const [kind, iter, salt, want] = String(stored || '').split('$');
+  if (kind !== 'pbkdf2' || !want) { await derive(password, 'x', PASS_ITER); return false; }
+  const got = await derive(password, salt, Number(iter));
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < Math.min(got.length, want.length); i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  return diff === 0;
+}
 const J = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
 
 export class Hub extends DurableObject {
@@ -31,6 +47,7 @@ export class Hub extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.lastRanked = new Map();
+    this.loginFails = new Map();
     ctx.blockConcurrencyWhile(async () => { this.migrate(); await this.seedOfficial(); });
   }
 
@@ -66,6 +83,18 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS buys (win INTEGER, item TEXT, user TEXT, at INTEGER, PRIMARY KEY (win, item, user));
     `);
     try { this.sql.exec('ALTER TABLE matches ADD COLUMN tour TEXT'); } catch { /* already there */ }
+    // ID + password login, several signed-in devices, and a player rating for live battles
+    for (const col of ['username TEXT', 'pass TEXT', 'lr REAL', 'lrd REAL', 'lvol REAL', 'lgames INTEGER DEFAULT 0', 'lw INTEGER DEFAULT 0', 'll INTEGER DEFAULT 0', 'ld INTEGER DEFAULT 0']) {
+      try { this.sql.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch { /* already there */ }
+    }
+    this.sql.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS users_username ON users(username);
+      CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, created INTEGER, seen INTEGER);
+      CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user);
+      CREATE TABLE IF NOT EXISTS live (id TEXT PRIMARY KEY, ranked INTEGER, a TEXT, b TEXT, an TEXT, bn TEXT, ra TEXT, rb TEXT, sa INTEGER, sb INTEGER, winner INTEGER, ra0 REAL, ra1 REAL, rb0 REAL, rb1 REAL, created INTEGER);
+      CREATE INDEX IF NOT EXISTS live_a ON live(a, created);
+      CREATE INDEX IF NOT EXISTS live_b ON live(b, created);
+    `);
     this.sql.exec('CREATE INDEX IF NOT EXISTS matches_tour ON matches(tour)');
   }
 
@@ -111,12 +140,21 @@ export class Hub extends DurableObject {
     }
   }
 
-  userByToken(hash) { return this.one('SELECT id, nick FROM users WHERE token = ?', hash); }
+  userByToken(hash) {
+    const s = this.one('SELECT u.id, u.nick, u.username FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ?', hash);
+    if (s) return s;
+    return this.one('SELECT id, nick, username FROM users WHERE token = ?', hash);
+  }
   need(ctx) { if (!ctx.user) bad('로그인이 필요해요.', 401); return ctx.user; }
 
   async route(m, p, ctx) {
     let r;
     if (m === 'POST' && p === '/session') return this.session(ctx);
+    if (m === 'POST' && p === '/auth/register') return this.register(ctx);
+    if (m === 'POST' && p === '/auth/login') return this.login(ctx);
+    if (m === 'POST' && p === '/auth/logout') return this.logout(ctx);
+    if (m === 'POST' && p === '/auth/password') return this.changePassword(ctx);
+    if (m === 'GET' && p === '/live/me') return this.liveMe(ctx);
     if (m === 'PUT' && p === '/me') return this.setNick(ctx);
     if (m === 'GET' && p === '/me/robots') return this.myRobots(ctx);
     if (m === 'GET' && p === '/gallery') return this.gallery(ctx);
@@ -160,13 +198,78 @@ export class Hub extends DurableObject {
   }
 
   // ---- accounts ----------------------------------------------------------------
+  pub(u) { return { id: u.id, nick: u.nick, username: u.username || null }; }
   async session(ctx) {
-    if (ctx.user) return { user: ctx.user };
+    if (ctx.user) return { user: this.pub(ctx.user) };
     const token = rid(24) + rid(24);
     const id = 'u' + rid(10);
     const nick = String(ctx.body.nick || '').trim().slice(0, 16) || '정비사' + Math.floor(1000 + Math.random() * 9000);
     this.sql.exec('INSERT INTO users (id, nick, token, created) VALUES (?, ?, ?, ?)', id, nick, await sha(token), now());
-    return { user: { id, nick }, token };
+    return { user: { id, nick, username: null }, token };
+  }
+
+  // Signing up turns the guest account in this browser into a named one, so its
+  // robots, credits and lessons stay. Logging in opens a new session for an
+  // existing account on this device.
+  async register(ctx) {
+    const username = String(ctx.body.username || '').trim().toLowerCase();
+    const password = String(ctx.body.password || '');
+    if (!/^[a-z0-9_]{4,16}$/.test(username)) bad('아이디는 영문 소문자, 숫자, 밑줄(_)로 4~16자예요.');
+    if (password.length < 6 || password.length > 64) bad('비밀번호는 6~64자로 정해 주세요.');
+    if (this.one('SELECT id FROM users WHERE username = ?', username)) bad('이미 쓰고 있는 아이디예요.', 409);
+    let u = ctx.user, token = null;
+    if (u && u.username) bad('이미 가입한 계정이에요. 로그아웃한 뒤 새로 가입해 주세요.');
+    if (!u) { const s = await this.session({ ...ctx, user: null }); u = s.user; token = s.token; }
+    this.sql.exec('UPDATE users SET username = ?, pass = ? WHERE id = ?', username, await hashPass(password), u.id);
+    const nick = String(ctx.body.nick || '').trim().slice(0, 16);
+    if (nick) { this.sql.exec('UPDATE users SET nick = ? WHERE id = ?', nick, u.id); this.sql.exec('UPDATE robots SET maker = ? WHERE owner = ?', nick, u.id); }
+    const row = this.one('SELECT id, nick, username FROM users WHERE id = ?', u.id);
+    return { user: this.pub(row), ...(token ? { token } : {}) };
+  }
+
+  async login(ctx) {
+    const username = String(ctx.body.username || '').trim().toLowerCase();
+    const password = String(ctx.body.password || '');
+    const fail = this.loginFails.get(username);
+    if (fail && fail.n >= 5 && now() - fail.at < 60_000) bad(`로그인을 여러 번 실패했어요. ${Math.ceil((60_000 - (now() - fail.at)) / 1000)}초 뒤에 다시 해 주세요.`, 429);
+    const row = username ? this.one('SELECT id, nick, username, pass FROM users WHERE username = ?', username) : null;
+    if (!row || !(await checkPass(password, row.pass))) {
+      const f = fail && now() - fail.at < 60_000 ? fail : { n: 0 };
+      this.loginFails.set(username, { n: f.n + 1, at: now() });
+      bad('아이디나 비밀번호가 맞지 않아요.', 401);
+    }
+    this.loginFails.delete(username);
+    const token = rid(24) + rid(24);
+    this.sql.exec('INSERT INTO sessions (hash, user, created, seen) VALUES (?, ?, ?, ?)', await sha(token), row.id, now(), now());
+    // what the guest in this browser leaves behind (it stays reachable by its account code)
+    let left = null;
+    const g = ctx.user && !ctx.user.username && ctx.user.id !== row.id ? ctx.user : null;
+    if (g) {
+      const robots = this.one('SELECT COUNT(*) AS n FROM robots WHERE owner = ?', g.id).n;
+      const lessons = this.one('SELECT COUNT(*) AS n FROM lessons WHERE user = ?', g.id).n;
+      const items = this.one('SELECT COUNT(*) AS n FROM owned WHERE user = ?', g.id).n;
+      if (robots || lessons || items) left = { robots, lessons, items };
+    }
+    return { user: this.pub(row), token, left };
+  }
+
+  async logout(ctx) {
+    if (ctx.token) this.sql.exec('DELETE FROM sessions WHERE hash = ?', await sha(ctx.token));
+    return { ok: true };
+  }
+
+  async changePassword(ctx) {
+    const u = this.need(ctx);
+    const row = this.one('SELECT pass FROM users WHERE id = ?', u.id);
+    if (!row.pass) bad('아직 가입하지 않은 계정이에요.');
+    if (!(await checkPass(String(ctx.body.old || ''), row.pass))) bad('지금 비밀번호가 맞지 않아요.', 401);
+    const next = String(ctx.body.password || '');
+    if (next.length < 6 || next.length > 64) bad('비밀번호는 6~64자로 정해 주세요.');
+    this.sql.exec('UPDATE users SET pass = ? WHERE id = ?', await hashPass(next), u.id);
+    // every other device has to sign in again
+    const keep = ctx.token ? await sha(ctx.token) : '';
+    this.sql.exec('DELETE FROM sessions WHERE user = ? AND hash != ?', u.id, keep);
+    return { ok: true };
   }
   setNick(ctx) {
     const u = this.need(ctx);
@@ -518,6 +621,55 @@ export class Hub extends DurableObject {
     return this.tournament(id, ctx);
   }
 
+  // ---- live battles: called by the Matchmaker and Duel objects over RPC ------------------
+  liveRating(uid) {
+    const r = this.one('SELECT lr, lrd, lvol, lgames, lw, ll, ld FROM users WHERE id = ?', uid) || {};
+    return { rating: r.lr ?? START_RATING, rd: r.lrd ?? 350, vol: r.lvol ?? 0.06, games: r.lgames || 0, wins: r.lw || 0, losses: r.ll || 0, draws: r.ld || 0 };
+  }
+  async liveWho(token) {
+    if (!token) return null;
+    const u = this.userByToken(await sha(String(token)));
+    if (!u) return null;
+    const r = this.liveRating(u.id);
+    return { id: u.id, nick: u.nick, username: u.username || null, rating: Math.round(r.rating), games: r.games };
+  }
+  // null when this player may bring these parts, else the reason
+  liveCheck(uid, parts) {
+    if (!parts || !validParts(parts)) return '부품 구성이 올바르지 않아요.';
+    const missing = partsOwned(parts, this.ownedSet(uid));
+    return missing.length ? `아직 갖고 있지 않은 부품이 있어요: ${missing.join(', ')}` : null;
+  }
+  liveFinish({ id, ranked, seats, wins, winner }) {
+    const out = [null, null];
+    let r0 = [null, null], r1 = [null, null];
+    if (ranked) {
+      const P = seats.map((x) => this.liveRating(x.uid));
+      const score0 = winner === 0 ? 1 : winner === 1 ? 0 : 0.5;
+      const N = [glicko(P[0], P[1], score0), glicko(P[1], P[0], 1 - score0)];
+      seats.forEach((x, i) => {
+        const sc = i === 0 ? score0 : 1 - score0;
+        const col = sc === 1 ? 'lw' : sc === 0 ? 'll' : 'ld';
+        this.sql.exec(`UPDATE users SET lr = ?, lrd = ?, lvol = ?, lgames = COALESCE(lgames, 0) + 1, ${col} = COALESCE(${col}, 0) + 1 WHERE id = ?`, N[i].rating, N[i].rd, N[i].vol, x.uid);
+        out[i] = { before: Math.round(P[i].rating), after: Math.round(N[i].rating), placing: P[i].games + 1 < PLACEMENT_GAMES, reward: this.rankedReward(x.uid, sc, '실시간 대전') };
+      });
+      r0 = P.map((x) => x.rating); r1 = N.map((x) => x.rating);
+    }
+    this.sql.exec('INSERT OR REPLACE INTO live (id, ranked, a, b, an, bn, ra, rb, sa, sb, winner, ra0, ra1, rb0, rb1, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      id, ranked ? 1 : 0, seats[0].uid, seats[1].uid, seats[0].nick, seats[1].nick, seats[0].robot, seats[1].robot, wins[0], wins[1], winner, r0[0], r1[0], r0[1], r1[1], now());
+    return out;
+  }
+  liveMe(ctx) {
+    const u = this.need(ctx);
+    const r = this.liveRating(u.id);
+    const recent = this.q('SELECT * FROM live WHERE a = ? OR b = ? ORDER BY created DESC LIMIT 12', u.id, u.id).map((m) => {
+      const side = m.a === u.id ? 0 : 1;
+      return { id: m.id, ranked: !!m.ranked, created: m.created, opp: side ? m.an : m.bn, robot: side ? m.rb : m.ra, oppRobot: side ? m.ra : m.rb,
+        score: side ? [m.sb, m.sa] : [m.sa, m.sb], result: m.winner === -1 ? 'draw' : m.winner === side ? 'win' : 'lose',
+        delta: m.ranked ? Math.round(side ? m.rb1 - m.rb0 : m.ra1 - m.ra0) : null };
+    });
+    return { user: this.pub(u), rating: Math.round(r.rating), games: r.games, wins: r.wins, losses: r.losses, draws: r.draws, placing: r.games < PLACEMENT_GAMES, recent };
+  }
+
   // ---- credits and shop ---------------------------------------------------------------
   wallet(uid) {
     let w = this.one('SELECT * FROM wallet WHERE user = ?', uid);
@@ -539,12 +691,12 @@ export class Hub extends DurableObject {
     if (total) this.sql.exec('UPDATE wallet SET credits = credits + ?, earned = earned + ? WHERE user = ?', total, total, uid);
     return { gained: gained.map(([label, n]) => ({ label, n })), total, credits: this.one('SELECT credits FROM wallet WHERE user = ?', uid).credits };
   }
-  rankedReward(uid, score) {
+  rankedReward(uid, score, label = '랭크전') {
     const w = this.wallet(uid);
     const gained = [];
     const base = score === 1 ? REWARDS.ranked.win : score === 0 ? REWARDS.ranked.loss : REWARDS.ranked.draw;
     const n = Math.max(0, Math.min(base, REWARDS.rankedDailyCap - w.ranked));
-    gained.push([score === 1 ? '랭크전 승리' : score === 0 ? '랭크전 참가' : '랭크전 무승부', n]);
+    gained.push([score === 1 ? `${label} 승리` : score === 0 ? `${label} 참가` : `${label} 무승부`, n]);
     this.sql.exec('UPDATE wallet SET ranked = ranked + ? WHERE user = ?', n, uid);
     if (score === 1 && !w.firstwin) { gained.push(['오늘의 첫 승', REWARDS.firstWin]); this.sql.exec('UPDATE wallet SET firstwin = 1 WHERE user = ?', uid); }
     const out = this.give(uid, gained);
@@ -661,6 +813,6 @@ export class Hub extends DurableObject {
 }
 
 // frames and events are all the viewer needs
-function slim(r) {
+export function slim(r) {
   return { winner: r.winner, reason: r.reason, ticks: r.ticks, map: r.map, seed: r.seed, frames: r.frames, events: r.events, traces: [null, null], robots: r.robots.map((x) => ({ name: x.name, maxHp: x.maxHp, hp: x.hp, stats: { ...x.stats, blockRuns: undefined }, states: x.states, warnings: [], parts: x.parts })) };
 }

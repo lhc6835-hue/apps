@@ -7,6 +7,7 @@ import { renderAdmin } from './pages/admin.js';
 import { renderLearn } from './pages/learn.js';
 import { renderTournaments, renderTournament } from './pages/tournaments.js';
 import { renderShop } from './pages/shop.js';
+import { renderLive, renderLiveRoom } from './pages/live.js';
 import { h, icon } from './ui.js';
 import { tierOf, TIERS, localOfficial } from './store.js';
 import { api } from './api.js';
@@ -27,7 +28,9 @@ function route() {
   const query = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   document.body.dataset.page = parts[0] || 'home';
-  music(parts[0] === 'battle' || parts[0] === 'match' ? 'battle' : 'workshop');
+  const inBattle = parts[0] === 'battle' || parts[0] === 'match' || (parts[0] === 'live' && parts[1]);
+  document.body.dataset.page = parts[0] === 'live' && parts[1] ? 'battle' : parts[0] || 'home';
+  music(inBattle ? 'battle' : 'workshop');
   window.scrollTo(0, 0);
   const done = (p) => p?.catch?.((e) => console.error(e));
   if (!parts.length) return renderHome(root, query);
@@ -41,6 +44,8 @@ function route() {
   if (parts[0] === 'tournaments') return done(renderTournaments(root, cleanup));
   if (parts[0] === 'tournament') return done(renderTournament(root, parts[1], cleanup));
   if (parts[0] === 'shop') return done(renderShop(root, cleanup));
+  if (parts[0] === 'live' && parts[1]) return renderLiveRoom(root, parts[1], cleanup);
+  if (parts[0] === 'live') return done(renderLive(root, cleanup));
   renderHome(root, query);
 }
 
@@ -79,6 +84,11 @@ async function renderRanking(cl) {
 }
 
 window.addEventListener('hashchange', route);
+// a friend's invite link: /?room=CODE
+{
+  const inv = new URLSearchParams(location.search).get('room');
+  if (inv && /^[A-Za-z0-9]{6,12}$/.test(inv)) { history.replaceState(null, '', location.pathname + '#/live/' + inv); }
+}
 // a soft click for buttons and links that act like buttons
 document.addEventListener('click', (e) => { if (e.target.closest?.('.btn, .tab, .chip, .card-cta, .mission-card, .new-btn, .hw-opt, .vis-opt')) sfx('click', { vol: 0.5, gap: 0.03 }); }, true);
 route();
