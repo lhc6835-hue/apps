@@ -106,6 +106,11 @@ export class Hub extends DurableObject {
       console.log(`dev account ${name}: ${u ? (u.admin ? 'already developer' : 'granted') : 'not registered yet'}`);
       if (u && !u.admin) this.sql.exec('UPDATE users SET admin = 1 WHERE id = ?', u.id);
     }
+    // developers own every part and cosmetic, including ones added later
+    for (const d of this.q('SELECT id FROM users WHERE admin = 1')) {
+      const n = this.giveAll(d.id);
+      if (n) console.log(`developer ${d.id}: ${n} items added`);
+    }
     this.sql.exec('CREATE INDEX IF NOT EXISTS matches_tour ON matches(tour)');
   }
 
@@ -799,7 +804,14 @@ export class Hub extends DurableObject {
     const on = ctx.body.on !== false;
     if (!on && ctx.user?.id === u.id) bad('지금 쓰고 있는 계정의 권한은 뺄 수 없어요.');
     this.sql.exec('UPDATE users SET admin = ? WHERE id = ?', on ? 1 : 0, u.id);
+    if (on) this.giveAll(u.id);
     return this.devList();
+  }
+  giveAll(uid) {
+    const have = this.ownedSet(uid);
+    let n = 0;
+    for (const id of Object.keys(ITEMS)) if (!have.has(id)) { this.sql.exec('INSERT OR IGNORE INTO owned (user, item, at) VALUES (?, ?, ?)', uid, id, now()); n++; }
+    return n;
   }
   adminReroll() {
     const win = windowOf(now());
