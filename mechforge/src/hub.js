@@ -15,6 +15,9 @@ import { ITEMS, itemOf, rollStock, windowOf, windowEnds, dayKey, partsOwned, REW
 export const BADGES = ['staff', 'week', 'creative', 'clean', 'teach', 'champion'];
 const START_RATING = 1200;
 const DEV_ACCOUNTS = ['dev_'];
+// battle engine version stored with each match: before 2, predictive aim used
+// the old rule, and those replays are computed the same way they were played
+const ENGINE = 2;
 const OFFICIAL_RATING = { 'off-dummy': 800, 'off-rusher': 1000, 'off-sniper': 1160, 'off-turret': 1250, 'off-dodger': 1410, 'off-hunter': 1480, 'off-pyro': 1300, 'off-lancer': 1280, 'off-artillery': 1250 };
 const OFFICIAL_BADGES = { 'off-hunter': ['staff'], 'off-sniper': ['staff'] };
 const VIS = ['battle', 'blocks', 'remix'];
@@ -84,6 +87,7 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS buys (win INTEGER, item TEXT, user TEXT, at INTEGER, PRIMARY KEY (win, item, user));
     `);
     try { this.sql.exec('ALTER TABLE matches ADD COLUMN tour TEXT'); } catch { /* already there */ }
+    try { this.sql.exec('ALTER TABLE matches ADD COLUMN eng INTEGER'); } catch { /* already there */ }
     // ID + password login, several signed-in devices, and a player rating for live battles
     for (const col of ['admin INTEGER DEFAULT 0', 'username TEXT', 'pass TEXT', 'lr REAL', 'lrd REAL', 'lvol REAL', 'lgames INTEGER DEFAULT 0', 'lw INTEGER DEFAULT 0', 'll INTEGER DEFAULT 0', 'ld INTEGER DEFAULT 0']) {
       try { this.sql.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch { /* already there */ }
@@ -456,7 +460,7 @@ export class Hub extends DurableObject {
     this.sql.exec(`UPDATE robots SET rating=?, rd=?, vol=?, games=games+1, ${ca}=${ca}+1, peak=MAX(peak, ?) WHERE id=?`, A1.rating, A1.rd, A1.vol, A1.rating, me.id);
     this.sql.exec(`UPDATE robots SET rating=?, rd=?, vol=?, games=games+1, ${cb}=${cb}+1, peak=MAX(peak, ?) WHERE id=?`, B1.rating, B1.rd, B1.vol, B1.rating, opp.id);
     const mid = 'm' + rid(10);
-    this.sql.exec(`INSERT INTO matches (id, kind, a, b, va, vb, map, seed, winner, reason, ticks, created, ra0, rb0, ra1, rb1, an, bn) VALUES (?, 'ranked', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    this.sql.exec(`INSERT INTO matches (eng, id, kind, a, b, va, vb, map, seed, winner, reason, ticks, created, ra0, rb0, ra1, rb1, an, bn) VALUES (${ENGINE}, ?, 'ranked', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       mid, me.id, opp.id, me.version, opp.version, map, seed, result.winner, result.reason, result.ticks, now(), A.rating, B.rating, A1.rating, B1.rating, me.name, opp.name);
     const after = this.one('SELECT * FROM robots WHERE id = ?', me.id);
     const reward = this.rankedReward(u.id, score);
@@ -491,7 +495,7 @@ export class Hub extends DurableObject {
     const ver = (h) => this.one('SELECT program, parts FROM versions WHERE hash = ?', h);
     const va = ver(m.va), vb = ver(m.vb);
     const ra = this.one('SELECT * FROM robots WHERE id = ?', m.a), rb = this.one('SELECT * FROM robots WHERE id = ?', m.b);
-    const result = simulate({ robots: [{ name: m.an, parts: J(va.parts), program: J(va.program) }, { name: m.bn, parts: J(vb.parts), program: J(vb.program) }], map: m.map, seed: m.seed, trace: [false, false] });
+    const result = simulate({ robots: [{ name: m.an, parts: J(va.parts), program: J(va.program) }, { name: m.bn, parts: J(vb.parts), program: J(vb.program) }], map: m.map, seed: m.seed, trace: [false, false], aimV1: (m.eng || 1) < 2 });
     const fallback = (name, parts) => ({ name, maker: '알 수 없음', parts, colors: {}, rating: 0 });
     return {
       match: { id: m.id, kind: m.kind, map: m.map, seed: m.seed, tour: m.tour || null, created: m.created, ...(m.kind === 'ranked' ? { before: Math.round(m.ra0), after: Math.round(m.ra1), beforeB: Math.round(m.rb0), afterB: Math.round(m.rb1) } : {}) },
@@ -612,7 +616,7 @@ export class Hub extends DurableObject {
       const A = table[a], B = table[b];
       A.dmg += r.robots[0].stats.dmg; B.dmg += r.robots[1].stats.dmg;
       if (r.winner === 0) { A.w++; A.p += 3; B.l++; } else if (r.winner === 1) { B.w++; B.p += 3; A.l++; } else { A.d++; B.d++; A.p++; B.p++; }
-      this.sql.exec(`INSERT INTO matches (id, kind, a, b, va, vb, map, seed, winner, reason, ticks, created, an, bn, tour) VALUES (?, 'tour', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      this.sql.exec(`INSERT INTO matches (eng, id, kind, a, b, va, vb, map, seed, winner, reason, ticks, created, an, bn, tour) VALUES (${ENGINE}, ?, 'tour', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         'm' + rid(10), es[a].robot, es[b].robot, es[a].version, es[b].version, map, seed, r.winner, r.reason, r.ticks, now(), es[a].name, es[b].name, id);
     }
     table.sort((x, y) => y.p - x.p || y.dmg - x.dmg);

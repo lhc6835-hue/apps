@@ -12,7 +12,7 @@ const SOL = {
   m5: program(({ ev, iff, guard, b, s, cmp, aim, fire, strafe, tturn }) => [ev('tick', guard(b('bullet_coming'), iff(cmp('>', s('bullet_dir'), 0), strafe('left'), strafe('right')), aim(), fire()), iff(b('enemy_visible'), [aim(), fire()], tturn('right', 10)))]),
   m6: program(({ ev, iff, and, b, s, cmp, aim, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [aim(), iff(cmp('<', s('heat'), 70), fire())], tturn('right', 10)))]),
   m7: program(({ ev, state, go, iff, b, aim, fire, tturn, not }) => [ev('tick', state('탐색', tturn('right', 10), iff(b('enemy_visible'), go('공격'))), state('공격', iff(not(b('enemy_visible')), go('탐색')), aim(), fire()))]),
-  m8: program(({ ev, iff, b, s, math, predict, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [predict(math('/', s('enemy_dist'), 760)), fire()], tturn('right', 6)))]),
+  m8: program(({ ev, iff, and, b, s, math, predict, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [predict(math('/', s('enemy_dist'), 760)), iff(and(b('can_fire'), b('aimed')), fire())], tturn('right', 6)))]),
   m9: null,
   m10: program(({ ev, iff, b, s, cmp, aim, fire, face, fwd, turn }) => [
     ev('hit', turn('right', s('hit_dir'))),

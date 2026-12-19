@@ -79,7 +79,8 @@ function makeRobot(def, idx, map, seed, jitter = false) {
   };
 }
 
-export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MAX_TICKS, trace = [true, true], jitter = false }) {
+// aimV1: the predictive aim of matches recorded before the fix, so old replays play out as they did
+export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MAX_TICKS, trace = [true, true], jitter = false, aimV1 = false }) {
   const map = MAPS[mapId] || MAPS.plain;
   const rects = map.rects;
   const R = [makeRobot(robots[0], 0, map, seed, jitter), makeRobot(robots[1], 1, map, seed, jitter)];
@@ -114,6 +115,8 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
       case 'time': return round2(tick / 20);
       case 'enemy_visible': return r.visible ? 1 : 0;
       case 'can_fire': return r.cd <= 0 && !r.over ? 1 : 0;
+      // the turret gets to the angle the last aim asked for before this tick's shot leaves
+      case 'aimed': { if (r.aimGoal == null) return 0; const d = normDeg(r.aimGoal - r.tu); return (d < 0 ? -d : d) <= TURRET_RATE ? 1 : 0; }
       case 'overheated': return r.over ? 1 : 0;
       case 'module_ready': return r.modKind !== 'none' && r.modCd <= 0 && r.en >= r.mod.energy && r.jam <= 0 ? 1 : 0;
       case 'cpu_left': return r.budgetLeft;
@@ -171,15 +174,24 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
         if (!r.mob.strafe) { log('noStrafe'); break; }
         r.strafe = name === 'strafeL' ? -1 : 1; r.lin = 0; break;
       case 'fire': r.wantFire = true; break;
-      case 'aim': { const a = aimTargetAt(r); if (a !== null) { r.tTarget = a; r.tPend = 0; } break; }
-      case 'tleft': r.tPend = -Math.abs(arg); r.tTarget = null; break;
-      case 'tright': r.tPend = Math.abs(arg); r.tTarget = null; break;
-      case 'tcenter': r.tTarget = r.hd; r.tPend = 0; break;
+      case 'aim': { const a = aimTargetAt(r); if (a !== null) { r.tTarget = a; r.tPend = 0; r.aimGoal = a; } break; }
+      case 'tleft': r.tPend = -Math.abs(arg); r.tTarget = null; r.aimGoal = null; break;
+      case 'tright': r.tPend = Math.abs(arg); r.tTarget = null; r.aimGoal = null; break;
+      case 'tcenter': r.tTarget = r.hd; r.tPend = 0; r.aimGoal = null; break;
       case 'predict': {
+        // where the enemy will be in `arg` seconds if it keeps moving the way it
+        // actually moved last tick. +1 tick: the shot leaves after this tick's move.
+        // Out of sight for a moment: carry on from where it was last seen.
         const e = enemyOf(r);
-        if (!r.visible) break;
-        const tt = Math.max(0, Math.min(3, arg)) * 20;
-        r.tTarget = angleTo(r, e.x + e.vx * tt, e.y + e.vy * tt); r.tPend = 0;
+        if (aimV1) { if (r.visible) { const t1 = Math.max(0, Math.min(3, arg)) * 20; r.tTarget = angleTo(r, e.x + e.vx * t1, e.y + e.vy * t1); r.tPend = 0; } break; }
+        let px, py, vx, vy, ahead = Math.max(0, Math.min(3, arg)) * 20 + 1;
+        if (r.visible) { px = e.x; py = e.y; vx = e.vx; vy = e.vy; }
+        else if (r.seen && tick - r.lastSeenTick < 40) { px = r.seen.x; py = r.seen.y; vx = r.seen.vx; vy = r.seen.vy; ahead += tick - r.lastSeenTick; }
+        else break;
+        // a robot can't go through the arena walls
+        const tx = Math.max(ROBOT_R, Math.min(ARENA_W - ROBOT_R, px + vx * ahead));
+        const ty = Math.max(ROBOT_R, Math.min(ARENA_H - ROBOT_R, py + vy * ahead));
+        r.tTarget = angleTo(r, tx, ty); r.tPend = 0; r.aimGoal = r.tTarget;
         break;
       }
       case 'module': if (r.feat.has('module')) r.wantModule = true; break;
@@ -331,11 +343,13 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     if (r.strafe) { vx += dcos(r.hd + 90 * r.strafe) * sp * 0.75; vy += dsin(r.hd + 90 * r.strafe) * sp * 0.75; }
     if (r.dash && r.dash.t > 0) { vx = r.dash.dx * r.mob.speed * r.mob.dash.mult; vy = r.dash.dy * r.mob.speed * r.mob.dash.mult; r.dash.t--; }
     let blocked = false;
+    const x0 = r.x, y0 = r.y;
     const nx = r.x + vx;
     if (nx < ROBOT_R || nx > ARENA_W - ROBOT_R || rectHitPoint(rects, nx, r.y, ROBOT_R - 2)) blocked = true; else r.x = nx;
     const ny = r.y + vy;
     if (ny < ROBOT_R || ny > ARENA_H - ROBOT_R || rectHitPoint(rects, r.x, ny, ROBOT_R - 2)) blocked = true; else r.y = ny;
-    r.vx = vx; r.vy = vy;
+    // how far it really moved (pushing into a wall is not moving)
+    if (aimV1) { r.vx = vx; r.vy = vy; } else { r.vx = r.x - x0; r.vy = r.y - y0; }
     if (blocked && (vx !== 0 || vy !== 0)) { if (!r.wasBlocked) { r.wallFlag = true; r.stats.wall++; } r.wasBlocked = true; } else r.wasBlocked = false;
   }
 
@@ -517,7 +531,7 @@ export function simulate({ robots, map: mapId = 'plain', seed = 1, maxTicks = MA
     if (vis && !r.wasVisible) r.seenFlag = true;
     r.wasVisible = vis;
     r.visible = vis;
-    if (vis) { r.lastSeenTick = tick; r.seen = { x: e.x, y: e.y }; }
+    if (vis) { r.lastSeenTick = tick; r.seen = { x: e.x, y: e.y, vx: e.vx, vy: e.vy }; }
   }
 
   function snapshot() {

@@ -12,7 +12,7 @@ const COURSE = 'MECHFORGE 훈련소';
 const BASIC = ['mf_on_tick', 'mf_fire', 'mf_aim_enemy'];
 const SEE = [...BASIC, 'controls_if', 'mf_b_enemy_visible', 'mf_turret_turn'];
 const MOVE = [...SEE, 'mf_move', 'mf_turn', 'mf_face_enemy', 'mf_stop', 'mf_s_enemy_dist', 'mf_s_wall_dist', 'logic_compare', 'math_number'];
-const REACT = [...MOVE, 'mf_guard', 'mf_strafe', 'mf_b_bullet_coming', 'mf_s_bullet_dir', 'mf_b_overheated', 'mf_s_heat', 'mf_b_can_fire', 'logic_operation', 'logic_negate', 'mf_on_start', 'mf_say'];
+const REACT = [...MOVE, 'mf_guard', 'mf_strafe', 'mf_b_bullet_coming', 'mf_s_bullet_dir', 'mf_b_overheated', 'mf_s_heat', 'mf_b_can_fire', 'mf_b_aimed', 'logic_operation', 'logic_negate', 'mf_on_start', 'mf_say'];
 const ALL = null; // everything
 const VARS = [...REACT, 'variables_set', 'variables_get', 'math_change', 'math_arithmetic', 'math_single', 'mf_on_hit', 'mf_on_seen', 'mf_on_wall', 'mf_on_timer', 'mf_aim_predict', 'mf_turret_center', 'mf_wait', 'mf_s_hit_dir', 'mf_s_enemy_dir', 'mf_s_turret_dir', 'mf_s_my_hp', 'mf_s_enemy_hp', 'mf_s_time', 'mf_s_energy']; // + 변수 칸
 
@@ -122,11 +122,11 @@ export const MISSIONS = [
     id: 'm8', chapter: 'c3', title: '예측 사격',
     brief: '레일건 탄은 빠르지만 멀리 가는 동안 미라지는 이미 옆으로 움직여요. 지금 위치가 아니라 잠시 뒤의 위치를 겨냥해 보세요.',
     goals: ['"예측 조준" 블록을 써요.', '미라지를 이겨요.'],
-    hints: ['예측 시간은 거리에 비례해요. "적 거리 ÷ 760"초 정도가 출발점이에요.', '레일건은 재장전이 느려요. "쏠 수 있는가?"가 참일 때만 조준이 맞는지 확인하고 쏘세요.'],
+    hints: ['예측 시간은 거리에 비례해요. "적 거리 ÷ 760"초 정도가 출발점이에요.', '레일건은 재장전이 느려요. "쏠 수 있는가?"와 "조준이 맞았는가?"가 둘 다 참일 때 쏘세요. 예측 조준은 적보다 앞을 겨누니까 "적 방향"으로 확인하면 안 맞아요.'],
     learn: '계산 블록으로 센서 값을 다른 블록의 입력으로 바꿀 수 있어요. 숫자 칸 어디에나 계산식을 끼울 수 있어요.',
     parts: { chassis: 'std', mobility: 'hover', cpu: 'fast', sensor: 'scope', weapon: 'rail', module: 'none' },
     target: off('off-dodger'), map: 'plain', seeds: [81, 82, 83],
-    allow: ALL, par: { blocks: 10, sec: 30 },
+    allow: ALL, par: { blocks: 12, sec: 30 },
     start: program(({ ev, iff, b, aim, fire, tturn }) => [ev('tick', iff(b('enemy_visible'), [aim(), fire()], tturn('right', 6)))]),
     require: [{ type: 'mf_aim_predict', label: '"예측 조준" 블록 사용' }],
   },

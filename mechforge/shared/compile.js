@@ -20,6 +20,7 @@ export const SENSORS = {
   enemy_visible: { label: '적이 보이는가?', cost: 1, kind: 'bool' },
   bullet_coming: { label: '탄환이 다가오는가?', cost: 2, kind: 'bool' },
   can_fire:      { label: '쏠 수 있는가?', cost: 1, kind: 'bool' },
+  aimed:         { label: '조준이 맞았는가?', cost: 1, kind: 'bool' },
   overheated:    { label: '과열되었는가?', cost: 1, kind: 'bool' },
   module_ready:  { label: '모듈을 쓸 수 있는가?', cost: 1, kind: 'bool', need: 'module' },
   // part sensors: only on builds with that part
